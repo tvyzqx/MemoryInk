@@ -38,3 +38,9 @@ temp/
 # Generated
 uploads/
 exports/
+data/
+
+# SQLite
+*.db
+*.db-shm
+*.db-wal
