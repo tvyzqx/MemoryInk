@@ -17,9 +17,9 @@
 ## Phase 1: Core Verbesserungen
 
 ### 1.1 Backend/API
-- [ ] Express/Fastify API Server
-- [ ] PDF-Export serverseitig (statt Client)
-- [ ] Projekt-Persistenz (SQLite/PostgreSQL)
+- [x] Fastify API Server
+- [x] PDF-Export serverseitig
+- [x] Projekt-Persistenz (SQLite)
 - [ ] Session-Management
 
 ### 1.2 Editor Verbesserungen
