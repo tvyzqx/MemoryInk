@@ -1,0 +1,44 @@
+{
+  "id": "title-page",
+  "name": "Titelseite",
+  "category": "special",
+  "description": "Titelseite mit großem Bild und Text",
+  "margin": 10,
+  "slots": [
+    {
+      "id": "main-image",
+      "type": "image",
+      "x": 10,
+      "y": 10,
+      "width": 80,
+      "height": 60,
+      "imageFit": "cover"
+    },
+    {
+      "id": "title",
+      "type": "text",
+      "x": 10,
+      "y": 75,
+      "width": 80,
+      "height": 10,
+      "textStyle": {
+        "fontSize": 24,
+        "fontWeight": "bold",
+        "align": "center"
+      }
+    },
+    {
+      "id": "subtitle",
+      "type": "text",
+      "x": 10,
+      "y": 85,
+      "width": 80,
+      "height": 5,
+      "textStyle": {
+        "fontSize": 14,
+        "align": "center",
+        "color": "#666666"
+      }
+    }
+  ]
+}

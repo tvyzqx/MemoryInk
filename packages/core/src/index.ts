@@ -1,0 +1,343 @@
+// ============================================
+// Core Types for MemoryInk Photo Book Creator
+// ============================================
+
+// --------------------------------------------
+// Units & Measurements
+// --------------------------------------------
+
+export type Unit = 'mm' | 'cm' | 'in' | 'px';
+
+export interface Size {
+  width: number;
+  height: number;
+  unit: Unit;
+}
+
+export interface Position {
+  x: number;
+  y: number;
+}
+
+export interface Rect extends Position, Size {}
+
+// --------------------------------------------
+// Image Types
+// --------------------------------------------
+
+export interface ImageMetadata {
+  /** Original filename */
+  filename: string;
+  /** Full file path */
+  path: string;
+  /** Image width in pixels */
+  width: number;
+  /** Image height in pixels */
+  height: number;
+  /** File size in bytes */
+  fileSize: number;
+  /** MIME type */
+  mimeType: string;
+  /** EXIF data */
+  exif: ExifData;
+  /** Generated thumbnail path */
+  thumbnailPath?: string;
+}
+
+export interface ExifData {
+  /** Date photo was taken */
+  dateTaken?: Date;
+  /** Camera make */
+  make?: string;
+  /** Camera model */
+  model?: string;
+  /** GPS coordinates */
+  gps?: GpsCoordinates;
+  /** Image orientation (1-8) */
+  orientation?: number;
+  /** ISO speed */
+  iso?: number;
+  /** Aperture (f-number) */
+  aperture?: number;
+  /** Shutter speed in seconds */
+  shutterSpeed?: number;
+  /** Focal length in mm */
+  focalLength?: number;
+}
+
+export interface GpsCoordinates {
+  latitude: number;
+  longitude: number;
+  altitude?: number;
+}
+
+/** Image orientation: portrait or landscape */
+export type ImageOrientation = 'portrait' | 'landscape' | 'square';
+
+export function getImageOrientation(width: number, height: number): ImageOrientation {
+  const ratio = width / height;
+  if (ratio > 1.05) return 'landscape';
+  if (ratio < 0.95) return 'portrait';
+  return 'square';
+}
+
+// --------------------------------------------
+// Template Types
+// --------------------------------------------
+
+export type SlotType = 'image' | 'text';
+export type ImageFit = 'cover' | 'contain' | 'fill';
+export type TextAlign = 'left' | 'center' | 'right';
+export type VerticalAlign = 'top' | 'middle' | 'bottom';
+
+export interface SlotDefinition {
+  /** Unique slot ID within template */
+  id: string;
+  /** Slot type */
+  type: SlotType;
+  /** Position relative to page (in page units) */
+  x: number;
+  y: number;
+  /** Size in page units */
+  width: number;
+  height: number;
+  /** Rotation in degrees */
+  rotation?: number;
+  /** For image slots: preferred orientation */
+  preferredOrientation?: ImageOrientation;
+  /** For image slots: how image fills the slot */
+  imageFit?: ImageFit;
+  /** For text slots: default font settings */
+  textStyle?: TextStyle;
+}
+
+export interface TextStyle {
+  fontFamily?: string;
+  fontSize?: number;
+  fontWeight?: 'normal' | 'bold';
+  fontStyle?: 'normal' | 'italic';
+  color?: string;
+  align?: TextAlign;
+  verticalAlign?: VerticalAlign;
+  lineHeight?: number;
+}
+
+export interface PageTemplate {
+  /** Unique template ID */
+  id: string;
+  /** Display name */
+  name: string;
+  /** Category for organization */
+  category: string;
+  /** Description */
+  description?: string;
+  /** Thumbnail preview path */
+  thumbnail?: string;
+  /** Background color or image */
+  background?: string;
+  /** Margin from edges (in page units) */
+  margin?: number;
+  /** Slot definitions */
+  slots: SlotDefinition[];
+}
+
+export interface BookTemplate {
+  /** Unique template ID */
+  id: string;
+  /** Display name */
+  name: string;
+  /** Category (e.g., "travel", "wedding", "baby") */
+  category: string;
+  /** Description */
+  description?: string;
+  /** Thumbnail preview path */
+  thumbnail?: string;
+  /** Default book size */
+  defaultSize: Size;
+  /** Bleed amount for printing */
+  bleed: number;
+  /** Cover template ID */
+  coverTemplateId: string;
+  /** Default page template sequence */
+  pageSequence: PageSequenceItem[];
+  /** Available fonts for this template */
+  fonts?: string[];
+  /** Color scheme */
+  colorScheme?: ColorScheme;
+}
+
+export interface PageSequenceItem {
+  /** Page template ID */
+  templateId: string;
+  /** Repeat mode: 'once' | 'auto' (fill remaining) | number */
+  repeat: 'once' | 'auto' | number;
+}
+
+export interface ColorScheme {
+  primary: string;
+  secondary: string;
+  background: string;
+  text: string;
+}
+
+// --------------------------------------------
+// Project/Book Instance Types
+// --------------------------------------------
+
+export interface SlotContent {
+  /** Slot ID this content fills */
+  slotId: string;
+  /** Content type */
+  type: SlotType;
+}
+
+export interface ImageSlotContent extends SlotContent {
+  type: 'image';
+  /** Reference to image in project */
+  imageId: string;
+  /** Override fit mode */
+  fit?: ImageFit;
+  /** Pan offset (0-1, where 0.5 is centered) */
+  panX?: number;
+  panY?: number;
+  /** Zoom level (1 = fit, >1 = zoom in) */
+  zoom?: number;
+}
+
+export interface TextSlotContent extends SlotContent {
+  type: 'text';
+  /** Text content */
+  text: string;
+  /** Override text style */
+  style?: Partial<TextStyle>;
+}
+
+export type AnySlotContent = ImageSlotContent | TextSlotContent;
+
+export interface Page {
+  /** Unique page ID */
+  id: string;
+  /** Page template ID being used */
+  templateId: string;
+  /** Content for each slot */
+  content: AnySlotContent[];
+}
+
+export interface BookProject {
+  /** Unique project ID */
+  id: string;
+  /** Project name */
+  name: string;
+  /** Creation date */
+  createdAt: Date;
+  /** Last modified date */
+  updatedAt: Date;
+  /** Book template ID being used */
+  bookTemplateId: string;
+  /** Book size (can override template default) */
+  size: Size;
+  /** Bleed amount */
+  bleed: number;
+  /** Cover page */
+  cover: Page;
+  /** Content pages */
+  pages: Page[];
+  /** Project images */
+  images: ProjectImage[];
+  /** Selected fonts */
+  fonts: string[];
+}
+
+export interface ProjectImage {
+  /** Unique ID within project */
+  id: string;
+  /** Image metadata */
+  metadata: ImageMetadata;
+  /** Whether image is used in the book */
+  used: boolean;
+  /** User-assigned group/category */
+  group?: string;
+}
+
+// --------------------------------------------
+// Export Settings
+// --------------------------------------------
+
+export type ExportFormat = 'pdf' | 'pdf-x1a' | 'pdf-x4';
+export type ExportTarget = 'cover' | 'content' | 'all';
+export type ColorProfile = 'sRGB' | 'AdobeRGB' | 'CMYK';
+
+export interface ExportSettings {
+  /** Output format */
+  format: ExportFormat;
+  /** What to export */
+  target: ExportTarget;
+  /** DPI for images */
+  dpi: number;
+  /** Color profile */
+  colorProfile: ColorProfile;
+  /** Include bleed marks */
+  includeBleedMarks: boolean;
+  /** Include crop marks */
+  includeCropMarks: boolean;
+  /** Quality (0-100 for JPEG compression) */
+  quality: number;
+}
+
+export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
+  format: 'pdf',
+  target: 'all',
+  dpi: 300,
+  colorProfile: 'sRGB',
+  includeBleedMarks: true,
+  includeCropMarks: true,
+  quality: 95,
+};
+
+// --------------------------------------------
+// Sorting & Grouping
+// --------------------------------------------
+
+export type SortCriterion = 'date' | 'filename' | 'orientation' | 'camera' | 'location';
+export type SortDirection = 'asc' | 'desc';
+
+export interface SortConfig {
+  criterion: SortCriterion;
+  direction: SortDirection;
+}
+
+export interface GroupConfig {
+  /** Group by this criterion */
+  groupBy: SortCriterion;
+  /** Sort within groups */
+  sortWithin?: SortConfig;
+}
+
+// --------------------------------------------
+// Utility Functions
+// --------------------------------------------
+
+/** Convert between units */
+export function convertUnit(value: number, from: Unit, to: Unit, dpi = 300): number {
+  // Convert to mm first
+  let mm: number;
+  switch (from) {
+    case 'mm': mm = value; break;
+    case 'cm': mm = value * 10; break;
+    case 'in': mm = value * 25.4; break;
+    case 'px': mm = (value / dpi) * 25.4; break;
+  }
+
+  // Convert to target unit
+  switch (to) {
+    case 'mm': return mm;
+    case 'cm': return mm / 10;
+    case 'in': return mm / 25.4;
+    case 'px': return (mm / 25.4) * dpi;
+  }
+}
+
+/** Generate a unique ID */
+export function generateId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+}

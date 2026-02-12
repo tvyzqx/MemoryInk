@@ -1,0 +1,29 @@
+{
+  "id": "two-portrait",
+  "name": "Zwei Hochformat",
+  "category": "duo",
+  "description": "Zwei Hochformat-Bilder nebeneinander",
+  "margin": 5,
+  "slots": [
+    {
+      "id": "left",
+      "type": "image",
+      "x": 5,
+      "y": 5,
+      "width": 43,
+      "height": 90,
+      "preferredOrientation": "portrait",
+      "imageFit": "cover"
+    },
+    {
+      "id": "right",
+      "type": "image",
+      "x": 52,
+      "y": 5,
+      "width": 43,
+      "height": 90,
+      "preferredOrientation": "portrait",
+      "imageFit": "cover"
+    }
+  ]
+}

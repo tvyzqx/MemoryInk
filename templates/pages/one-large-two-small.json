@@ -1,0 +1,36 @@
+{
+  "id": "one-large-two-small",
+  "name": "1 Groß + 2 Klein",
+  "category": "mixed",
+  "description": "Ein großes Bild links, zwei kleine rechts",
+  "margin": 5,
+  "slots": [
+    {
+      "id": "large",
+      "type": "image",
+      "x": 5,
+      "y": 5,
+      "width": 58,
+      "height": 90,
+      "imageFit": "cover"
+    },
+    {
+      "id": "small-top",
+      "type": "image",
+      "x": 65,
+      "y": 5,
+      "width": 30,
+      "height": 43,
+      "imageFit": "cover"
+    },
+    {
+      "id": "small-bottom",
+      "type": "image",
+      "x": 65,
+      "y": 52,
+      "width": 30,
+      "height": 43,
+      "imageFit": "cover"
+    }
+  ]
+}

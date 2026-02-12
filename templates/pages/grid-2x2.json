@@ -1,0 +1,45 @@
+{
+  "id": "grid-2x2",
+  "name": "2x2 Raster",
+  "category": "grid",
+  "description": "Vier Bilder im Raster",
+  "margin": 5,
+  "slots": [
+    {
+      "id": "top-left",
+      "type": "image",
+      "x": 5,
+      "y": 5,
+      "width": 45,
+      "height": 45,
+      "imageFit": "cover"
+    },
+    {
+      "id": "top-right",
+      "type": "image",
+      "x": 50,
+      "y": 5,
+      "width": 45,
+      "height": 45,
+      "imageFit": "cover"
+    },
+    {
+      "id": "bottom-left",
+      "type": "image",
+      "x": 5,
+      "y": 50,
+      "width": 45,
+      "height": 45,
+      "imageFit": "cover"
+    },
+    {
+      "id": "bottom-right",
+      "type": "image",
+      "x": 50,
+      "y": 50,
+      "width": 45,
+      "height": 45,
+      "imageFit": "cover"
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+import { useAppStore } from './store';
+import { useTemplates } from './hooks/useTemplates';
+import { Header } from './components/Header';
+import { Sidebar } from './components/Sidebar';
+import { ImageSidebar } from './components/ImageSidebar';
+import { ImportStep } from './components/ImportStep';
+import { TemplateStep } from './components/TemplateStep';
+import { EditStep } from './components/EditStep';
+import { ExportStep } from './components/ExportStep';
+
+export default function App() {
+  useTemplates();
+  const step = useAppStore((state) => state.step);
+
+  return (
+    <div className="app">
+      <Header />
+
+      {step === 'import' && <ImportStep />}
+
+      {step === 'template' && <TemplateStep />}
+
+      {(step === 'edit' || step === 'export') && (
+        <>
+          <Sidebar />
+          <main className="main-content">
+            {step === 'edit' && <EditStep />}
+            {step === 'export' && <ExportStep />}
+          </main>
+          <ImageSidebar />
+        </>
+      )}
+    </div>
+  );
+}

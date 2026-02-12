@@ -1,0 +1,29 @@
+{
+  "id": "two-landscape",
+  "name": "Zwei Querformat",
+  "category": "duo",
+  "description": "Zwei Querformat-Bilder übereinander",
+  "margin": 5,
+  "slots": [
+    {
+      "id": "top",
+      "type": "image",
+      "x": 5,
+      "y": 5,
+      "width": 90,
+      "height": 43,
+      "preferredOrientation": "landscape",
+      "imageFit": "cover"
+    },
+    {
+      "id": "bottom",
+      "type": "image",
+      "x": 5,
+      "y": 52,
+      "width": 90,
+      "height": 43,
+      "preferredOrientation": "landscape",
+      "imageFit": "cover"
+    }
+  ]
+}
