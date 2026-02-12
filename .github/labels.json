@@ -1,0 +1,112 @@
+[
+  {
+    "name": "bug",
+    "color": "d73a4a",
+    "description": "Etwas funktioniert nicht wie erwartet"
+  },
+  {
+    "name": "enhancement",
+    "color": "a2eeef",
+    "description": "Neues Feature oder Verbesserung"
+  },
+  {
+    "name": "priority: critical",
+    "color": "b60205",
+    "description": "Muss sofort behoben werden"
+  },
+  {
+    "name": "priority: high",
+    "color": "d93f0b",
+    "description": "Wichtig, zeitnah bearbeiten"
+  },
+  {
+    "name": "priority: medium",
+    "color": "fbca04",
+    "description": "Normale Priorität"
+  },
+  {
+    "name": "priority: low",
+    "color": "0e8a16",
+    "description": "Nice to have"
+  },
+  {
+    "name": "area: core",
+    "color": "1d76db",
+    "description": "Core Package (Types, Utilities)"
+  },
+  {
+    "name": "area: image-analyzer",
+    "color": "1d76db",
+    "description": "Image Analyzer Package"
+  },
+  {
+    "name": "area: layout-engine",
+    "color": "1d76db",
+    "description": "Layout Engine Package"
+  },
+  {
+    "name": "area: pdf-exporter",
+    "color": "1d76db",
+    "description": "PDF Exporter Package"
+  },
+  {
+    "name": "area: web",
+    "color": "1d76db",
+    "description": "Web Frontend"
+  },
+  {
+    "name": "area: templates",
+    "color": "1d76db",
+    "description": "Template System"
+  },
+  {
+    "name": "phase: 1",
+    "color": "c5def5",
+    "description": "Phase 1: Core Verbesserungen"
+  },
+  {
+    "name": "phase: 2",
+    "color": "c5def5",
+    "description": "Phase 2: Erweiterte Features"
+  },
+  {
+    "name": "phase: 3",
+    "color": "c5def5",
+    "description": "Phase 3: Template Builder"
+  },
+  {
+    "name": "phase: 4",
+    "color": "c5def5",
+    "description": "Phase 4: Produktreife"
+  },
+  {
+    "name": "good first issue",
+    "color": "7057ff",
+    "description": "Gut für Einsteiger geeignet"
+  },
+  {
+    "name": "help wanted",
+    "color": "008672",
+    "description": "Hilfe erwünscht"
+  },
+  {
+    "name": "documentation",
+    "color": "0075ca",
+    "description": "Dokumentation verbessern"
+  },
+  {
+    "name": "tech-debt",
+    "color": "e99695",
+    "description": "Technische Schulden"
+  },
+  {
+    "name": "blocked",
+    "color": "000000",
+    "description": "Blockiert durch andere Issues"
+  },
+  {
+    "name": "in-progress",
+    "color": "fbca04",
+    "description": "Wird gerade bearbeitet"
+  }
+]
