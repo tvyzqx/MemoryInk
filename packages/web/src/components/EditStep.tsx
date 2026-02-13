@@ -4,7 +4,7 @@ import { TextToolbar } from './TextToolbar';
 import type { ImageSlotContent, TextSlotContent } from '@memoryink/core';
 
 export function EditStep() {
-  const { project, pageTemplates, selectedPageIndex, setSlotImage, setActiveSlotId, activeSlotId } = useAppStore();
+  const { project, pageTemplates, selectedPageIndex, setSlotImage, setActiveSlotId, activeSlotId, undo, redo, canUndo, canRedo } = useAppStore();
 
   if (!project) return null;
 
@@ -51,14 +51,34 @@ export function EditStep() {
 
   return (
     <>
-      <div style={{ marginBottom: 'var(--spacing-md)', textAlign: 'center' }}>
-        <span style={{ color: 'var(--color-text-muted)' }}>
-          {selectedPageIndex === 0
-            ? 'Cover'
-            : `Seite ${selectedPageIndex} von ${project.pages.length}`}
-        </span>
-        <span style={{ margin: '0 0.5rem', color: 'var(--color-text-muted)' }}>·</span>
-        <span style={{ fontWeight: 500 }}>{template.name}</span>
+      <div style={{ marginBottom: 'var(--spacing-md)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 'var(--spacing-md)' }}>
+        <div className="undo-redo-group">
+          <button
+            className="btn btn-secondary btn-icon"
+            onClick={undo}
+            disabled={!canUndo()}
+            title="Rückgängig (Ctrl+Z)"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 8h9a3 3 0 0 1 0 6H9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/><path d="M6 5L3 8l3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
+          </button>
+          <button
+            className="btn btn-secondary btn-icon"
+            onClick={redo}
+            disabled={!canRedo()}
+            title="Wiederholen (Ctrl+Shift+Z)"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M13 8H4a3 3 0 0 0 0 6h3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/><path d="M10 5l3 3-3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
+          </button>
+        </div>
+        <div>
+          <span style={{ color: 'var(--color-text-muted)' }}>
+            {selectedPageIndex === 0
+              ? 'Cover'
+              : `Seite ${selectedPageIndex} von ${project.pages.length}`}
+          </span>
+          <span style={{ margin: '0 0.5rem', color: 'var(--color-text-muted)' }}>·</span>
+          <span style={{ fontWeight: 500 }}>{template.name}</span>
+        </div>
       </div>
 
       {isTextSlotActive && activeSlotId && (

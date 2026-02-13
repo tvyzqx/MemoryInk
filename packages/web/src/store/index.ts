@@ -14,6 +14,32 @@ import type {
 import { generateId, DEFAULT_EXPORT_SETTINGS } from '@memoryink/core';
 
 // ============================================
+// History (Undo/Redo)
+// ============================================
+
+const HISTORY_LIMIT = 50;
+
+interface HistoryState {
+  past: BookProject[];
+  future: BookProject[];
+}
+
+const history: HistoryState = {
+  past: [],
+  future: [],
+};
+
+/** Push current project to history before a mutation */
+function pushHistory(project: BookProject | null) {
+  if (!project) return;
+  history.past.push(structuredClone(project));
+  if (history.past.length > HISTORY_LIMIT) {
+    history.past.shift();
+  }
+  history.future = [];
+}
+
+// ============================================
 // Store Types
 // ============================================
 
@@ -60,6 +86,12 @@ export interface AppState {
   // Active slot (for zoom/pan and text editing)
   activeSlotId: string | null;
   setActiveSlotId: (slotId: string | null) => void;
+
+  // Undo/Redo
+  undo: () => void;
+  redo: () => void;
+  canUndo: () => boolean;
+  canRedo: () => boolean;
 
   // Export
   exportSettings: ExportSettings;
@@ -108,6 +140,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   addImages: (images) =>
     set((state) => {
       if (!state.project) return state;
+      pushHistory(state.project);
       return {
         project: {
           ...state.project,
@@ -120,6 +153,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   removeImage: (imageId) =>
     set((state) => {
       if (!state.project) return state;
+      pushHistory(state.project);
       return {
         project: {
           ...state.project,
@@ -142,6 +176,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   changePageTemplate: (pageIndex, templateId) =>
     set((state) => {
       if (!state.project) return state;
+      pushHistory(state.project);
       const pages = [...state.project.pages];
       const page = pages[pageIndex];
       if (page) {
@@ -155,6 +190,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   addPage: (position, templateId) =>
     set((state) => {
       if (!state.project) return state;
+      pushHistory(state.project);
       const newPage: Page = {
         id: generateId(),
         templateId,
@@ -170,6 +206,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   removePage: (index) =>
     set((state) => {
       if (!state.project) return state;
+      pushHistory(state.project);
       const pages = state.project.pages.filter((_, i) => i !== index);
       return {
         project: { ...state.project, pages, updatedAt: new Date() },
@@ -180,6 +217,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   movePage: (fromIndex, toIndex) =>
     set((state) => {
       if (!state.project) return state;
+      pushHistory(state.project);
       const pages = [...state.project.pages];
       const [page] = pages.splice(fromIndex, 1);
       if (page) {
@@ -195,6 +233,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSlotImage: (pageIndex, slotId, imageId) =>
     set((state) => {
       if (!state.project) return state;
+      pushHistory(state.project);
       const pages = [...state.project.pages];
       const page = pages[pageIndex];
       if (!page) return state;
@@ -224,6 +263,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSlotText: (pageIndex, slotId, text) =>
     set((state) => {
       if (!state.project) return state;
+      pushHistory(state.project);
       const pages = [...state.project.pages];
       const page = pages[pageIndex];
       if (!page) return state;
@@ -246,6 +286,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSlotTextStyle: (pageIndex, slotId, style) =>
     set((state) => {
       if (!state.project) return state;
+      pushHistory(state.project);
       const pages = [...state.project.pages];
       const page = pages[pageIndex];
       if (!page) return state;
@@ -269,6 +310,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSlotZoomPan: (pageIndex, slotId, zoom, panX, panY) =>
     set((state) => {
       if (!state.project) return state;
+      // No history push for zoom/pan — too granular (continuous dragging)
       const pages = [...state.project.pages];
       const page = pages[pageIndex];
       if (!page) return state;
@@ -284,6 +326,26 @@ export const useAppStore = create<AppState>((set, get) => ({
         project: { ...state.project, pages, updatedAt: new Date() },
       };
     }),
+
+  // Undo/Redo
+  undo: () =>
+    set((state) => {
+      if (history.past.length === 0 || !state.project) return state;
+      history.future.push(structuredClone(state.project));
+      const previous = history.past.pop()!;
+      return { project: previous };
+    }),
+
+  redo: () =>
+    set((state) => {
+      if (history.future.length === 0 || !state.project) return state;
+      history.past.push(structuredClone(state.project));
+      const next = history.future.pop()!;
+      return { project: next };
+    }),
+
+  canUndo: () => history.past.length > 0,
+  canRedo: () => history.future.length > 0,
 
   // Export
   exportSettings: DEFAULT_EXPORT_SETTINGS,

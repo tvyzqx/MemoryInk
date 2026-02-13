@@ -360,3 +360,22 @@ body {
   background: var(--color-border);
   margin: 0 2px;
 }
+
+/* Undo/Redo */
+.undo-redo-group {
+  display: flex;
+  gap: 2px;
+}
+
+.btn-icon {
+  padding: var(--spacing-xs);
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-icon:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
