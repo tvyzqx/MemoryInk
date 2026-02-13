@@ -1,0 +1,11 @@
+{
+  "id": "center-focus",
+  "name": "Zentral",
+  "category": "special",
+  "description": "Ein zentriertes Bild mit viel Weißraum",
+  "margin": 15,
+  "background": "#FFFFFF",
+  "slots": [
+    { "id": "center-image", "type": "image", "x": 15, "y": 15, "width": 70, "height": 70, "imageFit": "cover" }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "id": "two-large-text-center",
+  "name": "2 Bilder + Text",
+  "category": "mixed",
+  "description": "Zwei große Bilder mit Textzeile in der Mitte",
+  "margin": 5,
+  "slots": [
+    { "id": "top-image", "type": "image", "x": 5, "y": 5, "width": 90, "height": 38, "imageFit": "cover" },
+    {
+      "id": "center-text",
+      "type": "text",
+      "x": 10,
+      "y": 46,
+      "width": 80,
+      "height": 8,
+      "textStyle": { "fontSize": 16, "align": "center", "fontStyle": "italic", "color": "#444444" }
+    },
+    { "id": "bottom-image", "type": "image", "x": 5, "y": 57, "width": 90, "height": 38, "imageFit": "cover" }
+  ]
+}

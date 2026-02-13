@@ -1,0 +1,23 @@
+{
+  "id": "text-left-image-right",
+  "name": "Text + Bild",
+  "category": "mixed",
+  "description": "Textbereich links, großes Bild rechts",
+  "margin": 8,
+  "slots": [
+    {
+      "id": "text-area",
+      "type": "text",
+      "x": 8,
+      "y": 15,
+      "width": 35,
+      "height": 70,
+      "textStyle": {
+        "fontSize": 14,
+        "align": "left",
+        "lineHeight": 1.6
+      }
+    },
+    { "id": "image", "type": "image", "x": 48, "y": 8, "width": 44, "height": 84, "imageFit": "cover" }
+  ]
+}

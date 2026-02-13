@@ -15,7 +15,11 @@
     { "templateId": "full-bleed", "repeat": 1 },
     { "templateId": "grid-2x2", "repeat": "auto" },
     { "templateId": "two-landscape", "repeat": "auto" },
-    { "templateId": "one-large-two-small", "repeat": "auto" }
+    { "templateId": "one-large-two-small", "repeat": "auto" },
+    { "templateId": "panorama", "repeat": "auto" },
+    { "templateId": "collage-five", "repeat": "auto" },
+    { "templateId": "one-top-three-bottom", "repeat": "auto" },
+    { "templateId": "image-with-caption", "repeat": "auto" }
   ],
   "fonts": ["Playfair Display", "Open Sans", "Lato"],
   "colorScheme": {

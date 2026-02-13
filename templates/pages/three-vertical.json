@@ -1,0 +1,12 @@
+{
+  "id": "three-vertical",
+  "name": "3 Vertikal",
+  "category": "grid",
+  "description": "Drei vertikale Bilder nebeneinander",
+  "margin": 5,
+  "slots": [
+    { "id": "left", "type": "image", "x": 5, "y": 5, "width": 28, "height": 90, "imageFit": "cover", "preferredOrientation": "portrait" },
+    { "id": "center", "type": "image", "x": 36, "y": 5, "width": 28, "height": 90, "imageFit": "cover", "preferredOrientation": "portrait" },
+    { "id": "right", "type": "image", "x": 67, "y": 5, "width": 28, "height": 90, "imageFit": "cover", "preferredOrientation": "portrait" }
+  ]
+}

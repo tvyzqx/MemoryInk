@@ -6,10 +6,20 @@ import type { BookTemplate, PageTemplate } from '@memoryink/core';
 // In production, these would be loaded from an API
 import fullBleed from '../../../../templates/pages/full-bleed.json';
 import grid2x2 from '../../../../templates/pages/grid-2x2.json';
+import grid2x3 from '../../../../templates/pages/grid-2x3.json';
+import grid3x3 from '../../../../templates/pages/grid-3x3.json';
 import twoLandscape from '../../../../templates/pages/two-landscape.json';
 import twoPortrait from '../../../../templates/pages/two-portrait.json';
+import threeVertical from '../../../../templates/pages/three-vertical.json';
 import titlePage from '../../../../templates/pages/title-page.json';
 import oneLargeTwoSmall from '../../../../templates/pages/one-large-two-small.json';
+import oneTopThreeBottom from '../../../../templates/pages/one-top-three-bottom.json';
+import collageFive from '../../../../templates/pages/collage-five.json';
+import textLeftImageRight from '../../../../templates/pages/text-left-image-right.json';
+import panorama from '../../../../templates/pages/panorama.json';
+import centerFocus from '../../../../templates/pages/center-focus.json';
+import imageWithCaption from '../../../../templates/pages/image-with-caption.json';
+import twoLargeTextCenter from '../../../../templates/pages/two-large-text-center.json';
 
 import travelClassic from '../../../../templates/books/travel-classic.json';
 import minimalWhite from '../../../../templates/books/minimal-white.json';
@@ -17,10 +27,20 @@ import minimalWhite from '../../../../templates/books/minimal-white.json';
 const pageTemplates: PageTemplate[] = [
   fullBleed as PageTemplate,
   grid2x2 as PageTemplate,
+  grid2x3 as PageTemplate,
+  grid3x3 as PageTemplate,
   twoLandscape as PageTemplate,
   twoPortrait as PageTemplate,
+  threeVertical as PageTemplate,
   titlePage as PageTemplate,
   oneLargeTwoSmall as PageTemplate,
+  oneTopThreeBottom as PageTemplate,
+  collageFive as PageTemplate,
+  textLeftImageRight as PageTemplate,
+  panorama as PageTemplate,
+  centerFocus as PageTemplate,
+  imageWithCaption as PageTemplate,
+  twoLargeTextCenter as PageTemplate,
 ];
 
 const bookTemplates: BookTemplate[] = [

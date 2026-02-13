@@ -1,0 +1,14 @@
+{
+  "id": "collage-five",
+  "name": "Collage (5 Bilder)",
+  "category": "collage",
+  "description": "Asymmetrisches Collage-Layout mit fünf Bildern",
+  "margin": 3,
+  "slots": [
+    { "id": "large-left", "type": "image", "x": 3, "y": 3, "width": 48, "height": 60, "imageFit": "cover" },
+    { "id": "small-top-right", "type": "image", "x": 53, "y": 3, "width": 44, "height": 29, "imageFit": "cover" },
+    { "id": "small-mid-right", "type": "image", "x": 53, "y": 34, "width": 44, "height": 29, "imageFit": "cover" },
+    { "id": "bottom-left", "type": "image", "x": 3, "y": 65, "width": 30, "height": 32, "imageFit": "cover" },
+    { "id": "bottom-right", "type": "image", "x": 35, "y": 65, "width": 62, "height": 32, "imageFit": "cover" }
+  ]
+}

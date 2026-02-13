@@ -1,0 +1,13 @@
+{
+  "id": "one-top-three-bottom",
+  "name": "1 Oben + 3 Unten",
+  "category": "mixed",
+  "description": "Ein großes Bild oben, drei kleine unten",
+  "margin": 5,
+  "slots": [
+    { "id": "top", "type": "image", "x": 5, "y": 5, "width": 90, "height": 55, "imageFit": "cover" },
+    { "id": "bottom-left", "type": "image", "x": 5, "y": 63, "width": 28, "height": 32, "imageFit": "cover" },
+    { "id": "bottom-center", "type": "image", "x": 36, "y": 63, "width": 28, "height": 32, "imageFit": "cover" },
+    { "id": "bottom-right", "type": "image", "x": 67, "y": 63, "width": 28, "height": 32, "imageFit": "cover" }
+  ]
+}

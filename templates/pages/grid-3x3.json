@@ -1,0 +1,18 @@
+{
+  "id": "grid-3x3",
+  "name": "3x3 Raster",
+  "category": "grid",
+  "description": "Neun Bilder im Raster",
+  "margin": 4,
+  "slots": [
+    { "id": "r1c1", "type": "image", "x": 4, "y": 4, "width": 30, "height": 30, "imageFit": "cover" },
+    { "id": "r1c2", "type": "image", "x": 35, "y": 4, "width": 30, "height": 30, "imageFit": "cover" },
+    { "id": "r1c3", "type": "image", "x": 66, "y": 4, "width": 30, "height": 30, "imageFit": "cover" },
+    { "id": "r2c1", "type": "image", "x": 4, "y": 35, "width": 30, "height": 30, "imageFit": "cover" },
+    { "id": "r2c2", "type": "image", "x": 35, "y": 35, "width": 30, "height": 30, "imageFit": "cover" },
+    { "id": "r2c3", "type": "image", "x": 66, "y": 35, "width": 30, "height": 30, "imageFit": "cover" },
+    { "id": "r3c1", "type": "image", "x": 4, "y": 66, "width": 30, "height": 30, "imageFit": "cover" },
+    { "id": "r3c2", "type": "image", "x": 35, "y": 66, "width": 30, "height": 30, "imageFit": "cover" },
+    { "id": "r3c3", "type": "image", "x": 66, "y": 66, "width": 30, "height": 30, "imageFit": "cover" }
+  ]
+}

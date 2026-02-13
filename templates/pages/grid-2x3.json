@@ -1,0 +1,15 @@
+{
+  "id": "grid-2x3",
+  "name": "2x3 Raster",
+  "category": "grid",
+  "description": "Sechs Bilder im 2x3 Raster",
+  "margin": 4,
+  "slots": [
+    { "id": "r1c1", "type": "image", "x": 4, "y": 4, "width": 45, "height": 29, "imageFit": "cover" },
+    { "id": "r1c2", "type": "image", "x": 51, "y": 4, "width": 45, "height": 29, "imageFit": "cover" },
+    { "id": "r2c1", "type": "image", "x": 4, "y": 35, "width": 45, "height": 29, "imageFit": "cover" },
+    { "id": "r2c2", "type": "image", "x": 51, "y": 35, "width": 45, "height": 29, "imageFit": "cover" },
+    { "id": "r3c1", "type": "image", "x": 4, "y": 66, "width": 45, "height": 29, "imageFit": "cover" },
+    { "id": "r3c2", "type": "image", "x": 51, "y": 66, "width": 45, "height": 29, "imageFit": "cover" }
+  ]
+}

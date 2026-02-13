@@ -1,0 +1,28 @@
+{
+  "id": "image-with-caption",
+  "name": "Bild + Beschriftung",
+  "category": "mixed",
+  "description": "Großes Bild mit Titel und Beschreibung darunter",
+  "margin": 8,
+  "slots": [
+    { "id": "main-image", "type": "image", "x": 8, "y": 8, "width": 84, "height": 62, "imageFit": "cover" },
+    {
+      "id": "title",
+      "type": "text",
+      "x": 8,
+      "y": 74,
+      "width": 84,
+      "height": 8,
+      "textStyle": { "fontSize": 18, "fontWeight": "bold", "align": "left" }
+    },
+    {
+      "id": "description",
+      "type": "text",
+      "x": 8,
+      "y": 83,
+      "width": 84,
+      "height": 10,
+      "textStyle": { "fontSize": 11, "align": "left", "color": "#666666", "lineHeight": 1.5 }
+    }
+  ]
+}
