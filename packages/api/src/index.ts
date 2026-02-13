@@ -9,6 +9,7 @@ import { projectRoutes } from './routes/projects.js';
 import { uploadRoutes } from './routes/upload.js';
 import { exportRoutes } from './routes/export.js';
 import { immichRoutes } from './routes/immich.js';
+import { googlePhotosRoutes } from './routes/google-photos.js';
 import { closeDb } from './db/schema.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -91,6 +92,7 @@ await fastify.register(projectRoutes);
 await fastify.register(uploadRoutes);
 await fastify.register(exportRoutes);
 await fastify.register(immichRoutes);
+await fastify.register(googlePhotosRoutes);
 
 // Graceful shutdown
 const shutdown = async () => {
