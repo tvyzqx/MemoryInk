@@ -1,12 +1,16 @@
 import { useCallback, useState } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { useAppStore } from '../store';
+import { ImmichImport } from './ImmichImport';
 import type { ProjectImage, ImageMetadata } from '@memoryink/core';
 import { generateId } from '@memoryink/core';
+
+type ImportTab = 'files' | 'immich';
 
 export function ImportStep() {
   const { project, addImages, setStep, bookTemplates, createProject } = useAppStore();
   const [projectName, setProjectName] = useState('Mein Fotobuch');
+  const [activeTab, setActiveTab] = useState<ImportTab>('files');
 
   const onDrop = useCallback(
     async (acceptedFiles: File[]) => {
@@ -99,29 +103,53 @@ export function ImportStep() {
           />
         </div>
 
-        <div
-          {...getRootProps()}
-          className={`dropzone ${isDragActive ? 'active' : ''}`}
-        >
-          <input {...getInputProps()} />
-          <div style={{ fontSize: '3rem', marginBottom: 'var(--spacing-md)' }}>
-            📷
-          </div>
-          <div className="dropzone-text">
-            {isDragActive ? (
-              <p>Bilder hier ablegen...</p>
-            ) : (
-              <>
-                <p style={{ fontWeight: 500, marginBottom: 'var(--spacing-xs)' }}>
-                  Bilder hierher ziehen
-                </p>
-                <p style={{ fontSize: '0.875rem' }}>
-                  oder klicken zum Auswählen
-                </p>
-              </>
-            )}
-          </div>
+        {/* Import tabs */}
+        <div className="import-tabs">
+          <button
+            className={`import-tab${activeTab === 'files' ? ' active' : ''}`}
+            onClick={() => setActiveTab('files')}
+          >
+            Dateien
+          </button>
+          <button
+            className={`import-tab${activeTab === 'immich' ? ' active' : ''}`}
+            onClick={() => setActiveTab('immich')}
+          >
+            immich
+          </button>
         </div>
+
+        {/* File upload tab */}
+        {activeTab === 'files' && (
+          <div
+            {...getRootProps()}
+            className={`dropzone ${isDragActive ? 'active' : ''}`}
+          >
+            <input {...getInputProps()} />
+            <div style={{ fontSize: '3rem', marginBottom: 'var(--spacing-md)' }}>
+              📷
+            </div>
+            <div className="dropzone-text">
+              {isDragActive ? (
+                <p>Bilder hier ablegen...</p>
+              ) : (
+                <>
+                  <p style={{ fontWeight: 500, marginBottom: 'var(--spacing-xs)' }}>
+                    Bilder hierher ziehen
+                  </p>
+                  <p style={{ fontSize: '0.875rem' }}>
+                    oder klicken zum Auswählen
+                  </p>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* immich tab */}
+        {activeTab === 'immich' && (
+          <ImmichImport onImported={() => setStep('template')} />
+        )}
 
         {project && project.images.length > 0 && (
           <div style={{ marginTop: 'var(--spacing-lg)' }}>

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { projectRoutes } from './routes/projects.js';
 import { uploadRoutes } from './routes/upload.js';
 import { exportRoutes } from './routes/export.js';
+import { immichRoutes } from './routes/immich.js';
 import { closeDb } from './db/schema.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -89,6 +90,7 @@ fastify.get('/', async () => {
 await fastify.register(projectRoutes);
 await fastify.register(uploadRoutes);
 await fastify.register(exportRoutes);
+await fastify.register(immichRoutes);
 
 // Graceful shutdown
 const shutdown = async () => {
