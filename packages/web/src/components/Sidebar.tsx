@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useAppStore } from '../store';
 
 export function Sidebar() {
@@ -8,11 +9,49 @@ export function Sidebar() {
     setSelectedPageIndex,
     addPage,
     removePage,
+    movePage,
   } = useAppStore();
+
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dropTarget, setDropTarget] = useState<number | null>(null);
 
   if (!project) return null;
 
   const allPages = [project.cover, ...project.pages];
+
+  const handleDragStart = (index: number) => (e: React.DragEvent) => {
+    setDragIndex(index);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('pageIndex', String(index));
+  };
+
+  const handleDragOver = (index: number) => (e: React.DragEvent) => {
+    e.preventDefault();
+    if (dragIndex === null || index === 0) return;
+    e.dataTransfer.dropEffect = 'move';
+    setDropTarget(index);
+  };
+
+  const handleDragLeave = () => {
+    setDropTarget(null);
+  };
+
+  const handleDrop = (targetIndex: number) => (e: React.DragEvent) => {
+    e.preventDefault();
+    setDropTarget(null);
+    setDragIndex(null);
+    if (dragIndex === null || dragIndex === targetIndex || targetIndex === 0) return;
+    // Convert from allPages indices (cover=0) to pages indices (0-based)
+    const fromPageIndex = dragIndex - 1;
+    const toPageIndex = targetIndex - 1;
+    movePage(fromPageIndex, toPageIndex);
+    setSelectedPageIndex(targetIndex);
+  };
+
+  const handleDragEnd = () => {
+    setDragIndex(null);
+    setDropTarget(null);
+  };
 
   return (
     <aside className="sidebar">
@@ -23,13 +62,25 @@ export function Sidebar() {
           const template = pageTemplates.find((t) => t.id === page.templateId);
           const isCover = index === 0;
           const isSelected = index === selectedPageIndex;
+          const isDragging = dragIndex === index;
+          const isDropTarget = dropTarget === index && dropTarget !== dragIndex;
 
           return (
             <div
               key={page.id}
-              className={`page-thumbnail ${isSelected ? 'selected' : ''}`}
+              className={`page-thumbnail${isSelected ? ' selected' : ''}${isDropTarget ? ' drop-target' : ''}`}
               onClick={() => setSelectedPageIndex(index)}
-              style={{ position: 'relative' }}
+              draggable={!isCover}
+              onDragStart={!isCover ? handleDragStart(index) : undefined}
+              onDragOver={handleDragOver(index)}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop(index)}
+              onDragEnd={handleDragEnd}
+              style={{
+                position: 'relative',
+                opacity: isDragging ? 0.4 : 1,
+                cursor: isCover ? 'pointer' : 'grab',
+              }}
             >
               <div
                 style={{
