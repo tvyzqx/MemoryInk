@@ -1,6 +1,6 @@
 import { useAppStore } from './store';
 import { useTemplates } from './hooks/useTemplates';
-import { useUndoRedo } from './hooks/useUndoRedo';
+import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { ImageSidebar } from './components/ImageSidebar';
@@ -11,7 +11,7 @@ import { ExportStep } from './components/ExportStep';
 
 export default function App() {
   useTemplates();
-  useUndoRedo();
+  useKeyboardShortcuts();
   const step = useAppStore((state) => state.step);
 
   return (
