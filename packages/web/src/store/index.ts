@@ -1,17 +1,27 @@
 import { create } from 'zustand';
+import { subscribeWithSelector } from 'zustand/middleware';
 import type {
   BookProject,
   BookTemplate,
   PageTemplate,
   ProjectImage,
   Page,
-  Size,
   ExportSettings,
   SortConfig,
   GroupConfig,
   TextStyle,
 } from '@memoryink/core';
 import { generateId, DEFAULT_EXPORT_SETTINGS } from '@memoryink/core';
+import {
+  saveProject as saveProjectLocal,
+  loadProject as loadProjectLocal,
+  listProjects as listLocalProjects,
+  deleteProjectLocal,
+  saveImageBlob,
+  deleteImageBlob,
+  getProjectImageBlobs,
+  type StoredImage,
+} from './local-db.js';
 
 // ============================================
 // History (Undo/Redo)
@@ -40,10 +50,53 @@ function pushHistory(project: BookProject | null) {
 }
 
 // ============================================
+// Auto-Save (debounced)
+// ============================================
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function debouncedSave(project: BookProject) {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveProjectLocal(project).catch((err) =>
+      console.warn('Auto-save failed:', err),
+    );
+  }, 500);
+}
+
+// ============================================
+// Object URL cache for IndexedDB blobs
+// ============================================
+
+const objectUrlCache = new Map<string, string>();
+
+export function getObjectUrl(imageId: string): string | undefined {
+  return objectUrlCache.get(imageId);
+}
+
+export function setObjectUrl(imageId: string, url: string): void {
+  objectUrlCache.set(imageId, url);
+}
+
+function revokeObjectUrl(imageId: string): void {
+  const url = objectUrlCache.get(imageId);
+  if (url) {
+    URL.revokeObjectURL(url);
+    objectUrlCache.delete(imageId);
+  }
+}
+
+// ============================================
 // Store Types
 // ============================================
 
 export type AppStep = 'import' | 'template' | 'edit' | 'export';
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  updatedAt: string;
+}
 
 export interface AppState {
   // Current step in the workflow
@@ -59,8 +112,15 @@ export interface AppState {
   project: BookProject | null;
   createProject: (name: string, bookTemplate: BookTemplate) => void;
 
+  // Local project management
+  savedProjects: ProjectSummary[];
+  loadSavedProjects: () => Promise<void>;
+  openProject: (id: string) => Promise<void>;
+  deleteProject: (id: string) => Promise<void>;
+
   // Images
   addImages: (images: ProjectImage[]) => void;
+  addImagesWithFiles: (files: File[]) => Promise<void>;
   removeImage: (imageId: string) => void;
 
   // Sorting
@@ -99,258 +159,395 @@ export interface AppState {
 }
 
 // ============================================
+// Helper: Extract image dimensions from File
+// ============================================
+
+function getImageDimensions(file: File): Promise<{ width: number; height: number }> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      resolve({ width: img.naturalWidth, height: img.naturalHeight });
+      URL.revokeObjectURL(url);
+    };
+    img.onerror = () => {
+      resolve({ width: 0, height: 0 });
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  });
+}
+
+// ============================================
 // Store Implementation
 // ============================================
 
-export const useAppStore = create<AppState>((set, get) => ({
-  // Step
-  step: 'import',
-  setStep: (step) => set({ step }),
+export const useAppStore = create<AppState>()(
+  subscribeWithSelector((set, get) => ({
+    // Step
+    step: 'import',
+    setStep: (step) => set({ step }),
 
-  // Templates
-  bookTemplates: [],
-  pageTemplates: [],
-  loadTemplates: (books, pages) =>
-    set({ bookTemplates: books, pageTemplates: pages }),
+    // Templates
+    bookTemplates: [],
+    pageTemplates: [],
+    loadTemplates: (books, pages) =>
+      set({ bookTemplates: books, pageTemplates: pages }),
 
-  // Project
-  project: null,
-  createProject: (name, bookTemplate) => {
-    const project: BookProject = {
-      id: generateId(),
-      name,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      bookTemplateId: bookTemplate.id,
-      size: bookTemplate.defaultSize,
-      bleed: bookTemplate.bleed,
-      cover: {
+    // Project
+    project: null,
+    createProject: (name, bookTemplate) => {
+      const project: BookProject = {
         id: generateId(),
-        templateId: bookTemplate.coverTemplateId,
-        content: [],
-      },
-      pages: [],
-      images: [],
-      fonts: bookTemplate.fonts ?? [],
-    };
-    set({ project, step: 'template' });
+        name,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        bookTemplateId: bookTemplate.id,
+        size: bookTemplate.defaultSize,
+        bleed: bookTemplate.bleed,
+        cover: {
+          id: generateId(),
+          templateId: bookTemplate.coverTemplateId,
+          content: [],
+        },
+        pages: [],
+        images: [],
+        fonts: bookTemplate.fonts ?? [],
+      };
+      set({ project, step: 'template' });
+    },
+
+    // Local project management
+    savedProjects: [],
+
+    loadSavedProjects: async () => {
+      const projects = await listLocalProjects();
+      set({ savedProjects: projects });
+    },
+
+    openProject: async (id: string) => {
+      const stored = await loadProjectLocal(id);
+      if (!stored) return;
+
+      const project = JSON.parse(stored.data) as BookProject;
+
+      // Restore object URLs from IndexedDB blobs
+      const blobs = await getProjectImageBlobs(id);
+      for (const blob of blobs) {
+        const url = URL.createObjectURL(blob.blob);
+        setObjectUrl(blob.id, url);
+      }
+
+      // Update image paths to use object URLs
+      project.images = project.images.map((img) => {
+        const objUrl = getObjectUrl(img.id);
+        if (objUrl) {
+          return { ...img, metadata: { ...img.metadata, path: objUrl } };
+        }
+        return img;
+      });
+
+      set({ project, step: 'edit' });
+    },
+
+    deleteProject: async (id: string) => {
+      // Revoke all object URLs for this project
+      const blobs = await getProjectImageBlobs(id);
+      for (const blob of blobs) {
+        revokeObjectUrl(blob.id);
+      }
+
+      await deleteProjectLocal(id);
+
+      const state = get();
+      if (state.project?.id === id) {
+        set({ project: null, step: 'import' });
+      }
+
+      // Refresh list
+      const projects = await listLocalProjects();
+      set({ savedProjects: projects });
+    },
+
+    // Images
+    addImages: (images) =>
+      set((state) => {
+        if (!state.project) return state;
+        pushHistory(state.project);
+        return {
+          project: {
+            ...state.project,
+            images: [...state.project.images, ...images],
+            updatedAt: new Date(),
+          },
+        };
+      }),
+
+    addImagesWithFiles: async (files: File[]) => {
+      const state = get();
+      if (!state.project) return;
+
+      const newImages: ProjectImage[] = [];
+
+      for (const file of files) {
+        const id = generateId();
+        const dims = await getImageDimensions(file);
+
+        // Store blob in IndexedDB
+        const storedImage: StoredImage = {
+          id,
+          projectId: state.project.id,
+          blob: file,
+          filename: file.name,
+          mimeType: file.type,
+          width: dims.width,
+          height: dims.height,
+        };
+        await saveImageBlob(storedImage);
+
+        // Create object URL for display
+        const objectUrl = URL.createObjectURL(file);
+        setObjectUrl(id, objectUrl);
+
+        newImages.push({
+          id,
+          metadata: {
+            filename: file.name,
+            path: objectUrl,
+            width: dims.width,
+            height: dims.height,
+            fileSize: file.size,
+            mimeType: file.type,
+            exif: {},
+          },
+          used: false,
+        });
+      }
+
+      // Add to store
+      state.addImages(newImages);
+    },
+
+    removeImage: (imageId) => {
+      // Delete from IndexedDB
+      deleteImageBlob(imageId).catch(() => {});
+      revokeObjectUrl(imageId);
+
+      set((state) => {
+        if (!state.project) return state;
+        pushHistory(state.project);
+        return {
+          project: {
+            ...state.project,
+            images: state.project.images.filter((img) => img.id !== imageId),
+            updatedAt: new Date(),
+          },
+        };
+      });
+    },
+
+    // Sorting
+    sortConfig: { criterion: 'date', direction: 'asc' },
+    setSortConfig: (config) => set({ sortConfig: config }),
+    groupConfig: null,
+    setGroupConfig: (config) => set({ groupConfig: config }),
+
+    // Page editing
+    selectedPageIndex: 0,
+    setSelectedPageIndex: (index) => set({ selectedPageIndex: index }),
+
+    changePageTemplate: (pageIndex, templateId) =>
+      set((state) => {
+        if (!state.project) return state;
+        pushHistory(state.project);
+        const pages = [...state.project.pages];
+        const page = pages[pageIndex];
+        if (page) {
+          pages[pageIndex] = { ...page, templateId };
+        }
+        return {
+          project: { ...state.project, pages, updatedAt: new Date() },
+        };
+      }),
+
+    addPage: (position, templateId) =>
+      set((state) => {
+        if (!state.project) return state;
+        pushHistory(state.project);
+        const newPage: Page = {
+          id: generateId(),
+          templateId,
+          content: [],
+        };
+        const pages = [...state.project.pages];
+        pages.splice(position, 0, newPage);
+        return {
+          project: { ...state.project, pages, updatedAt: new Date() },
+        };
+      }),
+
+    removePage: (index) =>
+      set((state) => {
+        if (!state.project) return state;
+        pushHistory(state.project);
+        const pages = state.project.pages.filter((_, i) => i !== index);
+        return {
+          project: { ...state.project, pages, updatedAt: new Date() },
+          selectedPageIndex: Math.min(index, pages.length - 1),
+        };
+      }),
+
+    movePage: (fromIndex, toIndex) =>
+      set((state) => {
+        if (!state.project) return state;
+        pushHistory(state.project);
+        const pages = [...state.project.pages];
+        const [page] = pages.splice(fromIndex, 1);
+        if (page) {
+          pages.splice(toIndex, 0, page);
+        }
+        return {
+          project: { ...state.project, pages, updatedAt: new Date() },
+          selectedPageIndex: toIndex,
+        };
+      }),
+
+    // Slot content
+    setSlotImage: (pageIndex, slotId, imageId) =>
+      set((state) => {
+        if (!state.project) return state;
+        pushHistory(state.project);
+        const pages = [...state.project.pages];
+        const page = pages[pageIndex];
+        if (!page) return state;
+
+        const content = page.content.filter((c) => c.slotId !== slotId);
+        content.push({
+          slotId,
+          type: 'image',
+          imageId,
+          panX: 0.5,
+          panY: 0.5,
+          zoom: 1,
+        });
+
+        pages[pageIndex] = { ...page, content };
+
+        // Mark image as used
+        const images = state.project.images.map((img) =>
+          img.id === imageId ? { ...img, used: true } : img
+        );
+
+        return {
+          project: { ...state.project, pages, images, updatedAt: new Date() },
+        };
+      }),
+
+    setSlotText: (pageIndex, slotId, text) =>
+      set((state) => {
+        if (!state.project) return state;
+        pushHistory(state.project);
+        const pages = [...state.project.pages];
+        const page = pages[pageIndex];
+        if (!page) return state;
+
+        const existing = page.content.find((c) => c.slotId === slotId && c.type === 'text');
+        const content = page.content.filter((c) => c.slotId !== slotId);
+        content.push({
+          slotId,
+          type: 'text',
+          text,
+          style: existing?.type === 'text' ? existing.style : undefined,
+        });
+
+        pages[pageIndex] = { ...page, content };
+        return {
+          project: { ...state.project, pages, updatedAt: new Date() },
+        };
+      }),
+
+    setSlotTextStyle: (pageIndex, slotId, style) =>
+      set((state) => {
+        if (!state.project) return state;
+        pushHistory(state.project);
+        const pages = [...state.project.pages];
+        const page = pages[pageIndex];
+        if (!page) return state;
+
+        const content = page.content.map((c) =>
+          c.slotId === slotId && c.type === 'text'
+            ? { ...c, style: { ...c.style, ...style } }
+            : c
+        );
+
+        pages[pageIndex] = { ...page, content };
+        return {
+          project: { ...state.project, pages, updatedAt: new Date() },
+        };
+      }),
+
+    // Active slot
+    activeSlotId: null,
+    setActiveSlotId: (slotId) => set({ activeSlotId: slotId }),
+
+    setSlotZoomPan: (pageIndex, slotId, zoom, panX, panY) =>
+      set((state) => {
+        if (!state.project) return state;
+        // No history push for zoom/pan — too granular (continuous dragging)
+        const pages = [...state.project.pages];
+        const page = pages[pageIndex];
+        if (!page) return state;
+
+        const content = page.content.map((c) =>
+          c.slotId === slotId && c.type === 'image'
+            ? { ...c, zoom, panX, panY }
+            : c
+        );
+
+        pages[pageIndex] = { ...page, content };
+        return {
+          project: { ...state.project, pages, updatedAt: new Date() },
+        };
+      }),
+
+    // Undo/Redo
+    undo: () =>
+      set((state) => {
+        if (history.past.length === 0 || !state.project) return state;
+        history.future.push(structuredClone(state.project));
+        const previous = history.past.pop()!;
+        return { project: previous };
+      }),
+
+    redo: () =>
+      set((state) => {
+        if (history.future.length === 0 || !state.project) return state;
+        history.past.push(structuredClone(state.project));
+        const next = history.future.pop()!;
+        return { project: next };
+      }),
+
+    canUndo: () => history.past.length > 0,
+    canRedo: () => history.future.length > 0,
+
+    // Export
+    exportSettings: DEFAULT_EXPORT_SETTINGS,
+    setExportSettings: (settings) =>
+      set((state) => ({
+        exportSettings: { ...state.exportSettings, ...settings },
+      })),
+  })),
+);
+
+// ============================================
+// Auto-save subscription
+// ============================================
+
+useAppStore.subscribe(
+  (state) => state.project,
+  (project) => {
+    if (project) {
+      debouncedSave(project);
+    }
   },
-
-  // Images
-  addImages: (images) =>
-    set((state) => {
-      if (!state.project) return state;
-      pushHistory(state.project);
-      return {
-        project: {
-          ...state.project,
-          images: [...state.project.images, ...images],
-          updatedAt: new Date(),
-        },
-      };
-    }),
-
-  removeImage: (imageId) =>
-    set((state) => {
-      if (!state.project) return state;
-      pushHistory(state.project);
-      return {
-        project: {
-          ...state.project,
-          images: state.project.images.filter((img) => img.id !== imageId),
-          updatedAt: new Date(),
-        },
-      };
-    }),
-
-  // Sorting
-  sortConfig: { criterion: 'date', direction: 'asc' },
-  setSortConfig: (config) => set({ sortConfig: config }),
-  groupConfig: null,
-  setGroupConfig: (config) => set({ groupConfig: config }),
-
-  // Page editing
-  selectedPageIndex: 0,
-  setSelectedPageIndex: (index) => set({ selectedPageIndex: index }),
-
-  changePageTemplate: (pageIndex, templateId) =>
-    set((state) => {
-      if (!state.project) return state;
-      pushHistory(state.project);
-      const pages = [...state.project.pages];
-      const page = pages[pageIndex];
-      if (page) {
-        pages[pageIndex] = { ...page, templateId };
-      }
-      return {
-        project: { ...state.project, pages, updatedAt: new Date() },
-      };
-    }),
-
-  addPage: (position, templateId) =>
-    set((state) => {
-      if (!state.project) return state;
-      pushHistory(state.project);
-      const newPage: Page = {
-        id: generateId(),
-        templateId,
-        content: [],
-      };
-      const pages = [...state.project.pages];
-      pages.splice(position, 0, newPage);
-      return {
-        project: { ...state.project, pages, updatedAt: new Date() },
-      };
-    }),
-
-  removePage: (index) =>
-    set((state) => {
-      if (!state.project) return state;
-      pushHistory(state.project);
-      const pages = state.project.pages.filter((_, i) => i !== index);
-      return {
-        project: { ...state.project, pages, updatedAt: new Date() },
-        selectedPageIndex: Math.min(index, pages.length - 1),
-      };
-    }),
-
-  movePage: (fromIndex, toIndex) =>
-    set((state) => {
-      if (!state.project) return state;
-      pushHistory(state.project);
-      const pages = [...state.project.pages];
-      const [page] = pages.splice(fromIndex, 1);
-      if (page) {
-        pages.splice(toIndex, 0, page);
-      }
-      return {
-        project: { ...state.project, pages, updatedAt: new Date() },
-        selectedPageIndex: toIndex,
-      };
-    }),
-
-  // Slot content
-  setSlotImage: (pageIndex, slotId, imageId) =>
-    set((state) => {
-      if (!state.project) return state;
-      pushHistory(state.project);
-      const pages = [...state.project.pages];
-      const page = pages[pageIndex];
-      if (!page) return state;
-
-      const content = page.content.filter((c) => c.slotId !== slotId);
-      content.push({
-        slotId,
-        type: 'image',
-        imageId,
-        panX: 0.5,
-        panY: 0.5,
-        zoom: 1,
-      });
-
-      pages[pageIndex] = { ...page, content };
-
-      // Mark image as used
-      const images = state.project.images.map((img) =>
-        img.id === imageId ? { ...img, used: true } : img
-      );
-
-      return {
-        project: { ...state.project, pages, images, updatedAt: new Date() },
-      };
-    }),
-
-  setSlotText: (pageIndex, slotId, text) =>
-    set((state) => {
-      if (!state.project) return state;
-      pushHistory(state.project);
-      const pages = [...state.project.pages];
-      const page = pages[pageIndex];
-      if (!page) return state;
-
-      const existing = page.content.find((c) => c.slotId === slotId && c.type === 'text');
-      const content = page.content.filter((c) => c.slotId !== slotId);
-      content.push({
-        slotId,
-        type: 'text',
-        text,
-        style: existing?.type === 'text' ? existing.style : undefined,
-      });
-
-      pages[pageIndex] = { ...page, content };
-      return {
-        project: { ...state.project, pages, updatedAt: new Date() },
-      };
-    }),
-
-  setSlotTextStyle: (pageIndex, slotId, style) =>
-    set((state) => {
-      if (!state.project) return state;
-      pushHistory(state.project);
-      const pages = [...state.project.pages];
-      const page = pages[pageIndex];
-      if (!page) return state;
-
-      const content = page.content.map((c) =>
-        c.slotId === slotId && c.type === 'text'
-          ? { ...c, style: { ...c.style, ...style } }
-          : c
-      );
-
-      pages[pageIndex] = { ...page, content };
-      return {
-        project: { ...state.project, pages, updatedAt: new Date() },
-      };
-    }),
-
-  // Active slot
-  activeSlotId: null,
-  setActiveSlotId: (slotId) => set({ activeSlotId: slotId }),
-
-  setSlotZoomPan: (pageIndex, slotId, zoom, panX, panY) =>
-    set((state) => {
-      if (!state.project) return state;
-      // No history push for zoom/pan — too granular (continuous dragging)
-      const pages = [...state.project.pages];
-      const page = pages[pageIndex];
-      if (!page) return state;
-
-      const content = page.content.map((c) =>
-        c.slotId === slotId && c.type === 'image'
-          ? { ...c, zoom, panX, panY }
-          : c
-      );
-
-      pages[pageIndex] = { ...page, content };
-      return {
-        project: { ...state.project, pages, updatedAt: new Date() },
-      };
-    }),
-
-  // Undo/Redo
-  undo: () =>
-    set((state) => {
-      if (history.past.length === 0 || !state.project) return state;
-      history.future.push(structuredClone(state.project));
-      const previous = history.past.pop()!;
-      return { project: previous };
-    }),
-
-  redo: () =>
-    set((state) => {
-      if (history.future.length === 0 || !state.project) return state;
-      history.past.push(structuredClone(state.project));
-      const next = history.future.pop()!;
-      return { project: next };
-    }),
-
-  canUndo: () => history.past.length > 0,
-  canRedo: () => history.future.length > 0,
-
-  // Export
-  exportSettings: DEFAULT_EXPORT_SETTINGS,
-  setExportSettings: (settings) =>
-    set((state) => ({
-      exportSettings: { ...state.exportSettings, ...settings },
-    })),
-}));
+);

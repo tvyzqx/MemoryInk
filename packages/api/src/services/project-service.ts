@@ -1,6 +1,10 @@
 import { db } from '../db/schema.js';
 import { nanoid } from 'nanoid';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import type { BookProject, Page, ProjectImage, Size } from '@memoryink/core';
+
+const EXPORT_DIR = process.env.EXPORT_DIR || './data/exports';
 
 // ============================================
 // Project CRUD
@@ -129,8 +133,24 @@ export function updateProject(id: string, updates: Partial<Pick<BookProject, 'na
 }
 
 export function deleteProject(id: string): boolean {
+  // Collect file paths before deleting DB rows
+  const images = db.prepare('SELECT stored_path, thumbnail_path FROM images WHERE project_id = ?').all(id) as Array<{ stored_path: string; thumbnail_path: string | null }>;
+
+  // Delete DB rows (CASCADE deletes pages + images)
   const result = db.prepare('DELETE FROM projects WHERE id = ?').run(id);
-  return result.changes > 0;
+  if (result.changes === 0) return false;
+
+  // Delete image files from disk
+  for (const img of images) {
+    tryUnlink(img.stored_path);
+    if (img.thumbnail_path) tryUnlink(img.thumbnail_path);
+  }
+
+  // Delete export directory
+  const exportDir = path.join(EXPORT_DIR, id);
+  try { fs.rmSync(exportDir, { recursive: true, force: true }); } catch { /* ignore */ }
+
+  return true;
 }
 
 // ============================================
@@ -271,8 +291,14 @@ export function markImageUsed(projectId: string, imageId: string, used: boolean)
 }
 
 export function deleteImage(projectId: string, imageId: string): boolean {
+  // Get file paths before deleting
+  const img = db.prepare('SELECT stored_path, thumbnail_path FROM images WHERE id = ? AND project_id = ?').get(imageId, projectId) as { stored_path: string; thumbnail_path: string | null } | undefined;
+  if (!img) return false;
+
   const result = db.prepare('DELETE FROM images WHERE id = ? AND project_id = ?').run(imageId, projectId);
   if (result.changes > 0) {
+    tryUnlink(img.stored_path);
+    if (img.thumbnail_path) tryUnlink(img.thumbnail_path);
     touchProject(projectId);
     return true;
   }
@@ -282,6 +308,10 @@ export function deleteImage(projectId: string, imageId: string): boolean {
 // ============================================
 // Helpers
 // ============================================
+
+function tryUnlink(filePath: string): void {
+  try { fs.unlinkSync(filePath); } catch { /* file may already be gone */ }
+}
 
 function touchProject(projectId: string): void {
   db.prepare('UPDATE projects SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), projectId);
