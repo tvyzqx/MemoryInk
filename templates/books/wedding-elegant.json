@@ -1,0 +1,30 @@
+{
+  "id": "wedding-elegant",
+  "name": "Hochzeit Elegant",
+  "category": "wedding",
+  "description": "Elegantes Hochzeitsfotobuch mit romantischen Layouts",
+  "defaultSize": {
+    "width": 300,
+    "height": 210,
+    "unit": "mm"
+  },
+  "bleed": 3,
+  "coverTemplateId": "full-bleed",
+  "pageSequence": [
+    { "templateId": "title-page", "repeat": "once" },
+    { "templateId": "full-bleed", "repeat": 1 },
+    { "templateId": "center-focus", "repeat": "auto" },
+    { "templateId": "two-portrait", "repeat": "auto" },
+    { "templateId": "panorama", "repeat": "auto" },
+    { "templateId": "collage-five", "repeat": "auto" },
+    { "templateId": "image-with-caption", "repeat": "auto" },
+    { "templateId": "two-large-text-center", "repeat": "auto" }
+  ],
+  "fonts": ["Playfair Display", "Lato"],
+  "colorScheme": {
+    "primary": "#8B7355",
+    "secondary": "#D4AF37",
+    "background": "#FDF8F0",
+    "text": "#3C3028"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "id": "portfolio-dark",
+  "name": "Portfolio Dunkel",
+  "category": "portfolio",
+  "description": "Dunkles Portfolio für Fotografen und Kreative",
+  "defaultSize": {
+    "width": 297,
+    "height": 210,
+    "unit": "mm"
+  },
+  "bleed": 3,
+  "coverTemplateId": "full-bleed",
+  "pageSequence": [
+    { "templateId": "title-page", "repeat": "once" },
+    { "templateId": "full-bleed", "repeat": "auto" },
+    { "templateId": "center-focus", "repeat": "auto" },
+    { "templateId": "two-landscape", "repeat": "auto" },
+    { "templateId": "three-vertical", "repeat": "auto" },
+    { "templateId": "panorama", "repeat": "auto" }
+  ],
+  "fonts": ["Playfair Display", "Lato"],
+  "colorScheme": {
+    "primary": "#E0E0E0",
+    "secondary": "#FF6B35",
+    "background": "#1A1A1A",
+    "text": "#F0F0F0"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "id": "baby-pastel",
+  "name": "Baby Pastell",
+  "category": "baby",
+  "description": "Süßes Babyfotobuch in sanften Pastelltönen",
+  "defaultSize": {
+    "width": 200,
+    "height": 200,
+    "unit": "mm"
+  },
+  "bleed": 3,
+  "coverTemplateId": "title-page",
+  "pageSequence": [
+    { "templateId": "title-page", "repeat": "once" },
+    { "templateId": "center-focus", "repeat": "auto" },
+    { "templateId": "full-bleed", "repeat": "auto" },
+    { "templateId": "image-with-caption", "repeat": "auto" },
+    { "templateId": "grid-2x2", "repeat": "auto" },
+    { "templateId": "one-large-two-small", "repeat": "auto" },
+    { "templateId": "text-left-image-right", "repeat": "auto" }
+  ],
+  "fonts": ["Montserrat", "Open Sans"],
+  "colorScheme": {
+    "primary": "#B5A8D0",
+    "secondary": "#F4C2C2",
+    "background": "#FFF9FB",
+    "text": "#4A4453"
+  }
+}

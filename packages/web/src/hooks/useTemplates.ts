@@ -23,6 +23,11 @@ import twoLargeTextCenter from '../../../../templates/pages/two-large-text-cente
 
 import travelClassic from '../../../../templates/books/travel-classic.json';
 import minimalWhite from '../../../../templates/books/minimal-white.json';
+import weddingElegant from '../../../../templates/books/wedding-elegant.json';
+import babyPastel from '../../../../templates/books/baby-pastel.json';
+import yearbookModern from '../../../../templates/books/yearbook-modern.json';
+import portfolioDark from '../../../../templates/books/portfolio-dark.json';
+import cookbookRustic from '../../../../templates/books/cookbook-rustic.json';
 
 const pageTemplates: PageTemplate[] = [
   fullBleed as PageTemplate,
@@ -46,6 +51,11 @@ const pageTemplates: PageTemplate[] = [
 const bookTemplates: BookTemplate[] = [
   travelClassic as BookTemplate,
   minimalWhite as BookTemplate,
+  weddingElegant as BookTemplate,
+  babyPastel as BookTemplate,
+  yearbookModern as BookTemplate,
+  portfolioDark as BookTemplate,
+  cookbookRustic as BookTemplate,
 ];
 
 export function useTemplates() {

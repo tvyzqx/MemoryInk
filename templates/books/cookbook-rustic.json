@@ -1,0 +1,29 @@
+{
+  "id": "cookbook-rustic",
+  "name": "Kochbuch Rustikal",
+  "category": "cookbook",
+  "description": "Rustikales Kochbuch mit Platz für Rezepte und Food-Fotos",
+  "defaultSize": {
+    "width": 210,
+    "height": 260,
+    "unit": "mm"
+  },
+  "bleed": 3,
+  "coverTemplateId": "title-page",
+  "pageSequence": [
+    { "templateId": "title-page", "repeat": "once" },
+    { "templateId": "text-left-image-right", "repeat": "auto" },
+    { "templateId": "full-bleed", "repeat": "auto" },
+    { "templateId": "image-with-caption", "repeat": "auto" },
+    { "templateId": "grid-2x2", "repeat": "auto" },
+    { "templateId": "one-large-two-small", "repeat": "auto" },
+    { "templateId": "two-large-text-center", "repeat": "auto" }
+  ],
+  "fonts": ["Playfair Display", "Open Sans"],
+  "colorScheme": {
+    "primary": "#8B4513",
+    "secondary": "#D2691E",
+    "background": "#FFF8F0",
+    "text": "#3E2723"
+  }
+}

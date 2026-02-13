@@ -1,0 +1,29 @@
+{
+  "id": "yearbook-modern",
+  "name": "Jahrbuch Modern",
+  "category": "yearbook",
+  "description": "Modernes Jahrbuch mit vielen Bildern pro Seite",
+  "defaultSize": {
+    "width": 210,
+    "height": 297,
+    "unit": "mm"
+  },
+  "bleed": 3,
+  "coverTemplateId": "full-bleed",
+  "pageSequence": [
+    { "templateId": "title-page", "repeat": "once" },
+    { "templateId": "grid-3x3", "repeat": "auto" },
+    { "templateId": "grid-2x3", "repeat": "auto" },
+    { "templateId": "collage-five", "repeat": "auto" },
+    { "templateId": "one-top-three-bottom", "repeat": "auto" },
+    { "templateId": "grid-2x2", "repeat": "auto" },
+    { "templateId": "panorama", "repeat": "auto" }
+  ],
+  "fonts": ["Montserrat", "Roboto"],
+  "colorScheme": {
+    "primary": "#1A73E8",
+    "secondary": "#FBBC04",
+    "background": "#FFFFFF",
+    "text": "#202124"
+  }
+}
