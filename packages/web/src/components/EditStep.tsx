@@ -1,7 +1,9 @@
 import { useAppStore } from '../store';
+import { SlotView } from './SlotView';
+import type { ImageSlotContent } from '@memoryink/core';
 
 export function EditStep() {
-  const { project, pageTemplates, selectedPageIndex, setSlotImage } = useAppStore();
+  const { project, pageTemplates, selectedPageIndex, setSlotImage, setActiveSlotId } = useAppStore();
 
   if (!project) return null;
 
@@ -34,7 +36,7 @@ export function EditStep() {
   const getSlotImage = (slotId: string) => {
     const content = currentPage.content.find((c) => c.slotId === slotId);
     if (content?.type !== 'image') return null;
-    return project.images.find((img) => img.id === content.imageId);
+    return project.images.find((img) => img.id === (content as ImageSlotContent).imageId) ?? null;
   };
 
   return (
@@ -55,56 +57,22 @@ export function EditStep() {
           position: 'relative',
           background: template.background ?? 'white',
         }}
+        onClick={() => setActiveSlotId(null)}
       >
         {template.slots.map((slot) => {
           const image = slot.type === 'image' ? getSlotImage(slot.id) : null;
           const content = currentPage.content.find((c) => c.slotId === slot.id);
 
           return (
-            <div
+            <SlotView
               key={slot.id}
-              style={{
-                position: 'absolute',
-                left: `${slot.x}%`,
-                top: `${slot.y}%`,
-                width: `${slot.width}%`,
-                height: `${slot.height}%`,
-                background: image
-                  ? `url(${image.metadata.path}) center/cover`
-                  : 'var(--color-background)',
-                border: '1px dashed var(--color-border)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                overflow: 'hidden',
-              }}
+              slot={slot}
+              image={image}
+              content={content}
+              pageIndex={selectedPageIndex === 0 ? -1 : selectedPageIndex - 1}
               onDrop={handleDrop(slot.id)}
               onDragOver={handleDragOver}
-            >
-              {!image && slot.type === 'image' && (
-                <span
-                  style={{
-                    color: 'var(--color-text-muted)',
-                    fontSize: '0.75rem',
-                  }}
-                >
-                  Bild hierher ziehen
-                </span>
-              )}
-              {slot.type === 'text' && (
-                <span
-                  style={{
-                    color: content?.type === 'text' ? 'inherit' : 'var(--color-text-muted)',
-                    fontSize: slot.textStyle?.fontSize ?? 12,
-                    fontWeight: slot.textStyle?.fontWeight,
-                    textAlign: slot.textStyle?.align ?? 'center',
-                    padding: '0.5rem',
-                  }}
-                >
-                  {content?.type === 'text' ? content.text : 'Text eingeben...'}
-                </span>
-              )}
-            </div>
+            />
           );
         })}
       </div>

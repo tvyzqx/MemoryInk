@@ -53,6 +53,11 @@ export interface AppState {
   // Slot content
   setSlotImage: (pageIndex: number, slotId: string, imageId: string) => void;
   setSlotText: (pageIndex: number, slotId: string, text: string) => void;
+  setSlotZoomPan: (pageIndex: number, slotId: string, zoom: number, panX: number, panY: number) => void;
+
+  // Active slot (for zoom/pan editing)
+  activeSlotId: string | null;
+  setActiveSlotId: (slotId: string | null) => void;
 
   // Export
   exportSettings: ExportSettings;
@@ -223,6 +228,29 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       const content = page.content.filter((c) => c.slotId !== slotId);
       content.push({ slotId, type: 'text', text });
+
+      pages[pageIndex] = { ...page, content };
+      return {
+        project: { ...state.project, pages, updatedAt: new Date() },
+      };
+    }),
+
+  // Active slot
+  activeSlotId: null,
+  setActiveSlotId: (slotId) => set({ activeSlotId: slotId }),
+
+  setSlotZoomPan: (pageIndex, slotId, zoom, panX, panY) =>
+    set((state) => {
+      if (!state.project) return state;
+      const pages = [...state.project.pages];
+      const page = pages[pageIndex];
+      if (!page) return state;
+
+      const content = page.content.map((c) =>
+        c.slotId === slotId && c.type === 'image'
+          ? { ...c, zoom, panX, panY }
+          : c
+      );
 
       pages[pageIndex] = { ...page, content };
       return {

@@ -224,3 +224,63 @@ body {
 .image-thumbnail.used {
   opacity: 0.5;
 }
+
+/* Slot Zoom/Pan Controls */
+.slot-container {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.slot-active {
+  z-index: 1;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.3);
+}
+
+.slot-zoom-controls {
+  position: absolute;
+  bottom: var(--spacing-xs);
+  right: var(--spacing-xs);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  background: rgba(0, 0, 0, 0.6);
+  color: white;
+  border-radius: var(--radius-sm);
+  padding: 2px var(--spacing-xs);
+  font-size: 0.625rem;
+  pointer-events: auto;
+}
+
+.slot-zoom-level {
+  font-variant-numeric: tabular-nums;
+}
+
+.slot-zoom-reset {
+  background: none;
+  border: none;
+  color: white;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 0.625rem;
+  line-height: 1;
+  opacity: 0.8;
+}
+
+.slot-zoom-reset:hover {
+  opacity: 1;
+}
+
+.slot-zoom-hint {
+  position: absolute;
+  bottom: var(--spacing-xs);
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0, 0, 0, 0.5);
+  color: white;
+  border-radius: var(--radius-sm);
+  padding: 2px var(--spacing-sm);
+  font-size: 0.625rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
