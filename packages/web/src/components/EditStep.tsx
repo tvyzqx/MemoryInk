@@ -1,9 +1,10 @@
 import { useAppStore } from '../store';
 import { SlotView } from './SlotView';
-import type { ImageSlotContent } from '@memoryink/core';
+import { TextToolbar } from './TextToolbar';
+import type { ImageSlotContent, TextSlotContent } from '@memoryink/core';
 
 export function EditStep() {
-  const { project, pageTemplates, selectedPageIndex, setSlotImage, setActiveSlotId } = useAppStore();
+  const { project, pageTemplates, selectedPageIndex, setSlotImage, setActiveSlotId, activeSlotId } = useAppStore();
 
   if (!project) return null;
 
@@ -15,6 +16,8 @@ export function EditStep() {
   const template = pageTemplates.find((t) => t.id === currentPage?.templateId);
 
   if (!currentPage || !template) return null;
+
+  const pageIndex = selectedPageIndex === 0 ? -1 : selectedPageIndex - 1;
 
   const handleDrop = (slotId: string) => (e: React.DragEvent) => {
     e.preventDefault();
@@ -39,6 +42,13 @@ export function EditStep() {
     return project.images.find((img) => img.id === (content as ImageSlotContent).imageId) ?? null;
   };
 
+  // Check if active slot is a text slot
+  const activeSlot = activeSlotId ? template.slots.find((s) => s.id === activeSlotId) : null;
+  const activeTextContent = activeSlotId
+    ? currentPage.content.find((c) => c.slotId === activeSlotId && c.type === 'text') as TextSlotContent | undefined
+    : undefined;
+  const isTextSlotActive = activeSlot?.type === 'text';
+
   return (
     <>
       <div style={{ marginBottom: 'var(--spacing-md)', textAlign: 'center' }}>
@@ -50,6 +60,15 @@ export function EditStep() {
         <span style={{ margin: '0 0.5rem', color: 'var(--color-text-muted)' }}>·</span>
         <span style={{ fontWeight: 500 }}>{template.name}</span>
       </div>
+
+      {isTextSlotActive && activeSlotId && (
+        <TextToolbar
+          pageIndex={pageIndex}
+          slotId={activeSlotId}
+          currentStyle={activeTextContent?.style ?? {}}
+          templateStyle={activeSlot?.textStyle}
+        />
+      )}
 
       <div
         className="page-preview"
@@ -69,7 +88,7 @@ export function EditStep() {
               slot={slot}
               image={image}
               content={content}
-              pageIndex={selectedPageIndex === 0 ? -1 : selectedPageIndex - 1}
+              pageIndex={pageIndex}
               onDrop={handleDrop(slot.id)}
               onDragOver={handleDragOver}
             />

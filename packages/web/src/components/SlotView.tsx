@@ -1,4 +1,4 @@
-import { useRef, useState, useCallback } from 'react';
+import { useRef, useState, useCallback, useEffect } from 'react';
 import type { SlotDefinition, ProjectImage, ImageSlotContent, TextSlotContent } from '@memoryink/core';
 import { useAppStore } from '../store';
 
@@ -12,24 +12,91 @@ interface SlotViewProps {
 }
 
 export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }: SlotViewProps) {
-  const { activeSlotId, setActiveSlotId, setSlotZoomPan } = useAppStore();
-  const isActive = activeSlotId === slot.id && slot.type === 'image' && !!image;
+  const { activeSlotId, setActiveSlotId, setSlotZoomPan, setSlotText } = useAppStore();
+  const isActive = activeSlotId === slot.id;
   const containerRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLDivElement>(null);
   const [isPanning, setIsPanning] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
   const panStart = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
 
   const imageContent = content?.type === 'image' ? content as ImageSlotContent : null;
+  const textContent = content?.type === 'text' ? content as TextSlotContent : null;
   const zoom = imageContent?.zoom ?? 1;
   const panX = imageContent?.panX ?? 0.5;
   const panY = imageContent?.panY ?? 0.5;
 
+  // Resolve text style: template defaults merged with content overrides
+  const textStyle = {
+    fontFamily: textContent?.style?.fontFamily ?? slot.textStyle?.fontFamily,
+    fontSize: textContent?.style?.fontSize ?? slot.textStyle?.fontSize ?? 12,
+    fontWeight: textContent?.style?.fontWeight ?? slot.textStyle?.fontWeight,
+    fontStyle: textContent?.style?.fontStyle,
+    color: textContent?.style?.color ?? slot.textStyle?.color,
+    align: textContent?.style?.align ?? slot.textStyle?.align ?? 'center',
+  };
+
+  // Stop editing when slot is deactivated
+  useEffect(() => {
+    if (!isActive && isEditing) {
+      // Save text before deactivating
+      if (textRef.current) {
+        const text = textRef.current.innerText;
+        if (text !== (textContent?.text ?? '')) {
+          setSlotText(pageIndex, slot.id, text);
+        }
+      }
+      setIsEditing(false);
+    }
+  }, [isActive, isEditing, pageIndex, slot.id, textContent?.text, setSlotText]);
+
   const handleClick = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
     if (slot.type === 'image' && image) {
-      e.stopPropagation();
+      setActiveSlotId(slot.id);
+    } else if (slot.type === 'text') {
       setActiveSlotId(slot.id);
     }
   }, [slot.id, slot.type, image, setActiveSlotId]);
 
+  const handleDoubleClick = useCallback((e: React.MouseEvent) => {
+    if (slot.type !== 'text') return;
+    e.stopPropagation();
+    setActiveSlotId(slot.id);
+    setIsEditing(true);
+    // Focus the contentEditable after it renders
+    requestAnimationFrame(() => {
+      if (textRef.current) {
+        textRef.current.focus();
+        // Select all text
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(textRef.current);
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      }
+    });
+  }, [slot.type, slot.id, setActiveSlotId]);
+
+  const handleTextBlur = useCallback(() => {
+    if (!isEditing || !textRef.current) return;
+    const text = textRef.current.innerText;
+    setSlotText(pageIndex, slot.id, text);
+    setIsEditing(false);
+  }, [isEditing, pageIndex, slot.id, setSlotText]);
+
+  const handleTextKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setIsEditing(false);
+      // Restore original text
+      if (textRef.current) {
+        textRef.current.innerText = textContent?.text ?? '';
+      }
+    }
+  }, [textContent?.text]);
+
+  // Image zoom/pan handlers
   const handleWheel = useCallback((e: React.WheelEvent) => {
     if (!image || slot.type !== 'image') return;
     e.preventDefault();
@@ -38,7 +105,6 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }
     const delta = e.deltaY > 0 ? -0.1 : 0.1;
     const newZoom = Math.min(5, Math.max(1, zoom + delta));
 
-    // If zooming back to 1, reset pan
     if (newZoom <= 1) {
       setSlotZoomPan(pageIndex, slot.id, 1, 0.5, 0.5);
     } else {
@@ -47,11 +113,11 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }
   }, [image, slot.type, slot.id, zoom, panX, panY, pageIndex, setSlotZoomPan]);
 
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
-    if (!isActive || zoom <= 1) return;
+    if (slot.type !== 'image' || !isActive || zoom <= 1) return;
     e.preventDefault();
     setIsPanning(true);
     panStart.current = { x: e.clientX, y: e.clientY, panX, panY };
-  }, [isActive, zoom, panX, panY]);
+  }, [slot.type, isActive, zoom, panX, panY]);
 
   const handleMouseMove = useCallback((e: React.MouseEvent) => {
     if (!isPanning || !panStart.current || !containerRef.current) return;
@@ -60,8 +126,6 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }
     const dx = e.clientX - panStart.current.x;
     const dy = e.clientY - panStart.current.y;
 
-    // Convert pixel movement to 0-1 range relative to slot size
-    // Negative because dragging right should move image right (decrease panX from center)
     const sensitivity = 1 / zoom;
     const newPanX = Math.min(1, Math.max(0, panStart.current.panX - dx / rect.width * sensitivity));
     const newPanY = Math.min(1, Math.max(0, panStart.current.panY - dy / rect.height * sensitivity));
@@ -79,15 +143,20 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }
     setSlotZoomPan(pageIndex, slot.id, 1, 0.5, 0.5);
   }, [pageIndex, slot.id, setSlotZoomPan]);
 
-  // Calculate CSS transform for zoomed/panned image
-  // panX/panY: 0-1 (0.5 = centered). We translate based on deviation from center.
+  // CSS transform for zoomed/panned image
   const translateX = (0.5 - panX) * 100 * (zoom - 1) / zoom;
   const translateY = (0.5 - panY) * 100 * (zoom - 1) / zoom;
+
+  const getCursor = () => {
+    if (slot.type === 'text') return isEditing ? 'text' : 'pointer';
+    if (isActive && zoom > 1) return isPanning ? 'grabbing' : 'grab';
+    return 'pointer';
+  };
 
   return (
     <div
       ref={containerRef}
-      className={`slot-container${isActive ? ' slot-active' : ''}`}
+      className={`slot-container${isActive ? ' slot-active' : ''}${isEditing ? ' slot-editing' : ''}`}
       style={{
         position: 'absolute',
         left: `${slot.x}%`,
@@ -96,9 +165,10 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }
         height: `${slot.height}%`,
         border: isActive ? '2px solid var(--color-primary, #3b82f6)' : '1px dashed var(--color-border)',
         overflow: 'hidden',
-        cursor: isActive && zoom > 1 ? (isPanning ? 'grabbing' : 'grab') : 'pointer',
+        cursor: getCursor(),
       }}
       onClick={handleClick}
+      onDoubleClick={handleDoubleClick}
       onWheel={handleWheel}
       onMouseDown={handleMouseDown}
       onMouseMove={handleMouseMove}
@@ -107,7 +177,8 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }
       onDrop={onDrop}
       onDragOver={onDragOver}
     >
-      {image ? (
+      {/* Image slot */}
+      {slot.type === 'image' && image ? (
         <img
           src={image.metadata.path}
           alt=""
@@ -139,28 +210,39 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }
         </span>
       ) : null}
 
+      {/* Text slot */}
       {slot.type === 'text' && (
-        <span
+        <div
+          ref={textRef}
+          contentEditable={isEditing}
+          suppressContentEditableWarning
+          onBlur={handleTextBlur}
+          onKeyDown={isEditing ? handleTextKeyDown : undefined}
           style={{
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'center',
+            justifyContent: textStyle.align === 'left' ? 'flex-start' : textStyle.align === 'right' ? 'flex-end' : 'center',
             width: '100%',
             height: '100%',
-            background: !image ? 'var(--color-background)' : undefined,
-            color: content?.type === 'text' ? 'inherit' : 'var(--color-text-muted)',
-            fontSize: slot.textStyle?.fontSize ?? 12,
-            fontWeight: slot.textStyle?.fontWeight,
-            textAlign: slot.textStyle?.align ?? 'center',
+            background: 'var(--color-background)',
+            color: textContent ? (textStyle.color ?? 'inherit') : 'var(--color-text-muted)',
+            fontFamily: textStyle.fontFamily,
+            fontSize: textStyle.fontSize,
+            fontWeight: textStyle.fontWeight,
+            fontStyle: textStyle.fontStyle,
+            textAlign: textStyle.align as React.CSSProperties['textAlign'],
             padding: '0.5rem',
+            outline: 'none',
+            wordBreak: 'break-word',
+            overflowWrap: 'break-word',
           }}
         >
-          {content?.type === 'text' ? content.text : 'Text eingeben...'}
-        </span>
+          {textContent?.text ?? (isEditing ? '' : 'Doppelklick zum Bearbeiten')}
+        </div>
       )}
 
-      {/* Zoom controls overlay */}
-      {isActive && zoom > 1 && (
+      {/* Image zoom controls */}
+      {isActive && slot.type === 'image' && zoom > 1 && (
         <div className="slot-zoom-controls">
           <span className="slot-zoom-level">{Math.round(zoom * 100)}%</span>
           <button className="slot-zoom-reset" onClick={handleReset} title="Zurücksetzen">
@@ -169,7 +251,7 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }
         </div>
       )}
 
-      {isActive && zoom <= 1 && (
+      {isActive && slot.type === 'image' && zoom <= 1 && image && (
         <div className="slot-zoom-hint">
           Scrollen zum Zoomen
         </div>

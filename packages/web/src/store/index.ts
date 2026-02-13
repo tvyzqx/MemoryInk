@@ -9,6 +9,7 @@ import type {
   ExportSettings,
   SortConfig,
   GroupConfig,
+  TextStyle,
 } from '@memoryink/core';
 import { generateId, DEFAULT_EXPORT_SETTINGS } from '@memoryink/core';
 
@@ -54,8 +55,9 @@ export interface AppState {
   setSlotImage: (pageIndex: number, slotId: string, imageId: string) => void;
   setSlotText: (pageIndex: number, slotId: string, text: string) => void;
   setSlotZoomPan: (pageIndex: number, slotId: string, zoom: number, panX: number, panY: number) => void;
+  setSlotTextStyle: (pageIndex: number, slotId: string, style: Partial<TextStyle>) => void;
 
-  // Active slot (for zoom/pan editing)
+  // Active slot (for zoom/pan and text editing)
   activeSlotId: string | null;
   setActiveSlotId: (slotId: string | null) => void;
 
@@ -226,8 +228,33 @@ export const useAppStore = create<AppState>((set, get) => ({
       const page = pages[pageIndex];
       if (!page) return state;
 
+      const existing = page.content.find((c) => c.slotId === slotId && c.type === 'text');
       const content = page.content.filter((c) => c.slotId !== slotId);
-      content.push({ slotId, type: 'text', text });
+      content.push({
+        slotId,
+        type: 'text',
+        text,
+        style: existing?.type === 'text' ? existing.style : undefined,
+      });
+
+      pages[pageIndex] = { ...page, content };
+      return {
+        project: { ...state.project, pages, updatedAt: new Date() },
+      };
+    }),
+
+  setSlotTextStyle: (pageIndex, slotId, style) =>
+    set((state) => {
+      if (!state.project) return state;
+      const pages = [...state.project.pages];
+      const page = pages[pageIndex];
+      if (!page) return state;
+
+      const content = page.content.map((c) =>
+        c.slotId === slotId && c.type === 'text'
+          ? { ...c, style: { ...c.style, ...style } }
+          : c
+      );
 
       pages[pageIndex] = { ...page, content };
       return {
