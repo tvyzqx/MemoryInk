@@ -3,10 +3,11 @@ import { useDropzone } from 'react-dropzone';
 import { useAppStore } from '../store';
 import { ImmichImport } from './ImmichImport';
 import { GooglePhotosImport } from './GooglePhotosImport';
+import { DropboxImport } from './DropboxImport';
 import type { ProjectImage, ImageMetadata } from '@memoryink/core';
 import { generateId } from '@memoryink/core';
 
-type ImportTab = 'files' | 'immich' | 'google';
+type ImportTab = 'files' | 'immich' | 'google' | 'dropbox';
 
 export function ImportStep() {
   const { project, addImages, setStep, bookTemplates, createProject } = useAppStore();
@@ -124,6 +125,12 @@ export function ImportStep() {
           >
             Google Photos
           </button>
+          <button
+            className={`import-tab${activeTab === 'dropbox' ? ' active' : ''}`}
+            onClick={() => setActiveTab('dropbox')}
+          >
+            Dropbox
+          </button>
         </div>
 
         {/* File upload tab */}
@@ -161,6 +168,11 @@ export function ImportStep() {
         {/* Google Photos tab */}
         {activeTab === 'google' && (
           <GooglePhotosImport onImported={() => setStep('template')} />
+        )}
+
+        {/* Dropbox tab */}
+        {activeTab === 'dropbox' && (
+          <DropboxImport onImported={() => setStep('template')} />
         )}
 
         {project && project.images.length > 0 && (

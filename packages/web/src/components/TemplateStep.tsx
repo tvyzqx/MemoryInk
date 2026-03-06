@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useAppStore } from '../store';
 import type { BookTemplate } from '@memoryink/core';
+import { PageTemplatePreview } from './PageTemplatePreview';
 
 export function TemplateStep() {
   const { bookTemplates, pageTemplates, project, setStep } = useAppStore();
@@ -139,12 +140,36 @@ export function TemplateStep() {
               <span>{template.pageSequence.length} Layouts</span>
             </div>
 
+            {/* Page layout preview strip */}
+            <div
+              style={{
+                display: 'flex',
+                gap: '0.25rem',
+                marginTop: 'var(--spacing-md)',
+                overflowX: 'auto',
+                paddingBottom: '2px',
+              }}
+            >
+              {template.pageSequence.slice(0, 4).map((seq) => {
+                const pt = pageTemplates.find((t) => t.id === seq.templateId);
+                if (!pt) return null;
+                return (
+                  <PageTemplatePreview
+                    key={seq.templateId}
+                    template={pt}
+                    width={64}
+                    height={48}
+                  />
+                );
+              })}
+            </div>
+
             {template.colorScheme && (
               <div
                 style={{
                   display: 'flex',
                   gap: '0.25rem',
-                  marginTop: 'var(--spacing-md)',
+                  marginTop: 'var(--spacing-sm)',
                 }}
               >
                 {Object.values(template.colorScheme).map((color, i) => (

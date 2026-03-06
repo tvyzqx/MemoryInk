@@ -33,7 +33,7 @@
 - [x] Mehr Seiten-Templates (10+)
 - [x] Mehr Buch-Templates (5+)
 - [ ] Template-Kategorien (Hochzeit, Reise, Baby, etc.)
-- [ ] Template-Vorschau mit Beispielbildern
+- [x] Template-Vorschau mit Beispielbildern
 
 ---
 
@@ -49,7 +49,7 @@
 ### 2.2 Cloud-Integration
 - [x] immich API Integration
 - [x] Google Photos API
-- [ ] Dropbox Integration
+- [x] Dropbox Integration
 - [ ] iCloud Photos (via WebDAV)
 - [ ] Album/Ordner-Auswahl
 
