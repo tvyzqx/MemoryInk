@@ -13,6 +13,13 @@ import {
 } from '@memoryink/core';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import {
+  generateColorProfileCss,
+  prepareImagesForCmyk,
+  cleanupCmykTempFiles,
+} from './cmyk.js';
+
+export { convertImageToCmyk, isCmykSupported } from './cmyk.js';
 
 // ============================================
 // PDF Exporter Types
@@ -239,12 +246,15 @@ function generateDocument(
   const totalWidth = widthMm + project.bleed * 2;
   const totalHeight = heightMm + project.bleed * 2;
 
+  const colorProfileCss = generateColorProfileCss(settings.colorProfile);
+
   return `
     <!DOCTYPE html>
     <html>
     <head>
       <meta charset="UTF-8">
       <style>
+        ${colorProfileCss}
         @page {
           size: ${totalWidth}mm ${totalHeight}mm;
           margin: 0;
@@ -329,27 +339,91 @@ export async function exportToPdf(
 
   await fs.mkdir(outputDir, { recursive: true });
 
-  const browser = await getBrowser();
+  // Pre-process images for CMYK if needed
+  let cmykMap = new Map<string, string>();
+  let cmykTmpDirs: string[] = [];
 
-  // Export cover if needed
-  if (opts.target === 'cover' || opts.target === 'all') {
-    const coverHtml = generateDocument([project.cover], templates, project, opts);
-    const coverPath = path.join(outputDir, `${project.name}-cover.pdf`);
-    await exportHtmlToPdf(browser, coverHtml, coverPath, project.size, project.bleed);
-    result.coverPath = coverPath;
-    result.pageCount += 1;
+  if (opts.colorProfile === 'CMYK') {
+    const allImagePaths = [
+      ...extractImagePaths(project.cover, project),
+      ...project.pages.flatMap((p) => extractImagePaths(p, project)),
+    ];
+    const uniquePaths = [...new Set(allImagePaths)];
+    const { converted, tmpDirs } = await prepareImagesForCmyk(uniquePaths, opts.quality);
+    cmykMap = converted;
+    cmykTmpDirs = tmpDirs;
   }
 
-  // Export content if needed
-  if (opts.target === 'content' || opts.target === 'all') {
-    const contentHtml = generateDocument(project.pages, templates, project, opts);
-    const contentPath = path.join(outputDir, `${project.name}-content.pdf`);
-    await exportHtmlToPdf(browser, contentHtml, contentPath, project.size, project.bleed);
-    result.contentPath = contentPath;
-    result.pageCount += project.pages.length;
+  // Apply CMYK image substitutions to project
+  const processedProject = cmykMap.size > 0
+    ? substituteImagePaths(project, cmykMap)
+    : project;
+
+  const browser = await getBrowser();
+
+  try {
+    // Export cover if needed
+    if (opts.target === 'cover' || opts.target === 'all') {
+      const coverHtml = generateDocument([processedProject.cover], templates, processedProject, opts);
+      const coverPath = path.join(outputDir, `${project.name}-cover.pdf`);
+      await exportHtmlToPdf(browser, coverHtml, coverPath, project.size, project.bleed);
+      result.coverPath = coverPath;
+      result.pageCount += 1;
+    }
+
+    // Export content if needed
+    if (opts.target === 'content' || opts.target === 'all') {
+      const contentHtml = generateDocument(processedProject.pages, templates, processedProject, opts);
+      const contentPath = path.join(outputDir, `${project.name}-content.pdf`);
+      await exportHtmlToPdf(browser, contentHtml, contentPath, project.size, project.bleed);
+      result.contentPath = contentPath;
+      result.pageCount += project.pages.length;
+    }
+  } finally {
+    await cleanupCmykTempFiles(cmykTmpDirs);
   }
 
   return result;
+}
+
+/**
+ * Extract all local image paths referenced in a page.
+ */
+function extractImagePaths(page: Page, project: BookProject): string[] {
+  return page.content
+    .filter((c): c is ImageSlotContent => c.type === 'image')
+    .map((c) => {
+      const img = project.images.find((i) => i.id === c.imageId);
+      return img?.metadata.path ?? c.imageId;
+    })
+    .filter((p) => p.startsWith('/') || p.startsWith('file://'));
+}
+
+/**
+ * Return a shallow copy of the project with image paths substituted.
+ */
+function substituteImagePaths(
+  project: BookProject,
+  pathMap: Map<string, string>
+): BookProject {
+  const substituteContent = (content: Page['content']): Page['content'] =>
+    content.map((c) => {
+      if (c.type !== 'image') return c;
+      const ic = c as ImageSlotContent;
+      const newPath = pathMap.get(ic.imageId);
+      return newPath ? { ...ic, imageId: newPath } : ic;
+    });
+
+  const substitutePage = (page: Page): Page => ({
+    ...page,
+    content: substituteContent(page.content),
+  });
+
+  return {
+    ...project,
+    cover: substitutePage(project.cover),
+    pages: project.pages.map(substitutePage),
+  };
 }
 
 /**

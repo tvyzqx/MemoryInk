@@ -4,6 +4,8 @@ import {
   convertUnit,
   generateId,
   DEFAULT_EXPORT_SETTINGS,
+  calculateSpine,
+  PAPER_STOCKS,
 } from './index.js';
 
 // ============================================
@@ -117,5 +119,69 @@ describe('DEFAULT_EXPORT_SETTINGS', () => {
     expect(DEFAULT_EXPORT_SETTINGS.includeBleedMarks).toBe(true);
     expect(DEFAULT_EXPORT_SETTINGS.includeCropMarks).toBe(true);
     expect(DEFAULT_EXPORT_SETTINGS.quality).toBe(95);
+  });
+});
+
+// ============================================
+// calculateSpine
+// ============================================
+
+describe('calculateSpine', () => {
+  it('returns positive spine width for any page count', () => {
+    const result = calculateSpine(0, 210);
+    expect(result.spineWidthMm).toBeGreaterThanOrEqual(1);
+  });
+
+  it('spine grows with page count', () => {
+    const thin = calculateSpine(50, 210);
+    const thick = calculateSpine(200, 210);
+    expect(thick.spineWidthMm).toBeGreaterThan(thin.spineWidthMm);
+  });
+
+  it('hardcover is thicker than softcover for same page count', () => {
+    const soft = calculateSpine(100, 210, '115gsm', 'softcover');
+    const hard = calculateSpine(100, 210, '115gsm', 'hardcover');
+    expect(hard.spineWidthMm).toBeGreaterThan(soft.spineWidthMm);
+  });
+
+  it('heavier paper stock gives thicker spine', () => {
+    const light = calculateSpine(100, 210, '90gsm');
+    const heavy = calculateSpine(100, 210, '200gsm');
+    expect(heavy.spineWidthMm).toBeGreaterThan(light.spineWidthMm);
+  });
+
+  it('totalCoverWidthMm = bookWidth * 2 + spineWidth', () => {
+    const result = calculateSpine(100, 210);
+    expect(result.totalCoverWidthMm).toBeCloseTo(210 * 2 + result.spineWidthMm, 1);
+  });
+
+  it('includes pageCount in result', () => {
+    const result = calculateSpine(42, 210);
+    expect(result.pageCount).toBe(42);
+  });
+
+  it('formula: 100 pages × 0.13mm/page (115gsm) = 13mm spine (softcover)', () => {
+    const result = calculateSpine(100, 210, '115gsm', 'softcover');
+    expect(result.spineWidthMm).toBeCloseTo(13, 1);
+  });
+});
+
+// ============================================
+// PAPER_STOCKS
+// ============================================
+
+describe('PAPER_STOCKS', () => {
+  it('has entries with label and thicknessPerPage', () => {
+    for (const [, stock] of Object.entries(PAPER_STOCKS)) {
+      expect(typeof stock.label).toBe('string');
+      expect(typeof stock.thicknessPerPage).toBe('number');
+      expect(stock.thicknessPerPage).toBeGreaterThan(0);
+    }
+  });
+
+  it('thickness increases with gsm', () => {
+    expect(PAPER_STOCKS['200gsm'].thicknessPerPage).toBeGreaterThan(
+      PAPER_STOCKS['90gsm'].thicknessPerPage
+    );
   });
 });

@@ -341,3 +341,71 @@ export function convertUnit(value: number, from: Unit, to: Unit, dpi = 300): num
 export function generateId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
 }
+
+// --------------------------------------------
+// Cover / Spine Calculation
+// --------------------------------------------
+
+/** Paper stock options with thickness in mm per page (single sheet, both sides = 1 page) */
+export const PAPER_STOCKS = {
+  '90gsm': { label: '90 g/m² (Standard)', thicknessPerPage: 0.1 },
+  '115gsm': { label: '115 g/m² (Hochglanz)', thicknessPerPage: 0.13 },
+  '150gsm': { label: '150 g/m² (Schwer)', thicknessPerPage: 0.17 },
+  '200gsm': { label: '200 g/m² (Extra schwer)', thicknessPerPage: 0.22 },
+} as const;
+
+export type PaperStock = keyof typeof PAPER_STOCKS;
+
+export interface SpineCalculation {
+  /** Width of the spine in mm */
+  spineWidthMm: number;
+  /** Total cover width (front + spine + back) in mm */
+  totalCoverWidthMm: number;
+  /** Number of content pages used for calculation */
+  pageCount: number;
+  /** Paper stock used */
+  paperStock: PaperStock;
+}
+
+/**
+ * Calculate spine width based on page count and paper stock.
+ *
+ * Formula: spine = pageCount × paperThicknessPerPage + coverThickness
+ * Cover boards are typically 2.5mm each (hardcover) or 0 (softcover).
+ */
+export function calculateSpine(
+  pageCount: number,
+  bookWidthMm: number,
+  paperStock: PaperStock = '115gsm',
+  coverType: 'softcover' | 'hardcover' = 'softcover'
+): SpineCalculation {
+  const { thicknessPerPage } = PAPER_STOCKS[paperStock];
+  const coverBoardThickness = coverType === 'hardcover' ? 2.5 * 2 : 0;
+  const spineWidthMm = Math.max(
+    1, // minimum spine width
+    pageCount * thicknessPerPage + coverBoardThickness
+  );
+  const totalCoverWidthMm = bookWidthMm * 2 + spineWidthMm;
+
+  return {
+    spineWidthMm: Math.round(spineWidthMm * 100) / 100,
+    totalCoverWidthMm: Math.round(totalCoverWidthMm * 100) / 100,
+    pageCount,
+    paperStock,
+  };
+}
+
+// --------------------------------------------
+// CMYK / Color Profile Types
+// --------------------------------------------
+
+/** Named ICC color profiles */
+export const ICC_PROFILES = {
+  'sRGB': 'sRGB IEC61966-2.1',
+  'AdobeRGB': 'Adobe RGB (1998)',
+  'CMYK-Coated': 'ISO Coated v2 (ECI)',
+  'CMYK-Uncoated': 'ISO Uncoated',
+  'FOGRA39': 'Fogra39 (ISO Coated v2)',
+} as const;
+
+export type IccProfile = keyof typeof ICC_PROFILES;

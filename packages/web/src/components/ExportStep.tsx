@@ -1,19 +1,28 @@
 import { useState } from 'react';
 import { useAppStore } from '../store';
+import {
+  calculateSpine,
+  convertUnit,
+  PAPER_STOCKS,
+  type PaperStock,
+  type ColorProfile,
+} from '@memoryink/core';
 
 export function ExportStep() {
   const { project, exportSettings, setExportSettings, setStep } = useAppStore();
   const [isExporting, setIsExporting] = useState(false);
+  const [paperStock, setPaperStock] = useState<PaperStock>('115gsm');
+  const [coverType, setCoverType] = useState<'softcover' | 'hardcover'>('softcover');
 
   if (!project) return null;
 
+  const pageCount = project.pages.length;
+  const bookWidthMm = convertUnit(project.size.width, project.size.unit, 'mm');
+  const spine = calculateSpine(pageCount, bookWidthMm, paperStock, coverType);
+
   const handleExport = async () => {
     setIsExporting(true);
-
-    // In real implementation, this would call the PDF exporter
-    // For now, we simulate export
     await new Promise((resolve) => setTimeout(resolve, 2000));
-
     alert('Export abgeschlossen! (Demo-Modus)');
     setIsExporting(false);
   };
@@ -23,6 +32,8 @@ export function ExportStep() {
       <h2 style={{ marginBottom: 'var(--spacing-lg)' }}>PDF exportieren</h2>
 
       <div className="card" style={{ maxWidth: '500px', width: '100%' }}>
+
+        {/* Exportziel */}
         <div style={{ marginBottom: 'var(--spacing-lg)' }}>
           <label className="section-title">Exportziel</label>
           <div style={{ display: 'flex', gap: 'var(--spacing-sm)' }}>
@@ -32,16 +43,13 @@ export function ExportStep() {
                 className={`btn ${exportSettings.target === target ? 'btn-primary' : 'btn-secondary'}`}
                 onClick={() => setExportSettings({ target })}
               >
-                {target === 'cover'
-                  ? 'Nur Cover'
-                  : target === 'content'
-                    ? 'Nur Inhalt'
-                    : 'Alles'}
+                {target === 'cover' ? 'Nur Cover' : target === 'content' ? 'Nur Inhalt' : 'Alles'}
               </button>
             ))}
           </div>
         </div>
 
+        {/* Format */}
         <div style={{ marginBottom: 'var(--spacing-lg)' }}>
           <label className="section-title">Format</label>
           <div style={{ display: 'flex', gap: 'var(--spacing-sm)' }}>
@@ -51,18 +59,43 @@ export function ExportStep() {
                 className={`btn ${exportSettings.format === format ? 'btn-primary' : 'btn-secondary'}`}
                 onClick={() => setExportSettings({ format })}
               >
-                {format === 'pdf'
-                  ? 'Standard PDF'
-                  : format === 'pdf-x1a'
-                    ? 'PDF/X-1a'
-                    : 'PDF/X-4'}
+                {format}
               </button>
             ))}
           </div>
+          {exportSettings.format !== 'pdf' && (
+            <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: 'var(--spacing-xs)' }}>
+              {exportSettings.format === 'pdf-x1a'
+                ? 'PDF/X-1a: CMYK-only, für ISO-konforme Druckereien'
+                : 'PDF/X-4: Unterstützt Transparenzen und ICC-Profile'}
+            </p>
+          )}
         </div>
 
+        {/* Farbprofil */}
         <div style={{ marginBottom: 'var(--spacing-lg)' }}>
-          <label className="section-title">Auflösung</label>
+          <label className="section-title">Farbprofil</label>
+          <div style={{ display: 'flex', gap: 'var(--spacing-sm)', flexWrap: 'wrap' }}>
+            {(['sRGB', 'AdobeRGB', 'CMYK'] as const).map((profile) => (
+              <button
+                key={profile}
+                className={`btn ${exportSettings.colorProfile === profile ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => setExportSettings({ colorProfile: profile as ColorProfile })}
+              >
+                {profile}
+              </button>
+            ))}
+          </div>
+          {exportSettings.colorProfile === 'CMYK' && (
+            <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: 'var(--spacing-xs)' }}>
+              CMYK: sRGB → ISO Coated v2 (Fogra39). Empfohlen für professionellen Druck.
+            </p>
+          )}
+        </div>
+
+        {/* DPI */}
+        <div style={{ marginBottom: 'var(--spacing-lg)' }}>
+          <label className="section-title">Auflösung (DPI)</label>
           <select
             value={exportSettings.dpi}
             onChange={(e) => setExportSettings({ dpi: Number(e.target.value) })}
@@ -79,6 +112,7 @@ export function ExportStep() {
           </select>
         </div>
 
+        {/* Optionen */}
         <div style={{ marginBottom: 'var(--spacing-lg)' }}>
           <label className="section-title">Optionen</label>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)' }}>
@@ -86,9 +120,7 @@ export function ExportStep() {
               <input
                 type="checkbox"
                 checked={exportSettings.includeCropMarks}
-                onChange={(e) =>
-                  setExportSettings({ includeCropMarks: e.target.checked })
-                }
+                onChange={(e) => setExportSettings({ includeCropMarks: e.target.checked })}
               />
               Schnittmarken einschließen
             </label>
@@ -96,15 +128,78 @@ export function ExportStep() {
               <input
                 type="checkbox"
                 checked={exportSettings.includeBleedMarks}
-                onChange={(e) =>
-                  setExportSettings({ includeBleedMarks: e.target.checked })
-                }
+                onChange={(e) => setExportSettings({ includeBleedMarks: e.target.checked })}
               />
               Beschnittmarken einschließen
             </label>
           </div>
         </div>
 
+        {/* Buchrücken-Berechnung */}
+        <div style={{ marginBottom: 'var(--spacing-lg)' }}>
+          <label className="section-title">Buchrücken-Berechnung</label>
+          <div style={{ display: 'flex', gap: 'var(--spacing-sm)', marginBottom: 'var(--spacing-sm)' }}>
+            <div style={{ flex: 1 }}>
+              <label style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', display: 'block', marginBottom: '0.25rem' }}>
+                Papiersorte
+              </label>
+              <select
+                value={paperStock}
+                onChange={(e) => setPaperStock(e.target.value as PaperStock)}
+                style={{
+                  width: '100%',
+                  padding: 'var(--spacing-sm)',
+                  borderRadius: 'var(--radius-md)',
+                  border: '1px solid var(--color-border)',
+                  fontSize: '0.8rem',
+                }}
+              >
+                {Object.entries(PAPER_STOCKS).map(([key, { label }]) => (
+                  <option key={key} value={key}>{label}</option>
+                ))}
+              </select>
+            </div>
+            <div style={{ flex: 1 }}>
+              <label style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', display: 'block', marginBottom: '0.25rem' }}>
+                Einband
+              </label>
+              <select
+                value={coverType}
+                onChange={(e) => setCoverType(e.target.value as 'softcover' | 'hardcover')}
+                style={{
+                  width: '100%',
+                  padding: 'var(--spacing-sm)',
+                  borderRadius: 'var(--radius-md)',
+                  border: '1px solid var(--color-border)',
+                  fontSize: '0.8rem',
+                }}
+              >
+                <option value="softcover">Softcover</option>
+                <option value="hardcover">Hardcover</option>
+              </select>
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: 'var(--spacing-md)',
+              background: 'var(--color-background)',
+              borderRadius: 'var(--radius-md)',
+              fontSize: '0.875rem',
+            }}
+          >
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.25rem' }}>
+              <span style={{ color: 'var(--color-text-muted)' }}>Seiten:</span>
+              <span style={{ fontWeight: 500 }}>{spine.pageCount}</span>
+              <span style={{ color: 'var(--color-text-muted)' }}>Buchrückenbreite:</span>
+              <span style={{ fontWeight: 500 }}>{spine.spineWidthMm} mm</span>
+              <span style={{ color: 'var(--color-text-muted)' }}>Cover-Gesamtbreite:</span>
+              <span style={{ fontWeight: 500 }}>{spine.totalCoverWidthMm} mm</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Zusammenfassung */}
         <div
           style={{
             padding: 'var(--spacing-md)',
@@ -116,12 +211,10 @@ export function ExportStep() {
           <div className="section-title">Zusammenfassung</div>
           <div style={{ fontSize: '0.875rem' }}>
             <div>Projektname: {project.name}</div>
-            <div>
-              Größe: {project.size.width}x{project.size.height}
-              {project.size.unit}
-            </div>
-            <div>Beschnitt: {project.bleed}mm</div>
+            <div>Größe: {project.size.width}×{project.size.height} {project.size.unit}</div>
+            <div>Beschnitt: {project.bleed} mm</div>
             <div>Seiten: {project.pages.length + 1} (inkl. Cover)</div>
+            <div>Farbprofil: {exportSettings.colorProfile}</div>
             <div>Bilder verwendet: {project.images.filter((i) => i.used).length}</div>
           </div>
         </div>

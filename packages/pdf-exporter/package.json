@@ -19,7 +19,8 @@
   },
   "dependencies": {
     "@memoryink/core": "workspace:*",
-    "puppeteer": "^23.0.0"
+    "puppeteer": "^23.0.0",
+    "sharp": "^0.33.0"
   },
   "devDependencies": {
     "typescript": "^5.7.0",
