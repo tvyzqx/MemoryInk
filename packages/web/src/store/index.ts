@@ -90,7 +90,7 @@ function revokeObjectUrl(imageId: string): void {
 // Store Types
 // ============================================
 
-export type AppStep = 'import' | 'template' | 'edit' | 'export';
+export type AppStep = 'import' | 'template' | 'edit' | 'export' | 'template-editor';
 
 export interface ProjectSummary {
   id: string;

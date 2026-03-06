@@ -8,6 +8,7 @@ import { ImportStep } from './components/ImportStep';
 import { TemplateStep } from './components/TemplateStep';
 import { EditStep } from './components/EditStep';
 import { ExportStep } from './components/ExportStep';
+import { TemplateEditorStep } from './components/TemplateEditorStep';
 
 export default function App() {
   useTemplates();
@@ -16,11 +17,13 @@ export default function App() {
 
   return (
     <div className="app">
-      <Header />
+      {step !== 'template-editor' && <Header />}
 
       {step === 'import' && <ImportStep />}
 
       {step === 'template' && <TemplateStep />}
+
+      {step === 'template-editor' && <TemplateEditorStep />}
 
       {(step === 'edit' || step === 'export') && (
         <>

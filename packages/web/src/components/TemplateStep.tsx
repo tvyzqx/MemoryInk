@@ -170,6 +170,13 @@ export function TemplateStep() {
           ← Zurück
         </button>
         <button
+          className="btn btn-secondary"
+          onClick={() => setStep('template-editor')}
+          title="Eigenes Seiten-Template visuell erstellen"
+        >
+          + Eigenes Template
+        </button>
+        <button
           className="btn btn-primary"
           onClick={handleGenerateLayout}
           disabled={!selectedTemplate}
