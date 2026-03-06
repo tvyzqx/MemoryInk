@@ -365,6 +365,34 @@ export interface FaceDetectionResult {
 }
 
 // --------------------------------------------
+// Duplicate Detection Types
+// --------------------------------------------
+
+export interface DuplicateGroup {
+  /** Index of the "best" representative image (highest resolution) in imageIds */
+  keepIndex: number;
+  /** All image IDs in this group, representative first */
+  imageIds: string[];
+  /** Similarity score 0–1 (1 = identical) */
+  similarity: number;
+}
+
+// --------------------------------------------
+// Highlight Selection Types
+// --------------------------------------------
+
+export interface ImageScore {
+  imageId: string;
+  /** Composite highlight score 0–1 */
+  score: number;
+  breakdown: {
+    quality: number;
+    scene: number;
+    faces: number;
+  };
+}
+
+// --------------------------------------------
 // Sorting & Grouping
 // --------------------------------------------
 

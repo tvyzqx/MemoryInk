@@ -23,15 +23,15 @@
 - [ ] Session-Management
 
 ### 1.2 Editor Verbesserungen
-- [ ] Bild-Zoom und Pan innerhalb Slots
-- [ ] Text-Bearbeitung inline
-- [ ] Undo/Redo Funktionalität
-- [ ] Seiten per Drag & Drop umsortieren
-- [ ] Keyboard Shortcuts
+- [x] Bild-Zoom und Pan innerhalb Slots
+- [x] Text-Bearbeitung inline
+- [x] Undo/Redo Funktionalität
+- [x] Seiten per Drag & Drop umsortieren
+- [x] Keyboard Shortcuts
 
 ### 1.3 Template-System
-- [ ] Mehr Seiten-Templates (10+)
-- [ ] Mehr Buch-Templates (5+)
+- [x] Mehr Seiten-Templates (10+)
+- [x] Mehr Buch-Templates (5+)
 - [ ] Template-Kategorien (Hochzeit, Reise, Baby, etc.)
 - [ ] Template-Vorschau mit Beispielbildern
 
@@ -40,23 +40,23 @@
 ## Phase 2: Erweiterte Features
 
 ### 2.1 Intelligente Bildauswahl
-- [ ] Gesichtserkennung (face-api.js / TensorFlow.js)
-- [ ] Szenen-Erkennung (Landschaft, Portrait, etc.)
-- [ ] Qualitätsbewertung (Schärfe, Belichtung)
-- [ ] Duplikat-Erkennung
-- [ ] Automatische Highlights auswählen
+- [x] Gesichtserkennung (face-api.js / TensorFlow.js)
+- [x] Szenen-Erkennung (Landschaft, Portrait, etc.)
+- [x] Qualitätsbewertung (Schärfe, Belichtung)
+- [x] Duplikat-Erkennung
+- [x] Automatische Highlights auswählen
 
 ### 2.2 Cloud-Integration
-- [ ] immich API Integration
-- [ ] Google Photos API
+- [x] immich API Integration
+- [x] Google Photos API
 - [ ] Dropbox Integration
 - [ ] iCloud Photos (via WebDAV)
 - [ ] Album/Ordner-Auswahl
 
 ### 2.3 Export-Erweiterungen
-- [ ] CMYK-Farbprofil-Unterstützung
+- [x] CMYK-Farbprofil-Unterstützung
 - [ ] PDF/X-1a und PDF/X-4 vollständig
-- [ ] Cover-Spine Berechnung (basierend auf Seitenzahl)
+- [x] Cover-Spine Berechnung (basierend auf Seitenzahl)
 - [ ] Verschiedene Druckerei-Presets
 - [ ] Direkte Bestellung bei Druckereien (API)
 
@@ -65,11 +65,11 @@
 ## Phase 3: Template Builder
 
 ### 3.1 Visueller Template-Editor
-- [ ] Drag & Drop Slot-Erstellung
-- [ ] Slot-Größe und Position anpassen
-- [ ] Grid/Snap Funktionalität
-- [ ] Template-Vorschau
-- [ ] Export/Import von Templates
+- [x] Drag & Drop Slot-Erstellung
+- [x] Slot-Größe und Position anpassen
+- [x] Grid/Snap Funktionalität
+- [x] Template-Vorschau
+- [x] Export/Import von Templates
 
 ### 3.2 Template-Marketplace
 - [ ] Template-Sharing
@@ -99,10 +99,10 @@
 
 ## Technische Schulden
 
-- [ ] Unit Tests für alle Packages
-- [ ] E2E Tests (Playwright)
-- [ ] CI/CD Pipeline (GitHub Actions)
-- [ ] Docker Setup
+- [x] Unit Tests für alle Packages
+- [x] E2E Tests (Playwright)
+- [x] CI/CD Pipeline (GitHub Actions)
+- [x] Docker Setup
 - [ ] Dokumentation verbessern
 - [ ] Performance-Optimierung (große Bildmengen)
 

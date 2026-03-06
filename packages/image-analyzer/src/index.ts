@@ -340,3 +340,7 @@ export { assessQuality, assessImagesBatch } from './quality.js';
 export { detectScene, detectScenesBatch, SCENE_LABELS } from './scene.js';
 export { detectFaces, detectFacesBatch, groupByFacePresence, downloadFaceModels } from './faces.js';
 export type { FaceDetectionOptions, FaceGroup } from './faces.js';
+export { computeHash, hammingDistance, detectDuplicates, findDuplicatesInProject } from './duplicates.js';
+export type { DuplicateDetectionOptions, DuplicateGroup } from './duplicates.js';
+export { scoreImage, selectHighlights, autoSelectHighlights } from './highlights.js';
+export type { ImageScore, ScoreImageOptions, HighlightSelectionOptions } from './highlights.js';
