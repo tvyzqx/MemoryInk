@@ -87,7 +87,7 @@
 
 ### 4.2 Mobile App
 - [ ] Responsive Web-Design
-- [ ] PWA Support
+- [x] PWA Support
 - [ ] Native App (React Native / Capacitor)
 
 ### 4.3 Business Features
@@ -103,7 +103,7 @@
 - [x] E2E Tests (Playwright)
 - [x] CI/CD Pipeline (GitHub Actions)
 - [x] Docker Setup
-- [ ] Dokumentation verbessern
+- [x] Dokumentation verbessern
 - [x] Performance-Optimierung (große Bildmengen)
 
 ---
