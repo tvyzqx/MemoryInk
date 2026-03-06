@@ -4,6 +4,7 @@ import type Konva from 'konva';
 import { useAppStore } from '../store';
 import type { PageTemplate, SlotDefinition, SlotType, ImageFit } from '@memoryink/core';
 import { generateId } from '@memoryink/core';
+import { TemplateShare } from './TemplateShare';
 
 // ============================================
 // Types
@@ -427,6 +428,23 @@ export function TemplateEditorStep() {
               Als JSON exportieren
             </button>
           </div>
+
+          {/* Template sharing */}
+          <TemplateShare
+            exportedJson={exportJson ?? undefined}
+            onImport={(template) => {
+              setState({
+                name: template.name,
+                category: template.category ?? '',
+                slots: template.slots.map((s) => ({ ...s, selected: false })),
+                selectedId: null,
+                showGrid: state.showGrid,
+                gridSize: state.gridSize,
+                snapToGrid: state.snapToGrid,
+              });
+              setExportJson(null);
+            }}
+          />
         </aside>
 
         {/* ── Canvas ─────────────────────────────────────────────── */}

@@ -458,3 +458,127 @@ body {
 .album-card-info {
   padding: var(--spacing-sm);
 }
+
+/* ============================================
+   Responsive Design
+   ============================================ */
+
+/* Tablet (≤ 1024px): collapse right sidebar */
+@media (max-width: 1024px) {
+  .app {
+    grid-template-columns: 220px 1fr;
+    grid-template-rows: 60px 1fr;
+  }
+
+  .sidebar-right {
+    display: none;
+  }
+}
+
+/* Mobile (≤ 768px): single column, bottom nav */
+@media (max-width: 768px) {
+  .app {
+    grid-template-columns: 1fr;
+    grid-template-rows: 56px 1fr auto;
+    height: 100dvh;
+  }
+
+  .sidebar {
+    border-right: none;
+    border-top: 1px solid var(--color-border);
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: var(--spacing-sm);
+    /* Show as bottom sheet */
+    order: 3;
+    max-height: 140px;
+  }
+
+  .sidebar-right {
+    display: none;
+  }
+
+  .main-content {
+    padding: var(--spacing-md);
+    order: 2;
+    overflow: auto;
+  }
+
+  /* Stack page list horizontally on mobile */
+  .page-list {
+    flex-direction: row;
+    overflow-x: auto;
+    padding-bottom: var(--spacing-xs);
+  }
+
+  .page-thumbnail {
+    flex-shrink: 0;
+    width: 60px;
+    height: 60px;
+  }
+
+  /* Larger tap targets on mobile */
+  .btn {
+    min-height: 40px;
+    padding: var(--spacing-sm) var(--spacing-md);
+  }
+
+  /* Compact header on mobile */
+  .header {
+    padding: 0 var(--spacing-md);
+    gap: var(--spacing-sm);
+  }
+
+  /* Full-width cards on mobile */
+  .card {
+    max-width: 100% !important;
+    border-radius: var(--radius-md);
+  }
+
+  /* Template grid: 1 column on mobile */
+  .template-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  /* Image grid: 2 columns on mobile */
+  .image-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  /* Import tabs: scrollable on mobile */
+  .import-tabs {
+    overflow-x: auto;
+    flex-shrink: 0;
+  }
+
+  .import-tab {
+    white-space: nowrap;
+    font-size: 0.8rem;
+    padding: var(--spacing-xs) var(--spacing-sm);
+  }
+}
+
+/* Small mobile (≤ 480px) */
+@media (max-width: 480px) {
+  .header {
+    padding: 0 var(--spacing-sm);
+  }
+
+  .main-content {
+    padding: var(--spacing-sm);
+  }
+}
+
+/* Print media: hide UI chrome */
+@media print {
+  .header,
+  .sidebar,
+  .sidebar-right {
+    display: none !important;
+  }
+
+  .main-content {
+    padding: 0;
+    overflow: visible;
+  }
+}

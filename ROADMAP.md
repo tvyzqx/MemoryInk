@@ -72,7 +72,7 @@
 - [x] Export/Import von Templates
 
 ### 3.2 Template-Marketplace
-- [ ] Template-Sharing
+- [x] Template-Sharing
 - [ ] Community Templates
 - [ ] Premium Templates
 
@@ -86,7 +86,7 @@
 - [ ] Projekt-Sharing
 
 ### 4.2 Mobile App
-- [ ] Responsive Web-Design
+- [x] Responsive Web-Design
 - [x] PWA Support
 - [ ] Native App (React Native / Capacitor)
 
