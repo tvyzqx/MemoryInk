@@ -452,6 +452,109 @@ export function generateId(): string {
 }
 
 // --------------------------------------------
+// Print Service Presets
+// --------------------------------------------
+
+export interface PrintServicePreset {
+  id: string;
+  name: string;
+  /** Country / language hint */
+  country: string;
+  /** Recommended DPI */
+  dpi: 150 | 300 | 600;
+  /** Recommended color profile */
+  colorProfile: ColorProfile;
+  /** Recommended bleed in mm */
+  bleedMm: number;
+  /** Paper stock hint */
+  paperStock: PaperStock;
+  /** Cover type hint */
+  coverType: 'softcover' | 'hardcover';
+  /** PDF/X conformance required */
+  pdfXConformance: PdfXConformance;
+  /** Output condition for PDF/X */
+  outputConditionIdentifier?: string;
+  /** Notes shown in the UI */
+  notes?: string;
+}
+
+export const PRINT_SERVICE_PRESETS: PrintServicePreset[] = [
+  {
+    id: 'pixum',
+    name: 'Pixum',
+    country: 'DE',
+    dpi: 300,
+    colorProfile: 'sRGB',
+    bleedMm: 3,
+    paperStock: '115gsm',
+    coverType: 'softcover',
+    pdfXConformance: 'none',
+    notes: 'sRGB PDF, 300 DPI, 3 mm Beschnitt',
+  },
+  {
+    id: 'cewe',
+    name: 'CEWE',
+    country: 'DE',
+    dpi: 300,
+    colorProfile: 'sRGB',
+    bleedMm: 3,
+    paperStock: '115gsm',
+    coverType: 'hardcover',
+    pdfXConformance: 'none',
+    notes: 'sRGB PDF, 300 DPI, 3 mm Beschnitt',
+  },
+  {
+    id: 'dm-fotobuch',
+    name: 'dm Fotobuch',
+    country: 'DE',
+    dpi: 300,
+    colorProfile: 'sRGB',
+    bleedMm: 2,
+    paperStock: '90gsm',
+    coverType: 'softcover',
+    pdfXConformance: 'none',
+    notes: 'sRGB PDF, 300 DPI, 2 mm Beschnitt',
+  },
+  {
+    id: 'myposter',
+    name: 'myposter',
+    country: 'DE',
+    dpi: 300,
+    colorProfile: 'sRGB',
+    bleedMm: 3,
+    paperStock: '150gsm',
+    coverType: 'softcover',
+    pdfXConformance: 'none',
+    notes: 'sRGB PDF, 300 DPI, 3 mm Beschnitt',
+  },
+  {
+    id: 'druckerei-professional',
+    name: 'Professionelle Druckerei',
+    country: 'DE',
+    dpi: 300,
+    colorProfile: 'CMYK',
+    bleedMm: 3,
+    paperStock: '115gsm',
+    coverType: 'softcover',
+    pdfXConformance: 'PDF/X-1a:2003',
+    outputConditionIdentifier: 'FOGRA39',
+    notes: 'CMYK PDF/X-1a, 300 DPI, 3 mm Beschnitt, Fogra39',
+  },
+  {
+    id: 'shutterfly',
+    name: 'Shutterfly',
+    country: 'US',
+    dpi: 300,
+    colorProfile: 'sRGB',
+    bleedMm: 3,
+    paperStock: '115gsm',
+    coverType: 'hardcover',
+    pdfXConformance: 'none',
+    notes: 'sRGB PDF, 300 DPI, 3 mm Beschnitt',
+  },
+];
+
+// --------------------------------------------
 // Cover / Spine Calculation
 // --------------------------------------------
 

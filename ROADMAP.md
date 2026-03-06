@@ -32,7 +32,7 @@
 ### 1.3 Template-System
 - [x] Mehr Seiten-Templates (10+)
 - [x] Mehr Buch-Templates (5+)
-- [ ] Template-Kategorien (Hochzeit, Reise, Baby, etc.)
+- [x] Template-Kategorien (Hochzeit, Reise, Baby, etc.)
 - [x] Template-Vorschau mit Beispielbildern
 
 ---
@@ -57,7 +57,7 @@
 - [x] CMYK-Farbprofil-Unterstützung
 - [x] PDF/X-1a und PDF/X-4 vollständig
 - [x] Cover-Spine Berechnung (basierend auf Seitenzahl)
-- [ ] Verschiedene Druckerei-Presets
+- [x] Verschiedene Druckerei-Presets
 - [ ] Direkte Bestellung bei Druckereien (API)
 
 ---

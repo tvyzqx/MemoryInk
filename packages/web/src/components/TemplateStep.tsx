@@ -1,12 +1,43 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { useAppStore } from '../store';
 import type { BookTemplate } from '@memoryink/core';
 import { PageTemplatePreview } from './PageTemplatePreview';
+
+const CATEGORY_LABELS: Record<string, string> = {
+  wedding: 'Hochzeit',
+  travel: 'Reise',
+  baby: 'Baby & Familie',
+  portfolio: 'Portfolio',
+  minimal: 'Minimalistisch',
+  yearbook: 'Jahrbuch',
+  cookbook: 'Kochbuch',
+  birthday: 'Geburtstag',
+  nature: 'Natur',
+  sport: 'Sport',
+};
 
 export function TemplateStep() {
   const { bookTemplates, pageTemplates, project, setStep } = useAppStore();
   const [selectedTemplate, setSelectedTemplate] = useState<BookTemplate | null>(
     bookTemplates[0] ?? null
+  );
+  const [activeCategory, setActiveCategory] = useState<string>('all');
+
+  // Collect unique categories
+  const categories = useMemo(() => {
+    const cats = new Set<string>();
+    for (const t of bookTemplates) {
+      if (t.category) cats.add(t.category);
+    }
+    return ['all', ...Array.from(cats).sort()];
+  }, [bookTemplates]);
+
+  const filteredTemplates = useMemo(
+    () =>
+      activeCategory === 'all'
+        ? bookTemplates
+        : bookTemplates.filter((t) => t.category === activeCategory),
+    [bookTemplates, activeCategory]
   );
 
   const handleGenerateLayout = () => {
@@ -93,6 +124,28 @@ export function TemplateStep() {
     >
       <h2>Buch-Template auswählen</h2>
 
+      {/* Category filter */}
+      <div
+        style={{
+          display: 'flex',
+          gap: 'var(--spacing-sm)',
+          flexWrap: 'wrap',
+          maxWidth: '1000px',
+          width: '100%',
+        }}
+      >
+        {categories.map((cat) => (
+          <button
+            key={cat}
+            className={`btn ${activeCategory === cat ? 'btn-primary' : 'btn-secondary'}`}
+            style={{ fontSize: '0.8rem', padding: '0.25rem 0.75rem' }}
+            onClick={() => setActiveCategory(cat)}
+          >
+            {cat === 'all' ? 'Alle' : (CATEGORY_LABELS[cat] ?? cat)}
+          </button>
+        ))}
+      </div>
+
       <div
         style={{
           display: 'grid',
@@ -102,7 +155,7 @@ export function TemplateStep() {
           width: '100%',
         }}
       >
-        {bookTemplates.map((template) => (
+        {filteredTemplates.map((template) => (
           <div
             key={template.id}
             className={`card template-card ${selectedTemplate?.id === template.id ? 'selected' : ''}`}

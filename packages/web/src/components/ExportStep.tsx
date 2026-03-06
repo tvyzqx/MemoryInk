@@ -4,6 +4,7 @@ import {
   calculateSpine,
   convertUnit,
   PAPER_STOCKS,
+  PRINT_SERVICE_PRESETS,
   type PaperStock,
   type ColorProfile,
   type PdfXConformance,
@@ -28,11 +29,54 @@ export function ExportStep() {
     setIsExporting(false);
   };
 
+  const applyPreset = (presetId: string) => {
+    const preset = PRINT_SERVICE_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setPaperStock(preset.paperStock);
+    setCoverType(preset.coverType);
+    setExportSettings({
+      dpi: preset.dpi,
+      colorProfile: preset.colorProfile as ColorProfile,
+      pdfXConformance: preset.pdfXConformance as PdfXConformance,
+      outputConditionIdentifier: preset.outputConditionIdentifier,
+      format: preset.pdfXConformance === 'PDF/X-1a:2003'
+        ? 'pdf-x1a'
+        : preset.pdfXConformance === 'PDF/X-4:2010'
+          ? 'pdf-x4'
+          : 'pdf',
+    });
+  };
+
   return (
     <>
       <h2 style={{ marginBottom: 'var(--spacing-lg)' }}>PDF exportieren</h2>
 
       <div className="card" style={{ maxWidth: '500px', width: '100%' }}>
+
+        {/* Druckerei-Preset */}
+        <div style={{ marginBottom: 'var(--spacing-lg)' }}>
+          <label className="section-title">Druckerei-Preset</label>
+          <select
+            defaultValue=""
+            onChange={(e) => applyPreset(e.target.value)}
+            style={{
+              width: '100%',
+              padding: 'var(--spacing-sm)',
+              borderRadius: 'var(--radius-md)',
+              border: '1px solid var(--color-border)',
+            }}
+          >
+            <option value="">— Preset wählen (optional) —</option>
+            {PRINT_SERVICE_PRESETS.map((preset) => (
+              <option key={preset.id} value={preset.id}>
+                {preset.name} ({preset.country}) — {preset.notes}
+              </option>
+            ))}
+          </select>
+          <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: 'var(--spacing-xs)' }}>
+            Wähle ein Preset, um Einstellungen automatisch anzupassen.
+          </p>
+        </div>
 
         {/* Exportziel */}
         <div style={{ marginBottom: 'var(--spacing-lg)' }}>
