@@ -330,3 +330,13 @@ export function isSupportedImage(filePath: string): boolean {
   const ext = path.extname(filePath).toLowerCase();
   return SUPPORTED_FORMATS.includes(ext);
 }
+
+
+// ============================================
+// Re-exports for new analysis modules
+// ============================================
+
+export { assessQuality, assessImagesBatch } from './quality.js';
+export { detectScene, detectScenesBatch, SCENE_LABELS } from './scene.js';
+export { detectFaces, detectFacesBatch, groupByFacePresence, downloadFaceModels } from './faces.js';
+export type { FaceDetectionOptions, FaceGroup } from './faces.js';

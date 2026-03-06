@@ -295,6 +295,76 @@ export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
 };
 
 // --------------------------------------------
+// Image Quality Assessment
+// --------------------------------------------
+
+export type QualityIssue = 'blurry' | 'underexposed' | 'overexposed' | 'noisy';
+
+export interface QualityMetrics {
+  /** Sharpness score 0–1 (1 = very sharp) */
+  sharpness: number;
+  /** Exposure score 0–1 (0.5 = perfect, 0 = black, 1 = white) */
+  exposure: number;
+  /** Noise score 0–1 (0 = clean, 1 = very noisy) */
+  noise: number;
+  /** Composition score 0–1 based on Rule of Thirds */
+  composition: number;
+  /** Composite quality score 0–1 */
+  overallScore: number;
+  /** Detected quality issues */
+  issues: QualityIssue[];
+}
+
+// --------------------------------------------
+// Scene Detection
+// --------------------------------------------
+
+export type SceneType =
+  | 'landscape'
+  | 'portrait'
+  | 'group'
+  | 'indoor'
+  | 'night'
+  | 'food'
+  | 'architecture'
+  | 'unknown';
+
+export interface SceneAnalysis {
+  /** Primary detected scene type */
+  type: SceneType;
+  /** Confidence 0–1 */
+  confidence: number;
+  /** All candidate scenes with scores */
+  candidates: { type: SceneType; score: number }[];
+}
+
+// --------------------------------------------
+// Face Detection
+// --------------------------------------------
+
+export interface FaceRegion {
+  /** X position as percentage of image width (0–100) */
+  x: number;
+  /** Y position as percentage of image height (0–100) */
+  y: number;
+  /** Width as percentage of image width */
+  width: number;
+  /** Height as percentage of image height */
+  height: number;
+  /** Detection confidence 0–1 */
+  confidence: number;
+}
+
+export interface FaceDetectionResult {
+  /** Number of detected faces */
+  faceCount: number;
+  /** Detected face regions */
+  faces: FaceRegion[];
+  /** Whether face detection was available (model loaded) */
+  available: boolean;
+}
+
+// --------------------------------------------
 // Sorting & Grouping
 // --------------------------------------------
 
