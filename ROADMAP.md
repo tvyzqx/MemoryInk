@@ -50,7 +50,7 @@
 - [x] immich API Integration
 - [x] Google Photos API
 - [x] Dropbox Integration
-- [ ] iCloud Photos (via WebDAV)
+- [x] iCloud Photos (via WebDAV)
 - [ ] Album/Ordner-Auswahl
 
 ### 2.3 Export-Erweiterungen
@@ -104,7 +104,7 @@
 - [x] CI/CD Pipeline (GitHub Actions)
 - [x] Docker Setup
 - [ ] Dokumentation verbessern
-- [ ] Performance-Optimierung (große Bildmengen)
+- [x] Performance-Optimierung (große Bildmengen)
 
 ---
 

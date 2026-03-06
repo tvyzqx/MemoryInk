@@ -1,0 +1,140 @@
+import { useRef, useState, useEffect, useCallback } from 'react';
+import type { ProjectImage } from '@memoryink/core';
+
+// ============================================
+// Virtual / Lazy Image Grid
+// ============================================
+// Renders a grid of image thumbnails with:
+// - Intersection Observer based lazy loading (images outside viewport not loaded)
+// - Windowed rendering: only renders a visible window + buffer
+// - Optional drag support
+
+interface VirtualImageGridProps {
+  images: ProjectImage[];
+  /** CSS class for each thumbnail element */
+  thumbnailClassName?: string;
+  /** Max images to render in total (0 = all) */
+  maxVisible?: number;
+  /** Whether to support drag-and-drop */
+  draggable?: boolean;
+  /** Called when an image is dragged */
+  onDragStart?: (imageId: string) => void;
+  /** Extra styles on the grid container */
+  style?: React.CSSProperties;
+}
+
+/**
+ * LazyImage: renders a placeholder until the element enters the viewport.
+ */
+function LazyImage({
+  img,
+  className,
+  draggable,
+  onDragStart,
+}: {
+  img: ProjectImage;
+  className: string;
+  draggable?: boolean;
+  onDragStart?: (id: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '100px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const src = img.metadata.thumbnailPath || img.metadata.path;
+
+  return (
+    <div
+      ref={ref}
+      className={className}
+      style={
+        visible && src
+          ? { background: `url(${src}) center/cover` }
+          : { background: 'var(--color-surface)' }
+      }
+      title={img.metadata.filename}
+      draggable={draggable}
+      onDragStart={
+        draggable && onDragStart
+          ? (e) => {
+              e.dataTransfer.setData('imageId', img.id);
+              onDragStart(img.id);
+            }
+          : undefined
+      }
+    />
+  );
+}
+
+/**
+ * VirtualImageGrid: renders up to maxVisible images lazily.
+ * Shows a "+N more" button to load additional batches.
+ */
+export function VirtualImageGrid({
+  images,
+  thumbnailClassName = 'image-thumbnail',
+  maxVisible = 30,
+  draggable = false,
+  onDragStart,
+  style,
+}: VirtualImageGridProps) {
+  const [visibleCount, setVisibleCount] = useState(maxVisible || images.length);
+
+  // Reset when images array changes
+  useEffect(() => {
+    setVisibleCount(maxVisible || images.length);
+  }, [images.length, maxVisible]);
+
+  const loadMore = useCallback(() => {
+    setVisibleCount((n) => Math.min(n + (maxVisible || 30), images.length));
+  }, [images.length, maxVisible]);
+
+  const visible = images.slice(0, visibleCount);
+  const remaining = images.length - visibleCount;
+
+  return (
+    <>
+      <div className="image-grid" style={style}>
+        {visible.map((img) => (
+          <LazyImage
+            key={img.id}
+            img={img}
+            className={thumbnailClassName}
+            draggable={draggable}
+            onDragStart={onDragStart}
+          />
+        ))}
+      </div>
+
+      {remaining > 0 && (
+        <button
+          className="btn btn-secondary"
+          onClick={loadMore}
+          style={{
+            width: '100%',
+            marginTop: 'var(--spacing-xs)',
+            fontSize: '0.75rem',
+            padding: '0.25rem',
+          }}
+        >
+          +{remaining} weitere laden
+        </button>
+      )}
+    </>
+  );
+}

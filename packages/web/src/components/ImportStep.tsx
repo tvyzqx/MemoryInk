@@ -4,10 +4,11 @@ import { useAppStore } from '../store';
 import { ImmichImport } from './ImmichImport';
 import { GooglePhotosImport } from './GooglePhotosImport';
 import { DropboxImport } from './DropboxImport';
+import { ICloudImport } from './ICloudImport';
 import type { ProjectImage, ImageMetadata } from '@memoryink/core';
 import { generateId } from '@memoryink/core';
 
-type ImportTab = 'files' | 'immich' | 'google' | 'dropbox';
+type ImportTab = 'files' | 'immich' | 'google' | 'dropbox' | 'icloud';
 
 export function ImportStep() {
   const { project, addImages, setStep, bookTemplates, createProject } = useAppStore();
@@ -131,6 +132,12 @@ export function ImportStep() {
           >
             Dropbox
           </button>
+          <button
+            className={`import-tab${activeTab === 'icloud' ? ' active' : ''}`}
+            onClick={() => setActiveTab('icloud')}
+          >
+            WebDAV / iCloud
+          </button>
         </div>
 
         {/* File upload tab */}
@@ -173,6 +180,11 @@ export function ImportStep() {
         {/* Dropbox tab */}
         {activeTab === 'dropbox' && (
           <DropboxImport onImported={() => setStep('template')} />
+        )}
+
+        {/* WebDAV / iCloud tab */}
+        {activeTab === 'icloud' && (
+          <ICloudImport onImported={() => setStep('template')} />
         )}
 
         {project && project.images.length > 0 && (
