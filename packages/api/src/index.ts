@@ -4,12 +4,15 @@ import multipart from '@fastify/multipart';
 import staticFiles from '@fastify/static';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as crypto from 'node:crypto';
 
 import { projectRoutes } from './routes/projects.js';
 import { uploadRoutes } from './routes/upload.js';
 import { exportRoutes } from './routes/export.js';
 import { immichRoutes } from './routes/immich.js';
 import { googlePhotosRoutes } from './routes/google-photos.js';
+import { authRoutes } from './routes/auth.js';
+import { registerSession } from './plugins/session.js';
 import { closeDb } from './db/schema.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -18,6 +21,9 @@ const HOST = process.env.HOST || '0.0.0.0';
 const PORT = parseInt(process.env.PORT || '3001', 10);
 const UPLOAD_DIR = process.env.UPLOAD_DIR || './data/uploads';
 const EXPORT_DIR = process.env.EXPORT_DIR || './data/exports';
+// Session secret: use env var in production, generate a random one for dev
+const SESSION_SECRET =
+  process.env.SESSION_SECRET ?? crypto.randomBytes(32).toString('hex');
 
 const fastify = Fastify({
   logger: {
@@ -36,6 +42,12 @@ const fastify = Fastify({
 await fastify.register(cors, {
   origin: true, // Allow all origins in development
   credentials: true,
+});
+
+// Session (must be registered before routes)
+await registerSession(fastify, {
+  secret: SESSION_SECRET,
+  secure: process.env.NODE_ENV === 'production',
 });
 
 await fastify.register(multipart, {
@@ -88,6 +100,7 @@ fastify.get('/', async () => {
 });
 
 // Register routes
+await fastify.register(authRoutes);
 await fastify.register(projectRoutes);
 await fastify.register(uploadRoutes);
 await fastify.register(exportRoutes);

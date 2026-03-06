@@ -6,6 +6,7 @@ import {
   PAPER_STOCKS,
   type PaperStock,
   type ColorProfile,
+  type PdfXConformance,
 } from '@memoryink/core';
 
 export function ExportStep() {
@@ -53,21 +54,25 @@ export function ExportStep() {
         <div style={{ marginBottom: 'var(--spacing-lg)' }}>
           <label className="section-title">Format</label>
           <div style={{ display: 'flex', gap: 'var(--spacing-sm)' }}>
-            {(['pdf', 'pdf-x1a', 'pdf-x4'] as const).map((format) => (
+            {([
+              { label: 'PDF', format: 'pdf' as const, conformance: 'none' as PdfXConformance },
+              { label: 'PDF/X-1a', format: 'pdf-x1a' as const, conformance: 'PDF/X-1a:2003' as PdfXConformance },
+              { label: 'PDF/X-4', format: 'pdf-x4' as const, conformance: 'PDF/X-4:2010' as PdfXConformance },
+            ]).map(({ label, format, conformance }) => (
               <button
                 key={format}
                 className={`btn ${exportSettings.format === format ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setExportSettings({ format })}
+                onClick={() => setExportSettings({ format, pdfXConformance: conformance })}
               >
-                {format}
+                {label}
               </button>
             ))}
           </div>
           {exportSettings.format !== 'pdf' && (
             <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: 'var(--spacing-xs)' }}>
               {exportSettings.format === 'pdf-x1a'
-                ? 'PDF/X-1a: CMYK-only, für ISO-konforme Druckereien'
-                : 'PDF/X-4: Unterstützt Transparenzen und ICC-Profile'}
+                ? 'PDF/X-1a:2003: CMYK-only, eingebettete Fonts, OutputIntent – für ISO-konforme Druckereien'
+                : 'PDF/X-4:2010: Unterstützt Transparenzen und ICC-Profile (PDF 1.6+)'}
             </p>
           )}
         </div>

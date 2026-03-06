@@ -267,6 +267,9 @@ export type ExportFormat = 'pdf' | 'pdf-x1a' | 'pdf-x4';
 export type ExportTarget = 'cover' | 'content' | 'all';
 export type ColorProfile = 'sRGB' | 'AdobeRGB' | 'CMYK';
 
+/** PDF/X conformance level */
+export type PdfXConformance = 'none' | 'PDF/X-1a:2001' | 'PDF/X-1a:2003' | 'PDF/X-4:2010';
+
 export interface ExportSettings {
   /** Output format */
   format: ExportFormat;
@@ -282,6 +285,13 @@ export interface ExportSettings {
   includeCropMarks: boolean;
   /** Quality (0-100 for JPEG compression) */
   quality: number;
+  /** PDF/X conformance level (default: 'none') */
+  pdfXConformance: PdfXConformance;
+  /**
+   * Output condition identifier for PDF/X OutputIntent
+   * (e.g. 'FOGRA39', 'ISO Coated v2')
+   */
+  outputConditionIdentifier?: string;
 }
 
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
@@ -292,6 +302,7 @@ export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   includeBleedMarks: true,
   includeCropMarks: true,
   quality: 95,
+  pdfXConformance: 'none',
 };
 
 // --------------------------------------------

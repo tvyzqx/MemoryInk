@@ -20,7 +20,7 @@
 - [x] Fastify API Server
 - [x] PDF-Export serverseitig
 - [x] Projekt-Persistenz (SQLite)
-- [ ] Session-Management
+- [x] Session-Management
 
 ### 1.2 Editor Verbesserungen
 - [x] Bild-Zoom und Pan innerhalb Slots
@@ -55,7 +55,7 @@
 
 ### 2.3 Export-Erweiterungen
 - [x] CMYK-Farbprofil-Unterstützung
-- [ ] PDF/X-1a und PDF/X-4 vollständig
+- [x] PDF/X-1a und PDF/X-4 vollständig
 - [x] Cover-Spine Berechnung (basierend auf Seitenzahl)
 - [ ] Verschiedene Druckerei-Presets
 - [ ] Direkte Bestellung bei Druckereien (API)

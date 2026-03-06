@@ -18,8 +18,10 @@ import {
   prepareImagesForCmyk,
   cleanupCmykTempFiles,
 } from './cmyk.js';
+import { applyPdfXInPlace, type PdfXVersion, type PdfXOptions } from './pdfx.js';
 
 export { convertImageToCmyk, isCmykSupported } from './cmyk.js';
+export { applyPdfXMetadata, applyPdfXInPlace, type PdfXVersion, type PdfXOptions } from './pdfx.js';
 
 // ============================================
 // PDF Exporter Types
@@ -362,11 +364,23 @@ export async function exportToPdf(
   const browser = await getBrowser();
 
   try {
+    // Build PDF/X options from export settings
+    const pdfxOpts: PdfXOptions | null =
+      opts.pdfXConformance && opts.pdfXConformance !== 'none'
+        ? {
+            version: opts.pdfXConformance as PdfXVersion,
+            outputConditionIdentifier: opts.outputConditionIdentifier ?? 'FOGRA39',
+          }
+        : null;
+
     // Export cover if needed
     if (opts.target === 'cover' || opts.target === 'all') {
       const coverHtml = generateDocument([processedProject.cover], templates, processedProject, opts);
       const coverPath = path.join(outputDir, `${project.name}-cover.pdf`);
       await exportHtmlToPdf(browser, coverHtml, coverPath, project.size, project.bleed);
+      if (pdfxOpts) {
+        await applyPdfXInPlace(coverPath, project.name, pdfxOpts);
+      }
       result.coverPath = coverPath;
       result.pageCount += 1;
     }
@@ -376,6 +390,9 @@ export async function exportToPdf(
       const contentHtml = generateDocument(processedProject.pages, templates, processedProject, opts);
       const contentPath = path.join(outputDir, `${project.name}-content.pdf`);
       await exportHtmlToPdf(browser, contentHtml, contentPath, project.size, project.bleed);
+      if (pdfxOpts) {
+        await applyPdfXInPlace(contentPath, project.name, pdfxOpts);
+      }
       result.contentPath = contentPath;
       result.pageCount += project.pages.length;
     }
