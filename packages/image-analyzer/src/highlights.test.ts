@@ -7,6 +7,7 @@ const makeQuality = (overrides: Partial<QualityMetrics> = {}): QualityMetrics =>
   exposure: 0.5,
   noise: 0.1,
   composition: 0.6,
+  overallScore: 0.65,
   issues: [],
   ...overrides,
 });
