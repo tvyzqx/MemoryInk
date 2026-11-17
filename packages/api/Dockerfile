@@ -1,7 +1,10 @@
 # ---- Build stage ----
-FROM node:20-alpine AS builder
+FROM node:20-bookworm-slim AS builder
 
 RUN corepack enable && corepack prepare pnpm@9 --activate
+
+# Chromium comes from Debian in the runtime image — skip Puppeteer's download
+ENV PUPPETEER_SKIP_DOWNLOAD=true
 
 WORKDIR /app
 
@@ -16,7 +19,7 @@ COPY packages/pdf-exporter/package.json ./packages/pdf-exporter/
 COPY packages/api/package.json ./packages/api/
 
 # Install all dependencies
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile --filter "!@memoryink/web"
 
 # Copy source code
 COPY packages/core ./packages/core
@@ -32,9 +35,19 @@ RUN pnpm --filter @memoryink/pdf-exporter build
 RUN pnpm --filter @memoryink/api build
 
 # ---- Production stage ----
-FROM node:20-alpine AS production
+FROM node:20-bookworm-slim AS production
+
+# Chromium renders the pages, Ghostscript converts to CMYK / PDF/X,
+# fonts provide sensible defaults for text without web fonts.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+     chromium ghostscript fonts-dejavu-core fonts-liberation2 fonts-noto-core wget ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
 
 RUN corepack enable && corepack prepare pnpm@9 --activate
+
+ENV PUPPETEER_SKIP_DOWNLOAD=true \
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
 WORKDIR /app
 
@@ -47,7 +60,7 @@ COPY packages/pdf-exporter/package.json ./packages/pdf-exporter/
 COPY packages/api/package.json ./packages/api/
 
 # Install production deps only
-RUN pnpm install --frozen-lockfile --prod
+RUN pnpm install --frozen-lockfile --prod --filter "!@memoryink/web"
 
 # Copy built artifacts
 COPY --from=builder /app/packages/core/dist ./packages/core/dist
@@ -56,16 +69,21 @@ COPY --from=builder /app/packages/layout-engine/dist ./packages/layout-engine/di
 COPY --from=builder /app/packages/pdf-exporter/dist ./packages/pdf-exporter/dist
 COPY --from=builder /app/packages/api/dist ./packages/api/dist
 
-# Copy templates
+# Copy templates (loaded by the export route)
 COPY templates ./templates
 
-RUN mkdir -p /app/data/uploads /app/data/exports
+# Optional: mount ICC profiles (e.g. ISOcoated_v2_eci.icc for Fogra39) here
+RUN mkdir -p /app/data/uploads /app/data/exports /app/data/tmp /app/icc
 
-ENV NODE_ENV=production
-ENV HOST=0.0.0.0
-ENV PORT=3001
-ENV UPLOAD_DIR=/app/data/uploads
-ENV EXPORT_DIR=/app/data/exports
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=3001 \
+    DATA_DIR=/app/data \
+    UPLOAD_DIR=/app/data/uploads \
+    EXPORT_DIR=/app/data/exports \
+    TEMP_DIR=/app/data/tmp \
+    TEMPLATES_DIR=/app/templates \
+    MEMORYINK_ICC_DIR=/app/icc
 
 EXPOSE 3001
 

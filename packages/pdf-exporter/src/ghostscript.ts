@@ -1,0 +1,246 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import type { PdfXConformance } from '@memoryink/core';
+
+const execFileAsync = promisify(execFile);
+
+// ============================================
+// CMYK conversion and PDF/X via Ghostscript
+// ============================================
+//
+// Chromium can only write RGB PDFs. For CMYK / PDF/X output the rendered PDF
+// is converted with Ghostscript's pdfwrite device:
+//   * all colours → DeviceCMYK using the output ICC profile
+//   * PDF 1.3 (transparency is flattened, as required by PDF/X-1a)
+//   * OutputIntent with the embedded ICC profile
+//   * GTS_PDFXVersion / GTS_PDFXConformance in the document info
+//   * TrimBox / BleedBox are preserved from the input
+
+export const GS_BINARY = process.env.GHOSTSCRIPT_PATH || 'gs';
+
+/** Directories searched for CMYK ICC profiles (in this order) */
+const ICC_SEARCH_DIRS = [
+  process.env.MEMORYINK_ICC_DIR,
+  '/usr/share/color/icc',
+  '/usr/share/color/icc/ghostscript',
+  '/usr/local/share/color/icc',
+].filter((d): d is string => Boolean(d));
+
+/** Well-known file names of the ECI / Fogra profiles */
+const FOGRA39_NAMES = ['ISOcoated_v2_eci.icc', 'ISOcoated_v2_300_eci.icc', 'CoatedFOGRA39.icc'];
+const FALLBACK_NAMES = ['default_cmyk.icc', 'ps_cmyk.icc'];
+
+export interface CmykProfile {
+  path: string;
+  /** OutputConditionIdentifier for the OutputIntent */
+  identifier: string;
+  /** Human readable output condition */
+  condition: string;
+  /** true if a generic fallback profile is used */
+  isFallback: boolean;
+}
+
+let gsAvailable: Promise<string | null> | null = null;
+
+/** Returns the Ghostscript version, or null if Ghostscript is not installed */
+export function ghostscriptVersion(): Promise<string | null> {
+  if (!gsAvailable) {
+    gsAvailable = execFileAsync(GS_BINARY, ['--version'], { timeout: 10_000 })
+      .then(({ stdout }) => stdout.trim())
+      .catch(() => null);
+  }
+  return gsAvailable;
+}
+
+async function exists(p: string): Promise<boolean> {
+  try {
+    await fs.access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Find the CMYK output profile.
+ * Priority: MEMORYINK_CMYK_ICC env → Fogra39 profile in the search dirs → Ghostscript default.
+ */
+export async function resolveCmykProfile(
+  requestedIdentifier = 'FOGRA39',
+): Promise<CmykProfile | null> {
+  const explicit = process.env.MEMORYINK_CMYK_ICC;
+  if (explicit && (await exists(explicit))) {
+    return {
+      path: explicit,
+      identifier: requestedIdentifier,
+      condition: describeCondition(requestedIdentifier, path.basename(explicit)),
+      isFallback: false,
+    };
+  }
+
+  for (const dir of ICC_SEARCH_DIRS) {
+    for (const name of FOGRA39_NAMES) {
+      const p = path.join(dir, name);
+      if (await exists(p)) {
+        return {
+          path: p,
+          identifier: 'FOGRA39',
+          condition: 'Offset commercial and specialty printing according to ISO 12647-2:2004, paper type 1 or 2 (FOGRA39L)',
+          isFallback: false,
+        };
+      }
+    }
+  }
+
+  for (const dir of ICC_SEARCH_DIRS) {
+    for (const name of FALLBACK_NAMES) {
+      const p = path.join(dir, name);
+      if (await exists(p)) {
+        return {
+          path: p,
+          identifier: 'Custom',
+          condition: `Generic CMYK (${name})`,
+          isFallback: true,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function describeCondition(identifier: string, file: string): string {
+  if (identifier.toUpperCase().includes('FOGRA39')) {
+    return 'Offset commercial and specialty printing according to ISO 12647-2:2004, paper type 1 or 2 (FOGRA39L)';
+  }
+  return `${identifier} (${file})`;
+}
+
+/** Encode a string as PostScript hex string in UTF-16BE with BOM (valid PDF text string) */
+export function psTextString(value: string): string {
+  const buf = Buffer.from('﻿' + value, 'utf16le');
+  // utf16le → swap to big endian
+  for (let i = 0; i + 1 < buf.length; i += 2) {
+    const a = buf[i]!;
+    buf[i] = buf[i + 1]!;
+    buf[i + 1] = a;
+  }
+  return `<${buf.toString('hex').toUpperCase()}>`;
+}
+
+/** PostScript literal string for ASCII-only values (paths) */
+function psLiteral(value: string): string {
+  return `(${value.replace(/[\\()]/g, (c) => '\\' + c)})`;
+}
+
+/** The PDF/X version that is actually written for a requested conformance */
+export function effectivePdfXVersion(requested: PdfXConformance): Exclude<PdfXConformance, 'none' | 'PDF/X-4:2010'> | null {
+  switch (requested) {
+    case 'none':
+      return null;
+    case 'PDF/X-4:2010':
+      return 'PDF/X-3:2002';
+    default:
+      return requested;
+  }
+}
+
+export function buildPdfXDefinition(opts: {
+  version: string;
+  title: string;
+  profile: CmykProfile;
+}): string {
+  const lines = [
+    '%!',
+    '% Generated by MemoryInk — PDF/X definition for Ghostscript pdfwrite',
+    `[ /Title ${psTextString(opts.title)}`,
+    '  /Trapped /False',
+    `  /GTS_PDFXVersion (${opts.version})`,
+  ];
+  if (opts.version.startsWith('PDF/X-1a')) {
+    lines.push(`  /GTS_PDFXConformance (${opts.version})`);
+  }
+  lines.push(
+    '/DOCINFO pdfmark',
+    `/ICCProfile ${psLiteral(opts.profile.path)} def`,
+    '[/_objdef {icc_PDFX} /type /stream /OBJ pdfmark',
+    '[{icc_PDFX} << /N 4 >> /PUT pdfmark',
+    '[{icc_PDFX} ICCProfile (r) file /PUT pdfmark',
+    '[/_objdef {OutputIntent_PDFX} /type /dict /OBJ pdfmark',
+    '[{OutputIntent_PDFX} <<',
+    '  /Type /OutputIntent',
+    '  /S /GTS_PDFX',
+    `  /OutputConditionIdentifier ${psTextString(opts.profile.identifier)}`,
+    `  /OutputCondition ${psTextString(opts.profile.condition)}`,
+    `  /Info ${psTextString(opts.profile.condition)}`,
+    '  /RegistryName (http://www.color.org)',
+    '  /DestOutputProfile {icc_PDFX}',
+    '>> /PUT pdfmark',
+    '[{Catalog} << /OutputIntents [ {OutputIntent_PDFX} ] >> /PUT pdfmark',
+    '',
+  );
+  return lines.join('\n');
+}
+
+export interface ConvertOptions {
+  inputPath: string;
+  outputPath: string;
+  title: string;
+  profile: CmykProfile;
+  /** null → plain CMYK PDF without PDF/X */
+  pdfxVersion: string | null;
+  jpegQuality: number;
+  workDir: string;
+  timeoutMs?: number;
+}
+
+/** Convert an RGB PDF to CMYK (optionally PDF/X) */
+export async function convertToCmyk(opts: ConvertOptions): Promise<void> {
+  const args = [
+    '-dSAFER',
+    `--permit-file-read=${opts.profile.path}`,
+    '-dBATCH',
+    '-dNOPAUSE',
+    '-dQUIET',
+    '-sDEVICE=pdfwrite',
+    '-dCompatibilityLevel=1.3',
+    '-sColorConversionStrategy=CMYK',
+    '-sProcessColorModel=DeviceCMYK',
+    `-sOutputICCProfile=${opts.profile.path}`,
+    '-dRenderIntent=1',
+    '-dPDFSETTINGS=/prepress',
+    '-dAutoRotatePages=/None',
+    '-dEmbedAllFonts=true',
+    '-dSubsetFonts=true',
+    // images are already sized for the target resolution
+    '-dDownsampleColorImages=false',
+    '-dDownsampleGrayImages=false',
+    '-dAutoFilterColorImages=false',
+    '-dColorImageFilter=/DCTEncode',
+    `-dJPEGQ=${Math.min(100, Math.max(50, Math.round(opts.jpegQuality)))}`,
+    `-sOutputFile=${opts.outputPath}`,
+  ];
+
+  if (opts.pdfxVersion) {
+    const defPath = path.join(opts.workDir, 'pdfx-def.ps');
+    await fs.writeFile(
+      defPath,
+      buildPdfXDefinition({ version: opts.pdfxVersion, title: opts.title, profile: opts.profile }),
+    );
+    args.splice(args.indexOf('-sDEVICE=pdfwrite') + 1, 0, '-dPDFX');
+    args.push(defPath);
+  }
+  args.push(opts.inputPath);
+
+  try {
+    await execFileAsync(GS_BINARY, args, {
+      timeout: opts.timeoutMs ?? 10 * 60_000,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+  } catch (err) {
+    const e = err as { stderr?: string; stdout?: string; message: string };
+    const detail = (e.stderr || e.stdout || e.message).toString().trim().split('\n').slice(-5).join(' | ');
+    throw new Error(`Ghostscript-Konvertierung fehlgeschlagen: ${detail}`);
+  }
+}

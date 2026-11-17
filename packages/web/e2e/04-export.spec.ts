@@ -1,11 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createTestJpeg } from './fixtures/create-test-image.js';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // ============================================
 // Helper: navigate to export step
@@ -16,18 +13,13 @@ async function goToExportStep(page: Page, tmpDir: string) {
   fs.writeFileSync(imgPath, createTestJpeg());
 
   await page.goto('/');
-  const fileInput = page.locator('input[type="file"]');
-  await fileInput.setInputFiles(imgPath);
-  await expect(page.getByRole('button', { name: /Weiter/i })).toBeVisible({ timeout: 5000 });
-  await page.getByRole('button', { name: /Weiter/i }).click();
+  await page.locator('input[type="file"]').first().setInputFiles(imgPath);
 
-  await expect(page.getByText('Buch-Template auswählen')).toBeVisible({ timeout: 3000 });
+  // After the import the app continues to the template step
   await page.getByRole('button', { name: /Layout generieren/i }).click();
+  await page.getByRole('button', { name: 'Exportieren →' }).click();
 
-  await expect(page.getByRole('button', { name: /Exportieren/i })).toBeVisible({ timeout: 5000 });
-  await page.getByRole('button', { name: /Exportieren/i }).click();
-
-  await expect(page.getByText(/PDF exportieren/i)).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole('heading', { name: 'Druckfertig exportieren' })).toBeVisible({ timeout: 5000 });
 }
 
 test.describe('PDF exportieren', () => {
@@ -41,62 +33,55 @@ test.describe('PDF exportieren', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  test('zeigt Export-Schritt mit Einstellungen', async ({ page }) => {
+  test('zeigt Exportziel-Auswahl', async ({ page }) => {
     await goToExportStep(page, tmpDir);
-    await expect(page.getByText(/PDF exportieren/i)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Umschlag + Innenteil' })).toHaveClass(/btn-primary/);
+    await page.getByRole('button', { name: 'Nur Umschlag' }).click();
+    await expect(page.getByRole('button', { name: 'Nur Umschlag' })).toHaveClass(/btn-primary/);
+    await expect(page.getByRole('button', { name: 'Nur Innenteil' })).not.toHaveClass(/btn-primary/);
   });
 
-  test('zeigt Exportziel-Auswahl (Cover / Inhalt / Alles)', async ({ page }) => {
+  test('Format wechseln setzt Farbraum', async ({ page }) => {
     await goToExportStep(page, tmpDir);
-    await expect(page.getByRole('button', { name: 'Nur Cover' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Nur Inhalt' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Alles' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'PDF (RGB)' })).toHaveClass(/btn-primary/);
+    await page.getByRole('button', { name: 'PDF/X-1a' }).click();
+    await expect(page.getByRole('button', { name: 'PDF/X-1a' })).toHaveClass(/btn-primary/);
+    await expect(page.getByText(/Farbe: CMYK · PDF\/X-1a/)).toBeVisible();
   });
 
-  test('zeigt Format-Auswahl (pdf, pdf-x1a, pdf-x4)', async ({ page }) => {
+  test('Druckerei-Preset übernimmt Einstellungen und prüft Seitenzahl', async ({ page }) => {
     await goToExportStep(page, tmpDir);
-    await expect(page.getByRole('button', { name: 'pdf' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'pdf-x1a' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'pdf-x4' })).toBeVisible();
+    await page.locator('#export-preset').selectOption('cewe');
+    await expect(page.locator('#export-binding')).toHaveValue('hardcover');
+    await expect(page.getByText(/erwartet mindestens 26/)).toBeVisible();
   });
 
-  test('Exportziel wechseln durch Klick', async ({ page }) => {
+  test('zeigt Buchrücken-Berechnung und erlaubt manuellen Wert', async ({ page }) => {
     await goToExportStep(page, tmpDir);
-    await page.getByRole('button', { name: 'Nur Cover' }).click();
-    await expect(page.getByRole('button', { name: 'Nur Cover' })).toHaveClass(/btn-primary/);
-    await expect(page.getByRole('button', { name: 'Nur Inhalt' })).not.toHaveClass(/btn-primary/);
+    await expect(page.getByText(/\(berechnet\)/)).toBeVisible();
+    await page.locator('#export-spine').fill('12.5');
+    await expect(page.getByText('12.5 mm (manuell)')).toBeVisible();
   });
 
-  test('Format wechseln durch Klick', async ({ page }) => {
+  test('zeigt Schnittmarken-Option', async ({ page }) => {
     await goToExportStep(page, tmpDir);
-    await page.getByRole('button', { name: 'pdf-x1a' }).click();
-    await expect(page.getByRole('button', { name: 'pdf-x1a' })).toHaveClass(/btn-primary/);
-    await expect(page.getByRole('button', { name: 'pdf' })).not.toHaveClass(/btn-primary/);
+    await expect(page.getByText(/Schnittmarken/i).first()).toBeVisible();
   });
 
-  test('zeigt DPI-Einstellung', async ({ page }) => {
-    await goToExportStep(page, tmpDir);
-    await expect(page.getByText(/DPI/i)).toBeVisible();
-  });
-
-  test('zeigt Schnittmarken-Toggle', async ({ page }) => {
-    await goToExportStep(page, tmpDir);
-    await expect(page.getByText(/Schnittmarken/i)).toBeVisible();
-  });
-
-  test('zeigt Beschnitt-Toggle', async ({ page }) => {
-    await goToExportStep(page, tmpDir);
-    await expect(page.getByText(/Beschnitt/i)).toBeVisible();
-  });
-
-  test('zeigt Export-Button', async ({ page }) => {
-    await goToExportStep(page, tmpDir);
-    await expect(page.getByRole('button', { name: /Exportieren|Export/i }).last()).toBeVisible();
-  });
-
-  test('"Zurück zum Editor" navigiert zurück', async ({ page }) => {
+  test('"Zurück" navigiert zum Editor', async ({ page }) => {
     await goToExportStep(page, tmpDir);
     await page.getByRole('button', { name: /Zurück/i }).click();
     await expect(page.getByTitle(/Rückgängig/i)).toBeVisible({ timeout: 3000 });
+  });
+
+  // Full export against a running API — enable with E2E_API=1 (API on VITE_API_URL)
+  test('exportiert druckfertige PDFs über die API', async ({ page }) => {
+    test.skip(!process.env.E2E_API, 'benötigt laufende API (E2E_API=1)');
+    test.setTimeout(180_000);
+    await goToExportStep(page, tmpDir);
+    await page.getByRole('button', { name: 'PDF exportieren' }).click();
+    const result = page.getByTestId('export-result');
+    await expect(result).toBeVisible({ timeout: 150_000 });
+    await expect(result.getByRole('link', { name: /Innenteil/ })).toBeVisible();
   });
 });

@@ -1,73 +1,138 @@
 /**
  * Export API client.
  * Sends project + images to the server for PDF generation.
- * Images are sent as blobs from IndexedDB — they only leave
- * the browser when the user explicitly exports.
+ * Images only leave the browser when the user explicitly exports, and only
+ * the images that are actually placed in the book are uploaded.
  */
 
-import type { BookProject, ExportSettings } from '@memoryink/core';
+import type { BookProject, ExportReport, ExportSettings, Page, PageTemplate } from '@memoryink/core';
 import { getProjectImageBlobs } from '../store/local-db.js';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
 export interface ExportResult {
   success: boolean;
-  coverPath?: string;
-  contentPath?: string;
+  pageCount: number;
+  report: ExportReport;
   downloadUrls: {
     cover: string | null;
     content: string | null;
+    report: string | null;
   };
 }
 
-/**
- * Export a project to PDF.
- * Uploads the project JSON + all image blobs in a single multipart request.
- * The server generates the PDF and returns download URLs.
- * Temporary files are cleaned up server-side after download.
- */
-export async function exportProject(
-  project: BookProject,
-  settings: Partial<ExportSettings> = {},
-): Promise<ExportResult> {
-  const formData = new FormData();
+export type ExportProgress =
+  | { phase: 'collect'; done: number; total: number }
+  | { phase: 'upload' }
+  | { phase: 'render' };
 
-  // Attach project JSON
-  formData.append(
-    'project',
-    new Blob([JSON.stringify(project)], { type: 'application/json' }),
-    'project.json',
-  );
-
-  // Attach export settings
-  formData.append(
-    'settings',
-    new Blob([JSON.stringify(settings)], { type: 'application/json' }),
-    'settings.json',
-  );
-
-  // Attach all image blobs from IndexedDB
-  const imageBlobs = await getProjectImageBlobs(project.id);
-  for (const img of imageBlobs) {
-    formData.append('images', img.blob, `${img.id}__${img.filename}`);
+export class ExportError extends Error {
+  constructor(
+    message: string,
+    public readonly report?: ExportReport,
+  ) {
+    super(message);
+    this.name = 'ExportError';
   }
+}
 
-  const response = await fetch(`${API_BASE}/export`, {
-    method: 'POST',
-    body: formData,
-  });
+/** IDs of all images placed on the cover or a content page */
+export function usedImageIds(project: BookProject): Set<string> {
+  const ids = new Set<string>();
+  const collect = (page: Page) => {
+    for (const c of page.content) {
+      if (c.type === 'image' && c.imageId) ids.add(c.imageId);
+    }
+  };
+  collect(project.cover);
+  project.pages.forEach(collect);
+  return ids;
+}
 
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Export failed' }));
-    throw new Error(error.message || 'Export failed');
-  }
+/** Page templates used by the project (sent along so custom templates work) */
+export function usedTemplates(project: BookProject, templates: PageTemplate[]): PageTemplate[] {
+  const ids = new Set([project.cover.templateId, ...project.pages.map((p) => p.templateId)]);
+  return templates.filter((t) => ids.has(t.id));
+}
 
-  return response.json();
+function safeName(name: string): string {
+  return name.replace(/[^\w.\-]/g, '_').slice(0, 80) || 'image.jpg';
 }
 
 /**
- * Download an exported PDF file.
+ * Export a project to print-ready PDFs.
+ * Uploads project JSON, settings, used templates and the used image blobs in one
+ * multipart request. Images imported from cloud services (stored as URLs) are
+ * downloaded in the browser first.
  */
+export async function exportProject(
+  project: BookProject,
+  settings: Partial<ExportSettings> & { strict?: boolean },
+  templates: PageTemplate[],
+  onProgress?: (p: ExportProgress) => void,
+): Promise<ExportResult> {
+  const formData = new FormData();
+  const used = usedImageIds(project);
+
+  formData.append('project', new Blob([JSON.stringify(project)], { type: 'application/json' }), 'project.json');
+  formData.append('settings', new Blob([JSON.stringify(settings)], { type: 'application/json' }), 'settings.json');
+  formData.append(
+    'templates',
+    new Blob([JSON.stringify(usedTemplates(project, templates))], { type: 'application/json' }),
+    'templates.json',
+  );
+
+  // 1. Local blobs from IndexedDB
+  const stored = await getProjectImageBlobs(project.id);
+  const attached = new Set<string>();
+  let done = 0;
+  onProgress?.({ phase: 'collect', done, total: used.size });
+
+  for (const img of stored) {
+    if (!used.has(img.id)) continue;
+    formData.append('images', img.blob, `${img.id}__${safeName(img.filename)}`);
+    attached.add(img.id);
+    onProgress?.({ phase: 'collect', done: ++done, total: used.size });
+  }
+
+  // 2. Remote images (immich, Google Photos, Dropbox, WebDAV …)
+  for (const image of project.images) {
+    if (!used.has(image.id) || attached.has(image.id)) continue;
+    const url = image.metadata.path;
+    if (!url || !/^(https?:|blob:|data:)/.test(url)) continue;
+    try {
+      const res = await fetch(url, { credentials: 'include' });
+      if (res.ok) {
+        formData.append('images', await res.blob(), `${image.id}__${safeName(image.metadata.filename)}`);
+        attached.add(image.id);
+      }
+    } catch {
+      // Reported by the server preflight as IMAGE_MISSING
+    }
+    onProgress?.({ phase: 'collect', done: ++done, total: used.size });
+  }
+
+  onProgress?.({ phase: 'upload' });
+  const request = fetch(`${API_BASE}/export`, { method: 'POST', body: formData });
+  onProgress?.({ phase: 'render' });
+
+  let response: Response;
+  try {
+    response = await request;
+  } catch {
+    throw new ExportError(
+      `Der Export-Server (${API_BASE}) ist nicht erreichbar. Läuft die MemoryInk-API?`,
+    );
+  }
+
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new ExportError(body.message || `Export fehlgeschlagen (HTTP ${response.status})`, body.report);
+  }
+  return body as ExportResult;
+}
+
+/** Absolute download URL for a path returned by the API */
 export function getDownloadUrl(path: string): string {
   return `${API_BASE}${path}`;
 }

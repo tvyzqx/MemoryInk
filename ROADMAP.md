@@ -58,6 +58,15 @@
 - [x] PDF/X-1a und PDF/X-4 vollständig
 - [x] Cover-Spine Berechnung (basierend auf Seitenzahl)
 - [x] Verschiedene Druckerei-Presets
+- [x] Echter Export-Pfad: Bilder eingebettet, Zuschnitt wie im Editor, Beschnitt-Verlängerung
+- [x] TrimBox/BleedBox, Schnittmarken außerhalb des Beschnitts
+- [x] Umschlag als Druckbogen (Rückseite | Rücken | Vorderseite) inkl. Hardcover-Einschlag
+- [x] CMYK & PDF/X-1a / PDF/X-3 via Ghostscript (OutputIntent mit ICC-Profil)
+- [x] Preflight-Prüfbericht (Auflösung, leere Slots, Sicherheitsabstand, Seitenzahl)
+- [ ] PDF/X-4 nativ (Ghostscript ≥ 10.03 oder eigener Writer)
+- [ ] Rückseite des Umschlags gestaltbar (eigenes Template)
+- [ ] Doppelseiten-Export (Spreads) für Layflat-Bindung
+- [ ] Web-Fonts für Templates einbetten (Google Fonts lokal bereitstellen)
 - [ ] Direkte Bestellung bei Druckereien (API)
 
 ---

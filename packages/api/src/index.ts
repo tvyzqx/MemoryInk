@@ -14,13 +14,13 @@ import { googlePhotosRoutes } from './routes/google-photos.js';
 import { authRoutes } from './routes/auth.js';
 import { registerSession } from './plugins/session.js';
 import { closeDb } from './db/schema.js';
+import { closeBrowser } from '@memoryink/pdf-exporter';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const HOST = process.env.HOST || '0.0.0.0';
 const PORT = parseInt(process.env.PORT || '3001', 10);
 const UPLOAD_DIR = process.env.UPLOAD_DIR || './data/uploads';
-const EXPORT_DIR = process.env.EXPORT_DIR || './data/exports';
 // Session secret: use env var in production, generate a random one for dev
 const SESSION_SECRET =
   process.env.SESSION_SECRET ?? crypto.randomBytes(32).toString('hex');
@@ -57,17 +57,11 @@ await fastify.register(multipart, {
   },
 });
 
-// Serve uploaded files
+// Serve uploaded files (also provides reply.sendFile for the export downloads,
+// which are served by dedicated, validated routes in routes/export.ts)
 await fastify.register(staticFiles, {
   root: path.resolve(UPLOAD_DIR),
   prefix: '/uploads/',
-  decorateReply: false,
-});
-
-// Serve exported PDFs
-await fastify.register(staticFiles, {
-  root: path.resolve(EXPORT_DIR),
-  prefix: '/exports/',
   decorateReply: true,
 });
 
@@ -95,6 +89,11 @@ fastify.get('/', async () => {
         upload: 'POST /projects/:id/upload',
         export: 'POST /projects/:id/export',
       },
+      export: {
+        presets: 'GET /export/presets',
+        temporary: 'POST /export (multipart: project, settings, templates, images)',
+        download: 'GET /tmp-exports/:sessionId/:filename',
+      },
     },
   };
 });
@@ -111,6 +110,7 @@ await fastify.register(googlePhotosRoutes);
 const shutdown = async () => {
   fastify.log.info('Shutting down...');
   closeDb();
+  await closeBrowser();
   await fastify.close();
   process.exit(0);
 };

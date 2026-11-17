@@ -1,61 +1,181 @@
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, FastifyReply } from 'fastify';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import * as crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { createWriteStream } from 'node:fs';
 import * as projectService from '../services/project-service.js';
-import { exportToPdf, closeBrowser } from '@memoryink/pdf-exporter';
-import type { BookProject, ExportSettings, PageTemplate } from '@memoryink/core';
+import { exportToPdf, PreflightError, type ExportResult } from '@memoryink/pdf-exporter';
+import {
+  PRINT_SERVICE_PRESETS,
+  PAPER_STOCKS,
+  type BookProject,
+  type ExportSettings,
+  type PageTemplate,
+} from '@memoryink/core';
+import { loadPageTemplates, parseClientTemplates } from '../services/templates.js';
 
 const EXPORT_DIR = process.env.EXPORT_DIR || './data/exports';
 const TEMP_DIR = process.env.TEMP_DIR || './data/tmp';
+/** TTL for temporary export files */
+const TEMP_TTL_MS = Number(process.env.EXPORT_TTL_MS) || 30 * 60 * 1000;
+/** Max. number of exports rendered at the same time (Chromium + Ghostscript are heavy) */
+const MAX_CONCURRENT_EXPORTS = Number(process.env.MAX_CONCURRENT_EXPORTS) || 2;
+/** Max. images per export request */
+const MAX_EXPORT_IMAGES = Number(process.env.MAX_EXPORT_IMAGES) || 2000;
 
-// TTL for temporary export files (10 minutes)
-const TEMP_TTL_MS = 10 * 60 * 1000;
-
-// Ensure directories exist
 await fs.mkdir(EXPORT_DIR, { recursive: true });
 await fs.mkdir(TEMP_DIR, { recursive: true });
 
-// Load page templates (in production, this would come from a database or config)
-const pageTemplates = new Map<string, PageTemplate>();
-
-// TODO: Load templates from files or database
-pageTemplates.set('full-bleed', {
-  id: 'full-bleed',
-  name: 'Vollbild',
-  category: 'single',
-  slots: [
-    { id: 'main', type: 'image', x: 0, y: 0, width: 100, height: 100, imageFit: 'cover' },
-  ],
-});
-
 // ============================================
-// Temp file cleanup
+// Settings validation
 // ============================================
 
-async function cleanupTempDir(dirPath: string): Promise<void> {
+const FORMATS = ['pdf', 'pdf-x1a', 'pdf-x4'] as const;
+const TARGETS = ['cover', 'content', 'all'] as const;
+const PROFILES = ['sRGB', 'AdobeRGB', 'CMYK'] as const;
+const PDFX = ['none', 'PDF/X-1a:2001', 'PDF/X-1a:2003', 'PDF/X-3:2002', 'PDF/X-4:2010'] as const;
+
+function pick<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
+  return allowed.includes(value as T) ? (value as T) : undefined;
+}
+
+function num(value: unknown, min: number, max: number): number | undefined {
+  const n = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : undefined;
+}
+
+/** Whitelist and clamp client supplied export settings */
+export function sanitizeSettings(input: unknown): Partial<ExportSettings> {
+  const s = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const out: Partial<ExportSettings> = {
+    format: pick(s.format, FORMATS),
+    target: pick(s.target, TARGETS),
+    colorProfile: pick(s.colorProfile, PROFILES),
+    pdfXConformance: pick(s.pdfXConformance, PDFX),
+    dpi: num(s.dpi, 72, 600),
+    quality: num(s.quality, 50, 100),
+    includeCropMarks: typeof s.includeCropMarks === 'boolean' ? s.includeCropMarks : undefined,
+    includeBleedMarks: typeof s.includeBleedMarks === 'boolean' ? s.includeBleedMarks : undefined,
+    paperStock: pick(s.paperStock, Object.keys(PAPER_STOCKS) as (keyof typeof PAPER_STOCKS)[]),
+    coverType: pick(s.coverType, ['softcover', 'hardcover'] as const),
+    spineWidthMm: num(s.spineWidthMm, 0, 200),
+    coverWrapMm: num(s.coverWrapMm, 0, 50),
+    printServiceId: pick(s.printServiceId, PRINT_SERVICE_PRESETS.map((p) => p.id)),
+    outputConditionIdentifier:
+      typeof s.outputConditionIdentifier === 'string' && /^[\w .()-]{1,64}$/.test(s.outputConditionIdentifier)
+        ? s.outputConditionIdentifier
+        : undefined,
+    spineText: typeof s.spineText === 'string' ? s.spineText.slice(0, 200) : undefined,
+  };
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
+}
+
+// ============================================
+// Concurrency limit
+// ============================================
+
+let running = 0;
+const waiting: (() => void)[] = [];
+
+async function withExportSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (running >= MAX_CONCURRENT_EXPORTS) {
+    await new Promise<void>((resolve) => waiting.push(resolve));
+  }
+  running++;
   try {
-    await fs.rm(dirPath, { recursive: true, force: true });
-  } catch { /* ignore */ }
+    return await fn();
+  } finally {
+    running--;
+    waiting.shift()?.();
+  }
+}
+
+// ============================================
+// Helpers
+// ============================================
+
+async function cleanupDir(dirPath: string): Promise<void> {
+  await fs.rm(dirPath, { recursive: true, force: true }).catch(() => {});
 }
 
 function scheduleCleanup(dirPath: string): void {
-  setTimeout(() => {
-    cleanupTempDir(dirPath).catch(() => {});
-  }, TEMP_TTL_MS);
+  setTimeout(() => void cleanupDir(dirPath), TEMP_TTL_MS).unref();
 }
 
+function fileUrl(prefix: string, id: string, filePath: string | undefined): string | null {
+  return filePath ? `${prefix}/${encodeURIComponent(id)}/${encodeURIComponent(path.basename(filePath))}` : null;
+}
+
+function exportResponse(result: ExportResult, prefix: string, id: string) {
+  return {
+    success: true,
+    pageCount: result.pageCount,
+    report: result.report,
+    downloadUrls: {
+      cover: fileUrl(prefix, id, result.coverPath),
+      content: fileUrl(prefix, id, result.contentPath),
+      report: fileUrl(prefix, id, result.reportPath),
+    },
+  };
+}
+
+function sendError(fastify: FastifyInstance, reply: FastifyReply, error: unknown) {
+  if (error instanceof PreflightError) {
+    return reply.status(422).send({ error: 'Preflight failed', message: error.message, report: error.report });
+  }
+  fastify.log.error(error);
+  return reply.status(500).send({
+    error: 'Export failed',
+    message: error instanceof Error ? error.message : 'Unknown error',
+  });
+}
+
+const ID_PATTERN = /^[\w-]{1,64}$/;
+
+/** Serve a file from `dir` after validating that it stays inside it */
+async function sendExportFile(reply: FastifyReply, dir: string, filename: string) {
+  const resolvedDir = path.resolve(dir);
+  const filePath = path.resolve(resolvedDir, filename);
+  if (path.dirname(filePath) !== resolvedDir || !/\.(pdf|json)$/i.test(filename)) {
+    return reply.status(400).send({ error: 'Invalid file name' });
+  }
+  try {
+    await fs.access(filePath);
+  } catch {
+    return reply.status(404).send({ error: 'File not found or expired' });
+  }
+  const asciiName = filename.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '');
+  reply.header(
+    'Content-Disposition',
+    `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+  );
+  return reply.sendFile(path.basename(filePath), resolvedDir);
+}
+
+// ============================================
+// Routes
+// ============================================
+
 export async function exportRoutes(fastify: FastifyInstance) {
-  // ============================================
-  // Export from server-stored project
-  // ============================================
+  const builtInTemplates = await loadPageTemplates();
+  fastify.log.info(`Export: ${builtInTemplates.size} Seitenvorlagen geladen`);
+
+  // Settings/capabilities for the UI
+  fastify.get('/export/presets', async () => ({
+    presets: PRINT_SERVICE_PRESETS,
+    paperStocks: PAPER_STOCKS,
+  }));
+
+  // ------------------------------------------
+  // Export a server-stored project
+  // ------------------------------------------
   fastify.post<{
     Params: { id: string };
-    Body: Partial<ExportSettings>;
+    Body: Partial<ExportSettings> & { strict?: boolean };
   }>('/projects/:id/export', async (request, reply) => {
     const projectId = request.params.id;
-    const settings = request.body;
+    if (!ID_PATTERN.test(projectId)) return reply.status(400).send({ error: 'Invalid project id' });
 
     const project = projectService.getProject(projectId);
     if (!project) {
@@ -65,157 +185,120 @@ export async function exportRoutes(fastify: FastifyInstance) {
     try {
       const projectExportDir = path.join(EXPORT_DIR, projectId);
       await fs.mkdir(projectExportDir, { recursive: true });
-
-      const result = await exportToPdf(project, pageTemplates, projectExportDir, settings);
-
-      return {
-        success: true,
-        ...result,
-        downloadUrls: {
-          cover: result.coverPath ? `/exports/${projectId}/${path.basename(result.coverPath)}` : null,
-          content: result.contentPath ? `/exports/${projectId}/${path.basename(result.contentPath)}` : null,
-        },
-      };
+      const result = await withExportSlot(() =>
+        exportToPdf(project, builtInTemplates, projectExportDir, sanitizeSettings(request.body), {
+          failOnErrors: request.body?.strict === true,
+        }),
+      );
+      return exportResponse(result, '/exports', projectId);
     } catch (error) {
-      fastify.log.error(error);
-      return reply.status(500).send({
-        error: 'Export failed',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
+      return sendError(fastify, reply, error);
     }
   });
 
-  // ============================================
+  // ------------------------------------------
   // Temporary export (local-first flow)
-  // Client sends project JSON + image blobs,
-  // server generates PDF, client downloads,
-  // server cleans up after TTL.
-  // ============================================
+  // The client sends project JSON + image blobs (+ custom templates),
+  // the server renders the PDFs; files are deleted after the TTL.
+  // ------------------------------------------
   fastify.post('/export', async (request, reply) => {
-    const sessionId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const sessionId = `tmp-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
     const sessionDir = path.join(TEMP_DIR, sessionId);
     const imageDir = path.join(sessionDir, 'images');
     const outputDir = path.join(sessionDir, 'output');
 
     await fs.mkdir(imageDir, { recursive: true });
     await fs.mkdir(outputDir, { recursive: true });
-
-    // Schedule cleanup regardless of outcome
     scheduleCleanup(sessionDir);
 
     try {
       let project: BookProject | null = null;
-      let settings: Partial<ExportSettings> = {};
-      const imagePathMap = new Map<string, string>(); // imageId -> local file path
+      let rawSettings: unknown = {};
+      let clientTemplates: PageTemplate[] = [];
+      const imagePathMap = new Map<string, string>();
 
-      const parts = request.parts();
-
-      for await (const part of parts) {
-        if (part.type === 'file') {
-          if (part.fieldname === 'project') {
-            // Parse project JSON
-            const chunks: Buffer[] = [];
-            for await (const chunk of part.file) {
-              chunks.push(chunk);
-            }
-            project = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
-          } else if (part.fieldname === 'settings') {
-            // Parse settings JSON
-            const chunks: Buffer[] = [];
-            for await (const chunk of part.file) {
-              chunks.push(chunk);
-            }
-            settings = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
-          } else if (part.fieldname === 'images') {
-            // Save image to temp directory
-            // Filename format: imageId__originalFilename.ext
-            const filename = part.filename ?? 'unknown.jpg';
-            const imageId = filename.split('__', 2)[0]!;
-            const ext = path.extname(filename) || '.jpg';
-            const localPath = path.join(imageDir, `${imageId}${ext}`);
-            await pipeline(part.file, createWriteStream(localPath));
-            imagePathMap.set(imageId, localPath);
-          }
-        }
-      }
-
-      if (!project) {
-        return reply.status(400).send({ error: 'Missing project data' });
-      }
-
-      // Rewrite image paths to point to temp files
-      project.images = project.images.map((img) => {
-        const localPath = imagePathMap.get(img.id);
-        if (localPath) {
-          return {
-            ...img,
-            metadata: { ...img.metadata, path: localPath },
-          };
-        }
-        return img;
-      });
-
-      // Generate PDF
-      const result = await exportToPdf(project, pageTemplates, outputDir, settings);
-
-      return {
-        success: true,
-        ...result,
-        downloadUrls: {
-          cover: result.coverPath ? `/tmp-exports/${sessionId}/${path.basename(result.coverPath)}` : null,
-          content: result.contentPath ? `/tmp-exports/${sessionId}/${path.basename(result.contentPath)}` : null,
-        },
+      const readJson = async (file: AsyncIterable<Buffer>) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of file) chunks.push(chunk);
+        return JSON.parse(Buffer.concat(chunks).toString('utf-8')) as unknown;
       };
+
+      for await (const part of request.parts({ limits: { files: MAX_EXPORT_IMAGES + 3 } })) {
+        if (part.type !== 'file') continue;
+        if (part.fieldname === 'project') {
+          project = (await readJson(part.file)) as BookProject;
+        } else if (part.fieldname === 'settings') {
+          rawSettings = await readJson(part.file);
+        } else if (part.fieldname === 'templates') {
+          clientTemplates = parseClientTemplates(await readJson(part.file));
+        } else if (part.fieldname === 'images') {
+          // Filename format: imageId__originalFilename.ext
+          const filename = part.filename ?? 'unknown.jpg';
+          const imageId = filename.split('__', 2)[0] ?? '';
+          if (!ID_PATTERN.test(imageId)) {
+            part.file.resume();
+            continue;
+          }
+          const ext = (path.extname(filename) || '.jpg').toLowerCase().replace(/[^.\w]/g, '').slice(0, 6);
+          const localPath = path.join(imageDir, `${imageId}${ext}`);
+          await pipeline(part.file, createWriteStream(localPath));
+          if (part.file.truncated) {
+            throw new Error(`Bild ${filename} ist zu groß.`);
+          }
+          imagePathMap.set(imageId, localPath);
+        } else {
+          part.file.resume();
+        }
+      }
+
+      if (!project || !Array.isArray(project.pages) || !project.cover || !project.size) {
+        await cleanupDir(sessionDir);
+        return reply.status(400).send({ error: 'Missing or invalid project data' });
+      }
+
+      // Only uploaded files may be used — never trust paths sent by the client
+      project.images = (project.images ?? []).map((img) => ({
+        ...img,
+        metadata: { ...img.metadata, path: imagePathMap.get(img.id) ?? '' },
+      }));
+
+      const templates = new Map(builtInTemplates);
+      for (const t of clientTemplates) {
+        if (!templates.has(t.id)) templates.set(t.id, t);
+      }
+
+      const strict = (rawSettings as { strict?: unknown })?.strict === true;
+      const result = await withExportSlot(() =>
+        exportToPdf(project!, templates, outputDir, sanitizeSettings(rawSettings), { failOnErrors: strict }),
+      );
+
+      // Uploaded originals are no longer needed
+      await cleanupDir(imageDir);
+      return exportResponse(result, '/tmp-exports', sessionId);
     } catch (error) {
-      fastify.log.error(error);
-      // Cleanup immediately on error
-      cleanupTempDir(sessionDir).catch(() => {});
-      return reply.status(500).send({
-        error: 'Export failed',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
+      await cleanupDir(sessionDir);
+      return sendError(fastify, reply, error);
     }
   });
 
-  // ============================================
-  // Download endpoints
-  // ============================================
-
-  // Server-stored exports
+  // ------------------------------------------
+  // Downloads
+  // ------------------------------------------
   fastify.get<{ Params: { id: string; filename: string } }>(
     '/exports/:id/:filename',
     async (request, reply) => {
-      const filePath = path.join(EXPORT_DIR, request.params.id, request.params.filename);
-      try {
-        await fs.access(filePath);
-        return reply.sendFile(request.params.filename, path.join(EXPORT_DIR, request.params.id));
-      } catch {
-        return reply.status(404).send({ error: 'File not found' });
-      }
+      const { id, filename } = request.params;
+      if (!ID_PATTERN.test(id)) return reply.status(400).send({ error: 'Invalid id' });
+      return sendExportFile(reply, path.join(EXPORT_DIR, id), filename);
     },
   );
 
-  // Temporary exports (auto-cleaned after TTL)
   fastify.get<{ Params: { sessionId: string; filename: string } }>(
     '/tmp-exports/:sessionId/:filename',
     async (request, reply) => {
-      const outputDir = path.join(TEMP_DIR, request.params.sessionId, 'output');
-      const filePath = path.join(outputDir, request.params.filename);
-      try {
-        await fs.access(filePath);
-        return reply.sendFile(request.params.filename, outputDir);
-      } catch {
-        return reply.status(404).send({ error: 'File not found or expired' });
-      }
+      const { sessionId, filename } = request.params;
+      if (!/^tmp-\d+-[0-9a-f]{12}$/.test(sessionId)) return reply.status(400).send({ error: 'Invalid id' });
+      return sendExportFile(reply, path.join(TEMP_DIR, sessionId, 'output'), filename);
     },
   );
 }
-
-// Cleanup on shutdown
-process.on('SIGTERM', async () => {
-  await closeBrowser();
-});
-
-process.on('SIGINT', async () => {
-  await closeBrowser();
-});

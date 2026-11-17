@@ -7,12 +7,15 @@ services:
       - "3001:3001"
     volumes:
       - api-data:/app/data
+      # CMYK-Profile (z. B. ISOcoated_v2_eci.icc von eci.org) für PDF/X-Export
+      - ./icc:/app/icc:ro
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 3001
       UPLOAD_DIR: /app/data/uploads
       EXPORT_DIR: /app/data/exports
+      MAX_CONCURRENT_EXPORTS: 2
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3001/health"]

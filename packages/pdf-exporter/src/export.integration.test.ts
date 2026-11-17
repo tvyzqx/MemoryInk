@@ -1,0 +1,155 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import sharp from 'sharp';
+import puppeteer from 'puppeteer';
+import type { BookProject, PageTemplate, ProjectImage } from '@memoryink/core';
+import { exportToPdf, closeBrowser, readPageBoxes, readInfo, ghostscriptVersion, PreflightError } from './index.js';
+
+// ============================================
+// Real end-to-end export: Chromium + sharp (+ Ghostscript for CMYK)
+// Skipped automatically when Chromium is not available.
+// ============================================
+
+const chromeAvailable = await fs
+  .access(puppeteer.executablePath())
+  .then(() => true)
+  .catch(() => false);
+const gsAvailable = (await ghostscriptVersion()) !== null;
+
+const templates = new Map<string, PageTemplate>([
+  [
+    'full',
+    { id: 'full', name: 'Vollbild', category: 't', slots: [{ id: 'main', type: 'image', x: 0, y: 0, width: 100, height: 100 }] },
+  ],
+  [
+    'title',
+    {
+      id: 'title',
+      name: 'Titel',
+      category: 't',
+      background: '#f5f0e6',
+      slots: [
+        { id: 'img', type: 'image', x: 10, y: 10, width: 80, height: 60 },
+        { id: 'text', type: 'text', x: 10, y: 75, width: 80, height: 10, textStyle: { fontSize: 20, align: 'center' } },
+      ],
+    },
+  ],
+]);
+
+let dir: string;
+let project: BookProject;
+
+async function makeImage(name: string, w: number, h: number, color: string): Promise<ProjectImage> {
+  const p = path.join(dir, `${name}.jpg`);
+  await sharp({ create: { width: w, height: h, channels: 3, background: color } }).jpeg().toFile(p);
+  return {
+    id: name,
+    used: true,
+    metadata: { filename: `${name}.jpg`, path: p, width: w, height: h, fileSize: 0, mimeType: 'image/jpeg', exif: {} },
+  };
+}
+
+
+describe.skipIf(!chromeAvailable)('exportToPdf (integration)', () => {
+  beforeAll(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memoryink-it-'));
+    const red = await makeImage('red', 2600, 2600, '#d03030');
+    const small = await makeImage('small', 400, 300, '#3060d0');
+    project = {
+      id: 'it',
+      name: 'Test: Buch/1',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      bookTemplateId: 'x',
+      size: { width: 200, height: 200, unit: 'mm' },
+      bleed: 3,
+      fonts: [],
+      images: [red, small],
+      cover: {
+        id: 'cover',
+        templateId: 'title',
+        content: [
+          { slotId: 'img', type: 'image', imageId: 'red' },
+          { slotId: 'text', type: 'text', text: 'Unser <Buch>' },
+        ],
+      },
+      pages: [
+        { id: 'p1', templateId: 'full', content: [{ slotId: 'main', type: 'image', imageId: 'red' }] },
+        { id: 'p2', templateId: 'full', content: [{ slotId: 'main', type: 'image', imageId: 'small' }] },
+        { id: 'p3', templateId: 'unknown', content: [] },
+      ],
+    };
+  });
+
+  afterAll(async () => {
+    await closeBrowser();
+    if (dir) await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('writes cover, content and report with correct boxes', async () => {
+    const out = path.join(dir, 'rgb');
+    const r = await exportToPdf(project, templates, out, { spineWidthMm: 10 });
+
+    expect(path.basename(r.contentPath!)).toBe('Test- Buch-1-content.pdf');
+    expect(r.pageCount).toBe(4);
+
+    const content = await fs.readFile(r.contentPath!);
+    const boxes = await readPageBoxes(content);
+    expect(boxes).toHaveLength(3);
+    for (const b of boxes) {
+      expect(b.trim!.width).toBeCloseTo(200, 1);
+      expect(b.trim!.height).toBeCloseTo(200, 1);
+      expect(b.bleed!.width).toBeCloseTo(206, 1);
+      // slug for crop marks around the bleed
+      expect(b.media.width).toBeCloseTo(226, 0);
+    }
+
+    // images are really embedded (the old exporter produced ~3 KB empty pages)
+    expect(content.length).toBeGreaterThan(20_000);
+
+    const cover = await readPageBoxes(await fs.readFile(r.coverPath!));
+    expect(cover[0]!.trim!.width).toBeCloseTo(410, 1);
+
+    const report = JSON.parse(await fs.readFile(r.reportPath, 'utf-8'));
+    expect(report.cover.spineWidthMm).toBe(10);
+    const codes = report.issues.map((i: { code: string }) => i.code);
+    expect(codes).toContain('IMAGE_LOW_DPI'); // 400 px on 206 mm
+    expect(codes).toContain('TEMPLATE_MISSING');
+    expect(report.ok).toBe(false);
+  }, 120_000);
+
+  it('aborts before writing PDFs when failOnErrors is set', async () => {
+    const out = path.join(dir, 'strict');
+    await expect(exportToPdf(project, templates, out, {}, { failOnErrors: true })).rejects.toBeInstanceOf(
+      PreflightError,
+    );
+    const files = await fs.readdir(out);
+    expect(files.some((f) => f.endsWith('.pdf'))).toBe(false);
+  }, 120_000);
+
+  it.skipIf(!gsAvailable)('produces CMYK PDF/X-1a with output intent', async () => {
+    const out = path.join(dir, 'x1a');
+    const r = await exportToPdf(
+      { ...project, pages: project.pages.slice(0, 1) },
+      templates,
+      out,
+      { colorProfile: 'CMYK', pdfXConformance: 'PDF/X-1a:2001', target: 'content', includeCropMarks: false },
+    );
+    const pdf = await fs.readFile(r.contentPath!);
+    const raw = pdf.toString('latin1');
+
+    expect(raw.startsWith('%PDF-1.3')).toBe(true);
+    expect(await readInfo(pdf, 'GTS_PDFXVersion')).toBe('PDF/X-1a:2001');
+    expect(raw).toContain('/OutputIntents');
+    expect(raw).toContain('/DeviceCMYK');
+    expect(raw).not.toContain('/DeviceRGB');
+
+    const [b] = await readPageBoxes(pdf);
+    expect(b!.trim!.width).toBeCloseTo(200, 1);
+    expect(b!.media.width).toBeCloseTo(206, 0);
+    expect(r.report.colorSpace).toBe('CMYK');
+    expect(b!.trim!.x).toBeCloseTo(3, 1);
+  }, 120_000);
+});

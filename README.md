@@ -13,7 +13,7 @@ Ein modernes Fotobuch-Erstellungstool mit automatischem Layout, Template-System 
 - **Template-System** — Buch- und Seiten-Templates (JSON-basiert) mit visuellem Editor
 - **Auto-Layout** — Bilder werden automatisch auf passende Slots verteilt
 - **Visueller Editor** — Seiten bearbeiten, Zoom/Pan, Text inline, Drag & Drop
-- **Druckfertiger PDF-Export** — Mit Beschnitt, Schnittmarken, CMYK, PDF/X-1a & PDF/X-4
+- **Druckfertiger PDF-Export** — Innenteil + Umschlag (mit Buchrücken), Beschnitt, TrimBox/BleedBox, Schnittmarken, CMYK & PDF/X-1a/X-3 via Ghostscript, Preflight-Prüfbericht
 - **Druckerei-Presets** — Pixum, CEWE, dm, Professionelle Druckereien (Fogra39)
 - **PWA** — Offline-fähig, installierbar auf Desktop & Mobile
 - **Lokale Speicherung** — IndexedDB, kein Cloud-Konto erforderlich
@@ -119,6 +119,14 @@ docker compose -f docker-compose.dev.yml up
 | `EXPORT_DIR` | Verzeichnis für Exports | `./data/exports` |
 | `GOOGLE_CLIENT_ID` | Google OAuth Client ID | — |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth Client Secret | — |
+| `TEMP_DIR` | Arbeitsverzeichnis für temporäre Exporte | `./data/tmp` |
+| `TEMPLATES_DIR` | Verzeichnis mit `pages/*.json` | `<repo>/templates` |
+| `EXPORT_TTL_MS` | Wie lange temporäre Exporte abrufbar bleiben | `1800000` (30 min) |
+| `MAX_CONCURRENT_EXPORTS` | Gleichzeitige Exporte (Chromium/Ghostscript) | `2` |
+| `MEMORYINK_CMYK_ICC` | Pfad zum CMYK-Ausgabeprofil (z. B. Fogra39) | — |
+| `MEMORYINK_ICC_DIR` | Zusätzliches Suchverzeichnis für ICC-Profile | — |
+| `GHOSTSCRIPT_PATH` | Ghostscript-Binary | `gs` |
+| `PUPPETEER_EXECUTABLE_PATH` | Eigenes Chromium (z. B. im Docker-Image) | Puppeteer-Chrome |
 
 ---
 
@@ -220,18 +228,54 @@ POST /google-photos/picker    — Picker-Session erstellen
 
 ---
 
+## Druckfertiger Export
+
+Der Export (`packages/pdf-exporter`) erzeugt pro Buch bis zu drei Dateien:
+
+| Datei | Inhalt |
+|-------|--------|
+| `<Name>-content.pdf` | Alle Innenseiten im Endformat + Beschnitt |
+| `<Name>-cover.pdf` | Umschlag als Druckbogen: Rückseite \| Buchrücken \| Vorderseite |
+| `<Name>-report.json` | Prüfbericht (Preflight) mit Fehlern, Warnungen und Hinweisen |
+
+**Pipeline**
+
+1. **Layout:** Slots werden in mm umgerechnet. Bilder, die an den Seitenrand stoßen, werden automatisch in den Beschnitt verlängert. Texte bleiben immer im Endformat.
+2. **Bilder:** EXIF-Drehung, Zuschnitt exakt wie im Editor (Zoom/Pan), Umrechnung nach sRGB (z. B. Display-P3 vom iPhone) und Verkleinerung auf die Ziel-Auflösung, ohne Hochrechnen (sharp).
+3. **Rendering:** Chromium (Puppeteer) erzeugt das PDF, danach werden auf jeder Seite **TrimBox** und **BleedBox** gesetzt (pdf-lib).
+4. **Farbe (optional):** Ghostscript wandelt alles nach CMYK um, mit dem Ausgabeprofil als OutputIntent → **PDF/X-1a:2001/2003** oder **PDF/X-3:2002** (PDF 1.3, Transparenzen reduziert, Schriften eingebettet). PDF/X-4 wird derzeit als PDF/X-3 erzeugt (Hinweis im Bericht).
+5. **Preflight:** effektive Bildauflösung, leere Bildplätze, Text zu nah am Rand (< 5 mm), fehlende Vorlagen, Seitenzahl gemäß Druckerei, Rückentext.
+
+**Seitengeometrie:** MediaBox = Endformat + 2 × Beschnitt (+ 2 × 10 mm Rand für Schnittmarken, falls aktiviert). Die Schnittmarken liegen vollständig außerhalb des Beschnitts.
+
+**Umschlag:** Breite = 2 × Seitenbreite + Buchrücken. Die Rückenbreite wird aus Seitenzahl, Papier und Einband geschätzt oder manuell vorgegeben (`spineWidthMm`). Bei Hardcover wird statt des Beschnitts der Einschlag (`coverWrapMm`, z. B. 15 mm) verwendet. Rückentext wird ab 6 mm Rückenbreite gedruckt.
+
+**Voraussetzungen:** Chromium (wird von Puppeteer installiert) und für CMYK/PDF/X **Ghostscript ≥ 9.5**. Für verbindliche Fogra39-Farben das Profil `ISOcoated_v2_eci.icc` bereitstellen (siehe [`icc/README.md`](./icc/README.md)). Ohne das Profil wird das generische Ghostscript-Profil verwendet, und der Prüfbericht warnt davor.
+
+### Export-API
+
+```
+GET  /export/presets                     — Druckerei-Presets und Papiersorten
+POST /export                             — multipart: project, settings, templates (optional), images (<imageId>__<name>)
+POST /projects/:id/export                — Export eines gespeicherten Projekts
+GET  /tmp-exports/:sessionId/:filename   — Download (temporär, Standard 30 min)
+GET  /exports/:id/:filename              — Download gespeicherter Projekt-Exporte
+```
+
+Die Einstellungen werden serverseitig geprüft und begrenzt. Mit `"strict": true` bricht der Export bei Preflight-Fehlern mit HTTP 422 ab, ohne PDFs zu schreiben.
+
 ## Druckerei-Presets
 
-MemoryInk liefert vorkonfigurierte Presets für gängige Druckereien:
+MemoryInk liefert vorkonfigurierte Presets für gängige Druckereien. Seitenzahl-Grenzen und Rückenbreiten sind **Richtwerte**. Maßgeblich sind immer die aktuellen Datenblätter der Druckerei.
 
-| Preset | DPI | Farbraum | Beschnitt | PDF/X |
-|--------|-----|----------|-----------|-------|
-| Pixum | 300 | sRGB | 3 mm | — |
-| CEWE | 300 | sRGB | 3 mm | — |
-| dm Fotobuch | 300 | sRGB | 2 mm | — |
-| myposter | 300 | sRGB | 3 mm | — |
-| Professionelle Druckerei | 300 | CMYK (Fogra39) | 3 mm | PDF/X-1a:2003 |
-| Shutterfly | 300 | sRGB | 3 mm | — |
+| Preset | DPI | Farbraum | Beschnitt | PDF/X | Seiten |
+|--------|-----|----------|-----------|-------|--------|
+| Pixum | 300 | sRGB | 3 mm | — | 26–202, gerade |
+| CEWE | 300 | sRGB | 3 mm (+15 mm Einschlag) | — | 26–178, gerade |
+| dm Fotobuch | 300 | sRGB | 2 mm | — | 24–150, gerade |
+| myposter | 300 | sRGB | 3 mm | — | 24–150, gerade |
+| Professionelle Druckerei | 300 | CMYK (Fogra39) | 3 mm | PDF/X-1a:2003 | Vielfaches von 4 |
+| Shutterfly | 300 | sRGB | 3 mm (+15 mm Einschlag) | — | 20–100, gerade |
 
 ---
 

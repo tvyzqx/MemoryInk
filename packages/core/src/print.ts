@@ -1,0 +1,423 @@
+// ============================================
+// Print geometry — pure functions shared by exporter, API and UI
+// ============================================
+//
+// Coordinate conventions
+// ----------------------
+// * Trim box:  final page size after cutting (= project.size)
+// * Bleed box: trim box + bleed on every side; content touching the trim
+//              edge must extend into this area
+// * Media box: bleed box + slug (room for crop marks) on every side
+//
+// All values in millimetres, origin top-left of the media box.
+
+import type { SlotDefinition, Size, PaperStock } from './index.js';
+import { convertUnit, calculateSpine } from './index.js';
+
+export interface MmRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface PageGeometry {
+  /** Trim size (final format) */
+  trimWidth: number;
+  trimHeight: number;
+  bleed: number;
+  /** Slug around the bleed box (0 without crop marks) */
+  slug: number;
+  /** Total media size */
+  mediaWidth: number;
+  mediaHeight: number;
+  /** Trim box relative to media box */
+  trimBox: MmRect;
+  /** Bleed box relative to media box */
+  bleedBox: MmRect;
+}
+
+/** Slug width used when crop marks are requested (mm) */
+export const CROP_MARK_SLUG_MM = 10;
+/** Distance between crop marks and trim edge (mm) — marks start outside the bleed */
+export const CROP_MARK_LENGTH_MM = 6;
+/** Recommended safety margin for text and important content (mm) */
+export const SAFE_MARGIN_MM = 5;
+/** Tolerance (in % of the page) for treating a slot as touching the trim edge */
+export const EDGE_SNAP_PERCENT = 0.5;
+
+export function computePageGeometry(
+  trimWidth: number,
+  trimHeight: number,
+  bleed: number,
+  withCropMarks: boolean,
+): PageGeometry {
+  const slug = withCropMarks ? CROP_MARK_SLUG_MM : 0;
+  const mediaWidth = trimWidth + 2 * (bleed + slug);
+  const mediaHeight = trimHeight + 2 * (bleed + slug);
+  return {
+    trimWidth,
+    trimHeight,
+    bleed,
+    slug,
+    mediaWidth,
+    mediaHeight,
+    trimBox: { x: slug + bleed, y: slug + bleed, width: trimWidth, height: trimHeight },
+    bleedBox: { x: slug, y: slug, width: trimWidth + 2 * bleed, height: trimHeight + 2 * bleed },
+  };
+}
+
+export function sizeToMm(size: Size): { width: number; height: number } {
+  return {
+    width: convertUnit(size.width, size.unit, 'mm'),
+    height: convertUnit(size.height, size.unit, 'mm'),
+  };
+}
+
+export interface SlotPlacement {
+  /** Slot rectangle as designed (inside the trim area), relative to the media box */
+  designRect: MmRect;
+  /** Rectangle actually printed: extended into the bleed where the slot touches the trim edge */
+  printRect: MmRect;
+  /** Which edges were extended into the bleed */
+  bleedEdges: { left: boolean; top: boolean; right: boolean; bottom: boolean };
+}
+
+/**
+ * Place a percentage-based slot on a page area.
+ *
+ * `area` is the trim-area rectangle the slot percentages refer to (for normal pages
+ * this is the trim box; for the cover it is the front or back panel).
+ * Edges that touch the outer trim edge (`outerEdges`) are extended by `bleed`
+ * so that images run off the page cleanly after cutting.
+ */
+export function placeSlot(
+  slot: Pick<SlotDefinition, 'x' | 'y' | 'width' | 'height' | 'type'>,
+  area: MmRect,
+  bleed: number,
+  outerEdges: { left: boolean; top: boolean; right: boolean; bottom: boolean } = {
+    left: true,
+    top: true,
+    right: true,
+    bottom: true,
+  },
+): SlotPlacement {
+  const designRect: MmRect = {
+    x: area.x + (slot.x / 100) * area.width,
+    y: area.y + (slot.y / 100) * area.height,
+    width: (slot.width / 100) * area.width,
+    height: (slot.height / 100) * area.height,
+  };
+
+  const touches = {
+    left: outerEdges.left && slot.x <= EDGE_SNAP_PERCENT,
+    top: outerEdges.top && slot.y <= EDGE_SNAP_PERCENT,
+    right: outerEdges.right && slot.x + slot.width >= 100 - EDGE_SNAP_PERCENT,
+    bottom: outerEdges.bottom && slot.y + slot.height >= 100 - EDGE_SNAP_PERCENT,
+  };
+  // Only images bleed — text must never run off the page
+  const bleedEdges =
+    slot.type === 'image' && bleed > 0
+      ? touches
+      : { left: false, top: false, right: false, bottom: false };
+
+  // Snap touching edges exactly to the trim edge, then extend by the bleed
+  let left = bleedEdges.left ? area.x - bleed : designRect.x;
+  let top = bleedEdges.top ? area.y - bleed : designRect.y;
+  let right = bleedEdges.right ? area.x + area.width + bleed : designRect.x + designRect.width;
+  let bottom = bleedEdges.bottom ? area.y + area.height + bleed : designRect.y + designRect.height;
+  if (right < left) right = left;
+  if (bottom < top) bottom = top;
+
+  return {
+    designRect,
+    printRect: { x: left, y: top, width: right - left, height: bottom - top },
+    bleedEdges,
+  };
+}
+
+// --------------------------------------------
+// Image cropping (matches the editor's zoom/pan semantics)
+// --------------------------------------------
+
+export interface PixelRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Compute the source crop for an image in "cover" mode.
+ *
+ * Mirrors the editor (SlotView): the image covers the slot centered, is then
+ * scaled by `zoom` around the center and shifted so that `pan` (0–1) selects
+ * the position inside the available slack.
+ *
+ * `designRect` is the slot as seen in the editor; `printRect` may be larger
+ * (bleed extension). The returned crop covers `printRect` while keeping the
+ * design area identical to the editor where the source allows it.
+ */
+export function computeCoverCrop(
+  srcWidth: number,
+  srcHeight: number,
+  designRect: MmRect,
+  printRect: MmRect,
+  zoom = 1,
+  panX = 0.5,
+  panY = 0.5,
+): PixelRect {
+  const z = Math.max(1, zoom);
+  const designAspect = designRect.width / designRect.height;
+  const srcAspect = srcWidth / srcHeight;
+
+  // Base cover window (zoom 1), centered
+  let baseW: number;
+  let baseH: number;
+  if (srcAspect > designAspect) {
+    baseH = srcHeight;
+    baseW = srcHeight * designAspect;
+  } else {
+    baseW = srcWidth;
+    baseH = srcWidth / designAspect;
+  }
+  const baseLeft = (srcWidth - baseW) / 2;
+  const baseTop = (srcHeight - baseH) / 2;
+
+  // Zoomed window inside the base window
+  const winW = baseW / z;
+  const winH = baseH / z;
+  const winLeft = baseLeft + clamp01(panX) * (baseW - winW);
+  const winTop = baseTop + clamp01(panY) * (baseH - winH);
+
+  // Pixels per millimetre for the design rect
+  let pxPerMm = winW / designRect.width;
+
+  // Extend to the print rect (bleed)
+  const extLeftMm = designRect.x - printRect.x;
+  const extTopMm = designRect.y - printRect.y;
+
+  let cropW = printRect.width * pxPerMm;
+  let cropH = printRect.height * pxPerMm;
+
+  // If the extended crop does not fit the source, zoom in slightly
+  const shrink = Math.max(cropW / srcWidth, cropH / srcHeight, 1);
+  if (shrink > 1) {
+    pxPerMm /= shrink;
+    cropW = printRect.width * pxPerMm;
+    cropH = printRect.height * pxPerMm;
+  }
+
+  // Keep the center of the design window where the editor had it
+  const winCenterX = winLeft + winW / 2;
+  const winCenterY = winTop + winH / 2;
+  const designCenterInPrintX = extLeftMm + designRect.width / 2;
+  const designCenterInPrintY = extTopMm + designRect.height / 2;
+
+  let left = winCenterX - designCenterInPrintX * pxPerMm;
+  let top = winCenterY - designCenterInPrintY * pxPerMm;
+
+  // Shift into the source bounds
+  left = Math.min(Math.max(0, left), srcWidth - cropW);
+  top = Math.min(Math.max(0, top), srcHeight - cropH);
+
+  return roundCrop({ left, top, width: cropW, height: cropH }, srcWidth, srcHeight);
+}
+
+function roundCrop(c: PixelRect, srcW: number, srcH: number): PixelRect {
+  const left = Math.max(0, Math.floor(c.left));
+  const top = Math.max(0, Math.floor(c.top));
+  const width = Math.max(1, Math.min(srcW - left, Math.round(c.width)));
+  const height = Math.max(1, Math.min(srcH - top, Math.round(c.height)));
+  return { left, top, width, height };
+}
+
+function clamp01(v: number): number {
+  return Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0.5));
+}
+
+/** Effective resolution of `pixels` printed across `mm` */
+export function effectiveDpi(pixels: number, mm: number): number {
+  if (mm <= 0) return Infinity;
+  return pixels / (mm / 25.4);
+}
+
+/** Pixel count needed to print `mm` at `dpi` */
+export function pixelsFor(mm: number, dpi: number): number {
+  return Math.max(1, Math.round((mm / 25.4) * dpi));
+}
+
+// --------------------------------------------
+// Cover geometry
+// --------------------------------------------
+
+export interface CoverGeometry extends PageGeometry {
+  spineWidth: number;
+  /** Extra wrap beyond the trim (hardcover) — included in `bleed` */
+  wrap: number;
+  /** Panels relative to the media box (trim-area coordinates) */
+  backPanel: MmRect;
+  spine: MmRect;
+  frontPanel: MmRect;
+}
+
+export interface CoverGeometryInput {
+  /** Single page trim size */
+  pageWidth: number;
+  pageHeight: number;
+  bleed: number;
+  contentPageCount: number;
+  paperStock?: PaperStock;
+  coverType?: 'softcover' | 'hardcover';
+  spineWidthMm?: number;
+  coverWrapMm?: number;
+  withCropMarks: boolean;
+}
+
+/**
+ * Cover layout as one spread: back | spine | front.
+ * For hardcovers the wrap replaces the bleed (material folded around the board).
+ */
+export function computeCoverGeometry(input: CoverGeometryInput): CoverGeometry {
+  const spineWidth =
+    input.spineWidthMm && input.spineWidthMm > 0
+      ? input.spineWidthMm
+      : calculateSpine(
+          input.contentPageCount,
+          input.pageWidth,
+          input.paperStock ?? '115gsm',
+          input.coverType ?? 'softcover',
+        ).spineWidthMm;
+
+  const wrap =
+    input.coverType === 'hardcover'
+      ? Math.max(input.coverWrapMm ?? input.bleed, input.bleed)
+      : input.bleed;
+
+  const trimWidth = input.pageWidth * 2 + spineWidth;
+  const base = computePageGeometry(trimWidth, input.pageHeight, wrap, input.withCropMarks);
+  const { x, y } = base.trimBox;
+
+  return {
+    ...base,
+    spineWidth,
+    wrap,
+    backPanel: { x, y, width: input.pageWidth, height: input.pageHeight },
+    spine: { x: x + input.pageWidth, y, width: spineWidth, height: input.pageHeight },
+    frontPanel: {
+      x: x + input.pageWidth + spineWidth,
+      y,
+      width: input.pageWidth,
+      height: input.pageHeight,
+    },
+  };
+}
+
+// --------------------------------------------
+// Preflight
+// --------------------------------------------
+
+export type PreflightSeverity = 'error' | 'warning' | 'info';
+
+export type PreflightCode =
+  | 'IMAGE_MISSING'
+  | 'IMAGE_LOW_DPI'
+  | 'IMAGE_UNREADABLE'
+  | 'SLOT_EMPTY'
+  | 'TEXT_OUTSIDE_SAFE_AREA'
+  | 'TEMPLATE_MISSING'
+  | 'PAGE_COUNT_MULTIPLE'
+  | 'PAGE_COUNT_MIN'
+  | 'PAGE_COUNT_MAX'
+  | 'SPINE_TEXT_SKIPPED'
+  | 'COLOR_CONVERSION_UNAVAILABLE'
+  | 'ICC_PROFILE_FALLBACK'
+  | 'PDFX_VERSION_FALLBACK';
+
+export interface PreflightIssue {
+  severity: PreflightSeverity;
+  code: PreflightCode;
+  message: string;
+  /** 'cover' or the 1-based content page number */
+  page?: number | 'cover';
+  slotId?: string;
+  imageId?: string;
+  /** Effective DPI for IMAGE_LOW_DPI */
+  dpi?: number;
+}
+
+export interface PageCountRules {
+  minPages?: number;
+  maxPages?: number;
+  pageMultiple?: number;
+}
+
+/** Check the content page count against print service rules */
+export function checkPageCount(count: number, rules: PageCountRules): PreflightIssue[] {
+  const issues: PreflightIssue[] = [];
+  if (rules.minPages && count < rules.minPages) {
+    issues.push({
+      severity: 'warning',
+      code: 'PAGE_COUNT_MIN',
+      message: `Das Buch hat ${count} Inhaltsseiten, die Druckerei erwartet mindestens ${rules.minPages}.`,
+    });
+  }
+  if (rules.maxPages && count > rules.maxPages) {
+    issues.push({
+      severity: 'error',
+      code: 'PAGE_COUNT_MAX',
+      message: `Das Buch hat ${count} Inhaltsseiten, die Druckerei erlaubt höchstens ${rules.maxPages}.`,
+    });
+  }
+  if (rules.pageMultiple && rules.pageMultiple > 1 && count % rules.pageMultiple !== 0) {
+    const missing = rules.pageMultiple - (count % rules.pageMultiple);
+    issues.push({
+      severity: 'warning',
+      code: 'PAGE_COUNT_MULTIPLE',
+      message: `Die Seitenzahl (${count}) muss durch ${rules.pageMultiple} teilbar sein — es fehlen ${missing} Seite(n). Die Druckerei fügt sonst ggf. Leerseiten ein.`,
+    });
+  }
+  return issues;
+}
+
+/** Make a string safe to use as a file name (keeps umlauts, drops path separators) */
+export function sanitizeFilename(name: string, fallback = 'fotobuch'): string {
+  const cleaned = name
+    .normalize('NFC')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/[\\/:*?"<>|]/g, '-')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s-]+|[.\s]+$/g, '')
+    .slice(0, 100)
+    .trim();
+  return cleaned || fallback;
+}
+
+// --------------------------------------------
+// Export report
+// --------------------------------------------
+
+export interface ExportReport {
+  createdAt: string;
+  projectName: string;
+  /** Final page size (mm) */
+  trimSize: { width: number; height: number };
+  bleedMm: number;
+  contentPageCount: number;
+  cover?: {
+    spineWidthMm: number;
+    /** Cover trim size incl. spine (without bleed/wrap) */
+    trimWidthMm: number;
+    trimHeightMm: number;
+    wrapMm: number;
+  };
+  colorSpace: 'RGB' | 'CMYK';
+  /** PDF/X version actually written, or null */
+  pdfx: string | null;
+  iccProfile?: string;
+  dpi: number;
+  printServiceId?: string;
+  issues: PreflightIssue[];
+  /** No issues of severity 'error' */
+  ok: boolean;
+}

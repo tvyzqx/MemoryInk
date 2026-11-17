@@ -267,8 +267,19 @@ export type ExportFormat = 'pdf' | 'pdf-x1a' | 'pdf-x4';
 export type ExportTarget = 'cover' | 'content' | 'all';
 export type ColorProfile = 'sRGB' | 'AdobeRGB' | 'CMYK';
 
-/** PDF/X conformance level */
-export type PdfXConformance = 'none' | 'PDF/X-1a:2001' | 'PDF/X-1a:2003' | 'PDF/X-4:2010';
+/**
+ * PDF/X conformance level.
+ *
+ * PDF/X-1a and PDF/X-3 are produced via Ghostscript (CMYK, OutputIntent).
+ * PDF/X-4 is kept for compatibility but currently falls back to PDF/X-3:2002
+ * (the exporter reports this as a preflight warning).
+ */
+export type PdfXConformance =
+  | 'none'
+  | 'PDF/X-1a:2001'
+  | 'PDF/X-1a:2003'
+  | 'PDF/X-3:2002'
+  | 'PDF/X-4:2010';
 
 export interface ExportSettings {
   /** Output format */
@@ -292,6 +303,21 @@ export interface ExportSettings {
    * (e.g. 'FOGRA39', 'ISO Coated v2')
    */
   outputConditionIdentifier?: string;
+  /** Paper stock (used for spine width calculation of the cover) */
+  paperStock?: PaperStock;
+  /** Binding type (affects spine width and cover wrap) */
+  coverType?: 'softcover' | 'hardcover';
+  /**
+   * Explicit spine width in mm. Overrides the calculated value — use this
+   * when the print service tells you the exact spine width.
+   */
+  spineWidthMm?: number;
+  /** Extra material around the cover for hardcover wrapping (mm, default: bleed) */
+  coverWrapMm?: number;
+  /** Text printed on the spine (default: project name, only if spine is wide enough) */
+  spineText?: string;
+  /** Print service preset ID — enables page count and resolution checks */
+  printServiceId?: string;
 }
 
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
@@ -303,6 +329,8 @@ export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   includeCropMarks: true,
   quality: 95,
   pdfXConformance: 'none',
+  paperStock: '115gsm',
+  coverType: 'softcover',
 };
 
 // --------------------------------------------
@@ -476,6 +504,18 @@ export interface PrintServicePreset {
   outputConditionIdentifier?: string;
   /** Notes shown in the UI */
   notes?: string;
+  /** Minimum number of content pages */
+  minPages?: number;
+  /** Maximum number of content pages */
+  maxPages?: number;
+  /** Content page count must be a multiple of this (e.g. 2 or 4) */
+  pageMultiple?: number;
+  /** Extra wrap around a hardcover in mm (in addition to bleed) */
+  coverWrapMm?: number;
+  /** Minimum effective image resolution before a warning is raised */
+  minEffectiveDpi?: number;
+  /** Whether the service expects cover and content as separate files */
+  separateCoverFile?: boolean;
 }
 
 export const PRINT_SERVICE_PRESETS: PrintServicePreset[] = [
@@ -490,6 +530,11 @@ export const PRINT_SERVICE_PRESETS: PrintServicePreset[] = [
     coverType: 'softcover',
     pdfXConformance: 'none',
     notes: 'sRGB PDF, 300 DPI, 3 mm Beschnitt',
+    minPages: 26,
+    maxPages: 202,
+    pageMultiple: 2,
+    minEffectiveDpi: 200,
+    separateCoverFile: true,
   },
   {
     id: 'cewe',
@@ -502,6 +547,12 @@ export const PRINT_SERVICE_PRESETS: PrintServicePreset[] = [
     coverType: 'hardcover',
     pdfXConformance: 'none',
     notes: 'sRGB PDF, 300 DPI, 3 mm Beschnitt',
+    minPages: 26,
+    maxPages: 178,
+    pageMultiple: 2,
+    coverWrapMm: 15,
+    minEffectiveDpi: 200,
+    separateCoverFile: true,
   },
   {
     id: 'dm-fotobuch',
@@ -514,6 +565,11 @@ export const PRINT_SERVICE_PRESETS: PrintServicePreset[] = [
     coverType: 'softcover',
     pdfXConformance: 'none',
     notes: 'sRGB PDF, 300 DPI, 2 mm Beschnitt',
+    minPages: 24,
+    maxPages: 150,
+    pageMultiple: 2,
+    minEffectiveDpi: 200,
+    separateCoverFile: true,
   },
   {
     id: 'myposter',
@@ -526,6 +582,11 @@ export const PRINT_SERVICE_PRESETS: PrintServicePreset[] = [
     coverType: 'softcover',
     pdfXConformance: 'none',
     notes: 'sRGB PDF, 300 DPI, 3 mm Beschnitt',
+    minPages: 24,
+    maxPages: 150,
+    pageMultiple: 2,
+    minEffectiveDpi: 200,
+    separateCoverFile: true,
   },
   {
     id: 'druckerei-professional',
@@ -539,6 +600,9 @@ export const PRINT_SERVICE_PRESETS: PrintServicePreset[] = [
     pdfXConformance: 'PDF/X-1a:2003',
     outputConditionIdentifier: 'FOGRA39',
     notes: 'CMYK PDF/X-1a, 300 DPI, 3 mm Beschnitt, Fogra39',
+    pageMultiple: 4,
+    minEffectiveDpi: 250,
+    separateCoverFile: true,
   },
   {
     id: 'shutterfly',
@@ -551,6 +615,12 @@ export const PRINT_SERVICE_PRESETS: PrintServicePreset[] = [
     coverType: 'hardcover',
     pdfXConformance: 'none',
     notes: 'sRGB PDF, 300 DPI, 3 mm Beschnitt',
+    minPages: 20,
+    maxPages: 100,
+    pageMultiple: 2,
+    coverWrapMm: 15,
+    minEffectiveDpi: 200,
+    separateCoverFile: true,
   },
 ];
 
@@ -621,3 +691,5 @@ export const ICC_PROFILES = {
 } as const;
 
 export type IccProfile = keyof typeof ICC_PROFILES;
+
+export * from './print.js';

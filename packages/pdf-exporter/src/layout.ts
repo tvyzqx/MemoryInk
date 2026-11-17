@@ -1,0 +1,342 @@
+import {
+  computeCoverGeometry,
+  computePageGeometry,
+  placeSlot,
+  sizeToMm,
+  SAFE_MARGIN_MM,
+  type BookProject,
+  type CoverGeometry,
+  type ImageSlotContent,
+  type MmRect,
+  type Page,
+  type PageGeometry,
+  type PageTemplate,
+  type PreflightIssue,
+  type TextSlotContent,
+  type TextStyle,
+} from '@memoryink/core';
+import type { ImagePreparer } from './images.js';
+
+// ============================================
+// Render model — what ends up on a printed page
+// ============================================
+
+export interface RenderImage {
+  kind: 'image';
+  rect: MmRect;
+  src: string;
+  objectFit: 'fill' | 'contain';
+  rotation?: number;
+}
+
+export interface RenderText {
+  kind: 'text';
+  rect: MmRect;
+  text: string;
+  style: TextStyle;
+  rotation?: number;
+}
+
+export interface RenderRect {
+  kind: 'rect';
+  rect: MmRect;
+  color: string;
+}
+
+export type RenderElement = RenderImage | RenderText | RenderRect;
+
+export interface RenderPage {
+  geometry: PageGeometry;
+  /** Background colour for the whole bleed box */
+  background: string;
+  elements: RenderElement[];
+  cropMarks: boolean;
+  /** Additional fold marks (x positions in mm relative to the media box), e.g. spine edges */
+  foldMarksX?: number[];
+}
+
+export interface LayoutContext {
+  project: BookProject;
+  templates: Map<string, PageTemplate>;
+  preparer: ImagePreparer;
+  issues: PreflightIssue[];
+  cropMarks: boolean;
+  minEffectiveDpi: number;
+}
+
+type PageRef = number | 'cover';
+
+/** Resolve an image reference to a local file path */
+export function resolveImagePath(project: BookProject, imageId: string): string | null {
+  const img = project.images.find((i) => i.id === imageId);
+  const p = img?.metadata.path ?? imageId;
+  if (p.startsWith('file://')) return decodeURI(p.slice('file://'.length));
+  if (p.startsWith('/')) return p;
+  return null;
+}
+
+/**
+ * Place all slots of a template into `area` and return render elements.
+ */
+async function layoutSlots(
+  page: Page,
+  template: PageTemplate,
+  area: MmRect,
+  bleed: number,
+  outerEdges: { left: boolean; top: boolean; right: boolean; bottom: boolean },
+  trimBox: MmRect,
+  ctx: LayoutContext,
+  pageRef: PageRef,
+): Promise<RenderElement[]> {
+  const elements: RenderElement[] = [];
+
+  for (const slot of template.slots) {
+    const content = page.content.find((c) => c.slotId === slot.id);
+    const placement = placeSlot(slot, area, bleed, outerEdges);
+
+    if (slot.type === 'image') {
+      const ic = content?.type === 'image' ? (content as ImageSlotContent) : undefined;
+      if (!ic || !ic.imageId) {
+        ctx.issues.push({
+          severity: 'warning',
+          code: 'SLOT_EMPTY',
+          message: `${pageLabel(pageRef)}: Bildplatz „${slot.id}“ ist leer und bleibt weiß.`,
+          page: pageRef,
+          slotId: slot.id,
+        });
+        continue;
+      }
+
+      const sourcePath = resolveImagePath(ctx.project, ic.imageId);
+      if (!sourcePath) {
+        ctx.issues.push({
+          severity: 'error',
+          code: 'IMAGE_MISSING',
+          message: `${pageLabel(pageRef)}: Bilddatei für „${slot.id}“ wurde nicht gefunden.`,
+          page: pageRef,
+          slotId: slot.id,
+          imageId: ic.imageId,
+        });
+        continue;
+      }
+
+      try {
+        const prepared = await ctx.preparer.prepare({
+          sourcePath,
+          designRect: placement.designRect,
+          printRect: placement.printRect,
+          fit: ic.fit ?? slot.imageFit ?? 'cover',
+          zoom: ic.zoom,
+          panX: ic.panX,
+          panY: ic.panY,
+        });
+
+        const dpi = Math.round(prepared.effectiveDpi);
+        if (dpi < ctx.minEffectiveDpi) {
+          ctx.issues.push({
+            severity: dpi < 100 ? 'error' : 'warning',
+            code: 'IMAGE_LOW_DPI',
+            message: `${pageLabel(pageRef)}: Bild in „${slot.id}“ hat nur ${dpi} dpi (empfohlen: mindestens ${ctx.minEffectiveDpi} dpi) und kann unscharf gedruckt werden.`,
+            page: pageRef,
+            slotId: slot.id,
+            imageId: ic.imageId,
+            dpi,
+          });
+        }
+
+        elements.push({
+          kind: 'image',
+          rect: placement.printRect,
+          src: prepared.path,
+          objectFit: prepared.objectFit,
+          rotation: slot.rotation,
+        });
+      } catch (err) {
+        ctx.issues.push({
+          severity: 'error',
+          code: 'IMAGE_UNREADABLE',
+          message: `${pageLabel(pageRef)}: Bild in „${slot.id}“ konnte nicht gelesen werden (${err instanceof Error ? err.message : String(err)}).`,
+          page: pageRef,
+          slotId: slot.id,
+          imageId: ic.imageId,
+        });
+      }
+      continue;
+    }
+
+    // Text slot
+    const tc = content?.type === 'text' ? (content as TextSlotContent) : undefined;
+    const text = tc?.text ?? '';
+    if (!text.trim()) continue;
+
+    const style: TextStyle = { ...slot.textStyle, ...tc?.style };
+    if (!insideSafeArea(placement.designRect, trimBox)) {
+      ctx.issues.push({
+        severity: 'warning',
+        code: 'TEXT_OUTSIDE_SAFE_AREA',
+        message: `${pageLabel(pageRef)}: Text in „${slot.id}“ liegt näher als ${SAFE_MARGIN_MM} mm am Seitenrand und könnte angeschnitten werden.`,
+        page: pageRef,
+        slotId: slot.id,
+      });
+    }
+    elements.push({ kind: 'text', rect: placement.designRect, text, style, rotation: slot.rotation });
+  }
+
+  return elements;
+}
+
+function insideSafeArea(rect: MmRect, trim: MmRect): boolean {
+  const eps = 0.01;
+  return (
+    rect.x >= trim.x + SAFE_MARGIN_MM - eps &&
+    rect.y >= trim.y + SAFE_MARGIN_MM - eps &&
+    rect.x + rect.width <= trim.x + trim.width - SAFE_MARGIN_MM + eps &&
+    rect.y + rect.height <= trim.y + trim.height - SAFE_MARGIN_MM + eps
+  );
+}
+
+function pageLabel(ref: PageRef): string {
+  return ref === 'cover' ? 'Cover' : `Seite ${ref}`;
+}
+
+function missingTemplate(ctx: LayoutContext, templateId: string, pageRef: PageRef): void {
+  ctx.issues.push({
+    severity: 'error',
+    code: 'TEMPLATE_MISSING',
+    message: `${pageLabel(pageRef)}: Seitenvorlage „${templateId}“ ist dem Export nicht bekannt — die Seite bleibt leer.`,
+    page: pageRef,
+  });
+}
+
+/** Layout one content page */
+export async function layoutContentPage(
+  page: Page,
+  pageNumber: number,
+  ctx: LayoutContext,
+): Promise<RenderPage> {
+  const { width, height } = sizeToMm(ctx.project.size);
+  const geometry = computePageGeometry(width, height, ctx.project.bleed, ctx.cropMarks);
+  const template = ctx.templates.get(page.templateId);
+
+  if (!template) {
+    missingTemplate(ctx, page.templateId, pageNumber);
+    return { geometry, background: '#ffffff', elements: [], cropMarks: ctx.cropMarks };
+  }
+
+  const elements = await layoutSlots(
+    page,
+    template,
+    geometry.trimBox,
+    ctx.project.bleed,
+    { left: true, top: true, right: true, bottom: true },
+    geometry.trimBox,
+    ctx,
+    pageNumber,
+  );
+
+  return {
+    geometry,
+    background: template.background ?? '#ffffff',
+    elements,
+    cropMarks: ctx.cropMarks,
+  };
+}
+
+export interface CoverOptions {
+  paperStock?: import('@memoryink/core').PaperStock;
+  coverType?: 'softcover' | 'hardcover';
+  spineWidthMm?: number;
+  coverWrapMm?: number;
+  spineText?: string;
+}
+
+/** Minimum spine width (mm) for printing spine text */
+export const MIN_SPINE_FOR_TEXT_MM = 6;
+
+/**
+ * Layout the cover as a single spread: back | spine | front.
+ * The cover page template is placed on the front panel.
+ */
+export async function layoutCover(
+  ctx: LayoutContext,
+  opts: CoverOptions,
+): Promise<{ page: RenderPage; geometry: CoverGeometry }> {
+  const { width, height } = sizeToMm(ctx.project.size);
+  const geometry = computeCoverGeometry({
+    pageWidth: width,
+    pageHeight: height,
+    bleed: ctx.project.bleed,
+    contentPageCount: ctx.project.pages.length,
+    paperStock: opts.paperStock,
+    coverType: opts.coverType,
+    spineWidthMm: opts.spineWidthMm,
+    coverWrapMm: opts.coverWrapMm,
+    withCropMarks: ctx.cropMarks,
+  });
+
+  const cover = ctx.project.cover;
+  const template = ctx.templates.get(cover.templateId);
+  const elements: RenderElement[] = [];
+  const background = template?.background ?? '#ffffff';
+
+  if (!template) {
+    missingTemplate(ctx, cover.templateId, 'cover');
+  } else {
+    elements.push(
+      ...(await layoutSlots(
+        cover,
+        template,
+        geometry.frontPanel,
+        geometry.wrap,
+        // the spine side of the front panel must not bleed onto the spine
+        { left: false, top: true, right: true, bottom: true },
+        geometry.frontPanel,
+        ctx,
+        'cover',
+      )),
+    );
+  }
+
+  // Spine text
+  const spineText = (opts.spineText ?? ctx.project.name).trim();
+  if (spineText) {
+    if (geometry.spineWidth >= MIN_SPINE_FOR_TEXT_MM) {
+      const fontSizePt = Math.min(14, (geometry.spineWidth * 0.5) / 0.3528);
+      elements.push({
+        kind: 'text',
+        // the text box is laid out horizontally and rotated 90° around its centre
+        rect: {
+          x: geometry.spine.x + geometry.spine.width / 2 - (geometry.spine.height - 2 * SAFE_MARGIN_MM * 2) / 2,
+          y: geometry.spine.y + geometry.spine.height / 2 - geometry.spine.width / 2,
+          width: geometry.spine.height - 2 * SAFE_MARGIN_MM * 2,
+          height: geometry.spine.width,
+        },
+        text: spineText,
+        style: {
+          fontSize: fontSizePt,
+          align: 'center',
+          verticalAlign: 'middle',
+          color: template?.slots.find((s) => s.type === 'text')?.textStyle?.color ?? '#000000',
+          lineHeight: 1,
+        },
+        rotation: 90,
+      });
+    } else {
+      ctx.issues.push({
+        severity: 'info',
+        code: 'SPINE_TEXT_SKIPPED',
+        message: `Der Buchrücken ist nur ${geometry.spineWidth} mm breit — Rückentext wird erst ab ${MIN_SPINE_FOR_TEXT_MM} mm gedruckt.`,
+        page: 'cover',
+      });
+    }
+  }
+
+  const page: RenderPage = {
+    geometry,
+    background,
+    elements,
+    cropMarks: ctx.cropMarks,
+    foldMarksX: [geometry.spine.x, geometry.spine.x + geometry.spine.width],
+  };
+  return { page, geometry };
+}

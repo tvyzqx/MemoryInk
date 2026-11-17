@@ -1,94 +1,215 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useAppStore } from '../store';
 import {
-  calculateSpine,
-  convertUnit,
+  checkPageCount,
+  computeCoverGeometry,
+  sizeToMm,
   PAPER_STOCKS,
   PRINT_SERVICE_PRESETS,
   type PaperStock,
-  type ColorProfile,
   type PdfXConformance,
+  type PreflightIssue,
 } from '@memoryink/core';
+import {
+  exportProject,
+  getDownloadUrl,
+  ExportError,
+  type ExportProgress,
+  type ExportResult,
+} from '../api/export';
+
+const selectStyle = {
+  width: '100%',
+  padding: 'var(--spacing-sm)',
+  borderRadius: 'var(--radius-md)',
+  border: '1px solid var(--color-border)',
+} as const;
+
+const hintStyle = {
+  fontSize: '0.75rem',
+  color: 'var(--color-text-muted)',
+  marginTop: 'var(--spacing-xs)',
+} as const;
+
+const FORMATS: { label: string; conformance: PdfXConformance; hint: string }[] = [
+  { label: 'PDF (RGB)', conformance: 'none', hint: 'Standard-PDF in sRGB — von Fotobuch-Diensten wie Pixum, CEWE oder dm erwartet.' },
+  {
+    label: 'PDF/X-1a',
+    conformance: 'PDF/X-1a:2001',
+    hint: 'CMYK, ohne Transparenzen, Schriften eingebettet, OutputIntent — Standard für Offset-Druckereien.',
+  },
+  {
+    label: 'PDF/X-3',
+    conformance: 'PDF/X-3:2002',
+    hint: 'CMYK mit OutputIntent (ICC) — von den meisten Druckereien akzeptiert.',
+  },
+];
+
+const SEVERITY_LABEL: Record<PreflightIssue['severity'], string> = {
+  error: 'Fehler',
+  warning: 'Warnung',
+  info: 'Hinweis',
+};
+
+const SEVERITY_COLOR: Record<PreflightIssue['severity'], string> = {
+  error: '#c0392b',
+  warning: '#b9770e',
+  info: 'var(--color-text-muted)',
+};
+
+function progressLabel(p: ExportProgress | null): string {
+  if (!p) return 'Exportiere…';
+  switch (p.phase) {
+    case 'collect':
+      return `Bilder sammeln (${p.done}/${p.total})…`;
+    case 'upload':
+      return 'Hochladen…';
+    case 'render':
+      return 'PDF wird erzeugt…';
+  }
+}
+
+/** Group identical issue codes so 40 low-DPI warnings don't flood the UI */
+function groupIssues(issues: PreflightIssue[]) {
+  const groups = new Map<string, { issue: PreflightIssue; count: number; pages: (number | 'cover')[] }>();
+  for (const issue of issues) {
+    // Same code + same message (without the page prefix) → one line
+    const key = `${issue.severity}:${issue.code}:${issue.message.replace(/^(Seite \d+|Cover): /, '')}`;
+    const g = groups.get(key);
+    if (g) {
+      g.count++;
+      if (issue.page !== undefined) g.pages.push(issue.page);
+    } else {
+      groups.set(key, { issue, count: 1, pages: issue.page !== undefined ? [issue.page] : [] });
+    }
+  }
+  const order = { error: 0, warning: 1, info: 2 };
+  return [...groups.values()].sort((a, b) => order[a.issue.severity] - order[b.issue.severity]);
+}
+
+function formatPages(pages: (number | 'cover')[]): string {
+  const unique = [...new Set(pages)];
+  const labels = unique.map((p) => (p === 'cover' ? 'Cover' : `S. ${p}`));
+  return labels.length > 8 ? `${labels.slice(0, 8).join(', ')} …` : labels.join(', ');
+}
 
 export function ExportStep() {
-  const { project, exportSettings, setExportSettings, setStep } = useAppStore();
+  const { project, exportSettings, setExportSettings, setStep, pageTemplates } = useAppStore();
   const [isExporting, setIsExporting] = useState(false);
-  const [paperStock, setPaperStock] = useState<PaperStock>('115gsm');
-  const [coverType, setCoverType] = useState<'softcover' | 'hardcover'>('softcover');
+  const [progress, setProgress] = useState<ExportProgress | null>(null);
+  const [result, setResult] = useState<ExportResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [errorIssues, setErrorIssues] = useState<PreflightIssue[]>([]);
 
-  if (!project) return null;
+  const preset = PRINT_SERVICE_PRESETS.find((p) => p.id === exportSettings.printServiceId);
+  const paperStock = exportSettings.paperStock ?? '115gsm';
+  const coverType = exportSettings.coverType ?? 'softcover';
 
-  const pageCount = project.pages.length;
-  const bookWidthMm = convertUnit(project.size.width, project.size.unit, 'mm');
-  const spine = calculateSpine(pageCount, bookWidthMm, paperStock, coverType);
+  const cover = useMemo(() => {
+    if (!project) return null;
+    const { width, height } = sizeToMm(project.size);
+    return computeCoverGeometry({
+      pageWidth: width,
+      pageHeight: height,
+      bleed: project.bleed,
+      contentPageCount: project.pages.length,
+      paperStock,
+      coverType,
+      spineWidthMm: exportSettings.spineWidthMm,
+      coverWrapMm: exportSettings.coverWrapMm ?? preset?.coverWrapMm,
+      withCropMarks: false,
+    });
+  }, [project, paperStock, coverType, exportSettings.spineWidthMm, exportSettings.coverWrapMm, preset]);
+
+  if (!project || !cover) return null;
+
+  const pageIssues = preset ? checkPageCount(project.pages.length, preset) : [];
 
   const handleExport = async () => {
     setIsExporting(true);
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    alert('Export abgeschlossen! (Demo-Modus)');
-    setIsExporting(false);
+    setResult(null);
+    setError(null);
+    setErrorIssues([]);
+    try {
+      const res = await exportProject(project, exportSettings, pageTemplates, setProgress);
+      setResult(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      if (err instanceof ExportError && err.report) setErrorIssues(err.report.issues);
+    } finally {
+      setIsExporting(false);
+      setProgress(null);
+    }
   };
 
   const applyPreset = (presetId: string) => {
-    const preset = PRINT_SERVICE_PRESETS.find((p) => p.id === presetId);
-    if (!preset) return;
-    setPaperStock(preset.paperStock);
-    setCoverType(preset.coverType);
+    const p = PRINT_SERVICE_PRESETS.find((x) => x.id === presetId);
+    if (!p) {
+      setExportSettings({ printServiceId: undefined });
+      return;
+    }
     setExportSettings({
-      dpi: preset.dpi,
-      colorProfile: preset.colorProfile as ColorProfile,
-      pdfXConformance: preset.pdfXConformance as PdfXConformance,
-      outputConditionIdentifier: preset.outputConditionIdentifier,
-      format: preset.pdfXConformance === 'PDF/X-1a:2003'
-        ? 'pdf-x1a'
-        : preset.pdfXConformance === 'PDF/X-4:2010'
-          ? 'pdf-x4'
-          : 'pdf',
+      printServiceId: p.id,
+      paperStock: p.paperStock,
+      coverType: p.coverType,
+      dpi: p.dpi,
+      colorProfile: p.colorProfile,
+      pdfXConformance: p.pdfXConformance,
+      outputConditionIdentifier: p.outputConditionIdentifier,
+      format: p.pdfXConformance.startsWith('PDF/X-1a') ? 'pdf-x1a' : p.pdfXConformance === 'none' ? 'pdf' : 'pdf-x4',
     });
   };
 
+  const setFormat = (conformance: PdfXConformance) => {
+    setExportSettings({
+      pdfXConformance: conformance,
+      colorProfile: conformance === 'none' ? 'sRGB' : 'CMYK',
+      format: conformance === 'none' ? 'pdf' : conformance.startsWith('PDF/X-1a') ? 'pdf-x1a' : 'pdf-x4',
+    });
+  };
+
+  const activeFormat =
+    FORMATS.find((f) => f.conformance === exportSettings.pdfXConformance) ??
+    (exportSettings.pdfXConformance === 'PDF/X-1a:2003' ? FORMATS[1] : FORMATS[0])!;
+
   return (
     <>
-      <h2 style={{ marginBottom: 'var(--spacing-lg)' }}>PDF exportieren</h2>
+      <h2 style={{ marginBottom: 'var(--spacing-lg)' }}>Druckfertig exportieren</h2>
 
-      <div className="card" style={{ maxWidth: '500px', width: '100%' }}>
-
+      <div className="card" style={{ maxWidth: '560px', width: '100%' }}>
         {/* Druckerei-Preset */}
         <div style={{ marginBottom: 'var(--spacing-lg)' }}>
-          <label className="section-title">Druckerei-Preset</label>
+          <label className="section-title" htmlFor="export-preset">Druckerei</label>
           <select
-            defaultValue=""
+            id="export-preset"
+            value={exportSettings.printServiceId ?? ''}
             onChange={(e) => applyPreset(e.target.value)}
-            style={{
-              width: '100%',
-              padding: 'var(--spacing-sm)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--color-border)',
-            }}
+            style={selectStyle}
           >
-            <option value="">— Preset wählen (optional) —</option>
-            {PRINT_SERVICE_PRESETS.map((preset) => (
-              <option key={preset.id} value={preset.id}>
-                {preset.name} ({preset.country}) — {preset.notes}
+            <option value="">— Keine (eigene Einstellungen) —</option>
+            {PRINT_SERVICE_PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.country}) — {p.notes}
               </option>
             ))}
           </select>
-          <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: 'var(--spacing-xs)' }}>
-            Wähle ein Preset, um Einstellungen automatisch anzupassen.
+          <p style={hintStyle}>
+            Die Druckerei legt Format, Farbraum und Prüfregeln (Seitenzahl, Auflösung) fest. Maßgeblich sind immer die
+            aktuellen Vorgaben der Druckerei.
           </p>
         </div>
 
         {/* Exportziel */}
         <div style={{ marginBottom: 'var(--spacing-lg)' }}>
-          <label className="section-title">Exportziel</label>
+          <label className="section-title">Dateien</label>
           <div style={{ display: 'flex', gap: 'var(--spacing-sm)' }}>
-            {(['cover', 'content', 'all'] as const).map((target) => (
+            {(['all', 'content', 'cover'] as const).map((target) => (
               <button
                 key={target}
                 className={`btn ${exportSettings.target === target ? 'btn-primary' : 'btn-secondary'}`}
                 onClick={() => setExportSettings({ target })}
               >
-                {target === 'cover' ? 'Nur Cover' : target === 'content' ? 'Nur Inhalt' : 'Alles'}
+                {target === 'cover' ? 'Nur Umschlag' : target === 'content' ? 'Nur Innenteil' : 'Umschlag + Innenteil'}
               </button>
             ))}
           </div>
@@ -97,111 +218,63 @@ export function ExportStep() {
         {/* Format */}
         <div style={{ marginBottom: 'var(--spacing-lg)' }}>
           <label className="section-title">Format</label>
-          <div style={{ display: 'flex', gap: 'var(--spacing-sm)' }}>
-            {([
-              { label: 'PDF', format: 'pdf' as const, conformance: 'none' as PdfXConformance },
-              { label: 'PDF/X-1a', format: 'pdf-x1a' as const, conformance: 'PDF/X-1a:2003' as PdfXConformance },
-              { label: 'PDF/X-4', format: 'pdf-x4' as const, conformance: 'PDF/X-4:2010' as PdfXConformance },
-            ]).map(({ label, format, conformance }) => (
-              <button
-                key={format}
-                className={`btn ${exportSettings.format === format ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setExportSettings({ format, pdfXConformance: conformance })}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {exportSettings.format !== 'pdf' && (
-            <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: 'var(--spacing-xs)' }}>
-              {exportSettings.format === 'pdf-x1a'
-                ? 'PDF/X-1a:2003: CMYK-only, eingebettete Fonts, OutputIntent – für ISO-konforme Druckereien'
-                : 'PDF/X-4:2010: Unterstützt Transparenzen und ICC-Profile (PDF 1.6+)'}
-            </p>
-          )}
-        </div>
-
-        {/* Farbprofil */}
-        <div style={{ marginBottom: 'var(--spacing-lg)' }}>
-          <label className="section-title">Farbprofil</label>
           <div style={{ display: 'flex', gap: 'var(--spacing-sm)', flexWrap: 'wrap' }}>
-            {(['sRGB', 'AdobeRGB', 'CMYK'] as const).map((profile) => (
+            {FORMATS.map((f) => (
               <button
-                key={profile}
-                className={`btn ${exportSettings.colorProfile === profile ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setExportSettings({ colorProfile: profile as ColorProfile })}
+                key={f.conformance}
+                className={`btn ${activeFormat.conformance === f.conformance ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => setFormat(f.conformance)}
               >
-                {profile}
+                {f.label}
               </button>
             ))}
           </div>
-          {exportSettings.colorProfile === 'CMYK' && (
-            <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: 'var(--spacing-xs)' }}>
-              CMYK: sRGB → ISO Coated v2 (Fogra39). Empfohlen für professionellen Druck.
-            </p>
-          )}
+          <p style={hintStyle}>{activeFormat.hint}</p>
         </div>
 
         {/* DPI */}
         <div style={{ marginBottom: 'var(--spacing-lg)' }}>
-          <label className="section-title">Auflösung (DPI)</label>
+          <label className="section-title" htmlFor="export-dpi">Auflösung</label>
           <select
+            id="export-dpi"
             value={exportSettings.dpi}
             onChange={(e) => setExportSettings({ dpi: Number(e.target.value) })}
-            style={{
-              width: '100%',
-              padding: 'var(--spacing-sm)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--color-border)',
-            }}
+            style={selectStyle}
           >
-            <option value={150}>150 DPI (Vorschau)</option>
-            <option value={300}>300 DPI (Druck)</option>
-            <option value={600}>600 DPI (Hohe Qualität)</option>
+            <option value={150}>150 dpi (Korrekturabzug, kleine Datei)</option>
+            <option value={300}>300 dpi (Druck)</option>
+            <option value={600}>600 dpi (maximale Qualität, sehr große Datei)</option>
           </select>
+          <p style={hintStyle}>Bilder werden passend zugeschnitten und auf diese Auflösung verkleinert, aber nie hochgerechnet.</p>
         </div>
 
         {/* Optionen */}
         <div style={{ marginBottom: 'var(--spacing-lg)' }}>
           <label className="section-title">Optionen</label>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)' }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)' }}>
-              <input
-                type="checkbox"
-                checked={exportSettings.includeCropMarks}
-                onChange={(e) => setExportSettings({ includeCropMarks: e.target.checked })}
-              />
-              Schnittmarken einschließen
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)' }}>
-              <input
-                type="checkbox"
-                checked={exportSettings.includeBleedMarks}
-                onChange={(e) => setExportSettings({ includeBleedMarks: e.target.checked })}
-              />
-              Beschnittmarken einschließen
-            </label>
-          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)' }}>
+            <input
+              type="checkbox"
+              checked={exportSettings.includeCropMarks}
+              onChange={(e) => setExportSettings({ includeCropMarks: e.target.checked })}
+            />
+            Schnittmarken (außerhalb des Beschnitts)
+          </label>
+          <p style={hintStyle}>Viele Fotobuch-Dienste möchten PDFs ohne Schnittmarken — im Zweifel deaktivieren.</p>
         </div>
 
-        {/* Buchrücken-Berechnung */}
+        {/* Umschlag */}
         <div style={{ marginBottom: 'var(--spacing-lg)' }}>
-          <label className="section-title">Buchrücken-Berechnung</label>
+          <label className="section-title">Umschlag &amp; Buchrücken</label>
           <div style={{ display: 'flex', gap: 'var(--spacing-sm)', marginBottom: 'var(--spacing-sm)' }}>
             <div style={{ flex: 1 }}>
-              <label style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', display: 'block', marginBottom: '0.25rem' }}>
-                Papiersorte
+              <label htmlFor="export-paper" style={{ ...hintStyle, display: 'block', marginTop: 0, marginBottom: '0.25rem' }}>
+                Papier
               </label>
               <select
+                id="export-paper"
                 value={paperStock}
-                onChange={(e) => setPaperStock(e.target.value as PaperStock)}
-                style={{
-                  width: '100%',
-                  padding: 'var(--spacing-sm)',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--color-border)',
-                  fontSize: '0.8rem',
-                }}
+                onChange={(e) => setExportSettings({ paperStock: e.target.value as PaperStock })}
+                style={{ ...selectStyle, fontSize: '0.8rem' }}
               >
                 {Object.entries(PAPER_STOCKS).map(([key, { label }]) => (
                   <option key={key} value={key}>{label}</option>
@@ -209,23 +282,35 @@ export function ExportStep() {
               </select>
             </div>
             <div style={{ flex: 1 }}>
-              <label style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', display: 'block', marginBottom: '0.25rem' }}>
+              <label htmlFor="export-binding" style={{ ...hintStyle, display: 'block', marginTop: 0, marginBottom: '0.25rem' }}>
                 Einband
               </label>
               <select
+                id="export-binding"
                 value={coverType}
-                onChange={(e) => setCoverType(e.target.value as 'softcover' | 'hardcover')}
-                style={{
-                  width: '100%',
-                  padding: 'var(--spacing-sm)',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--color-border)',
-                  fontSize: '0.8rem',
-                }}
+                onChange={(e) => setExportSettings({ coverType: e.target.value as 'softcover' | 'hardcover' })}
+                style={{ ...selectStyle, fontSize: '0.8rem' }}
               >
                 <option value="softcover">Softcover</option>
                 <option value="hardcover">Hardcover</option>
               </select>
+            </div>
+            <div style={{ flex: 1 }}>
+              <label htmlFor="export-spine" style={{ ...hintStyle, display: 'block', marginTop: 0, marginBottom: '0.25rem' }}>
+                Rücken (mm)
+              </label>
+              <input
+                id="export-spine"
+                type="number"
+                min={0}
+                step={0.1}
+                placeholder="auto"
+                value={exportSettings.spineWidthMm ?? ''}
+                onChange={(e) =>
+                  setExportSettings({ spineWidthMm: e.target.value === '' ? undefined : Number(e.target.value) })
+                }
+                style={{ ...selectStyle, fontSize: '0.8rem' }}
+              />
             </div>
           </div>
 
@@ -238,14 +323,23 @@ export function ExportStep() {
             }}
           >
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.25rem' }}>
-              <span style={{ color: 'var(--color-text-muted)' }}>Seiten:</span>
-              <span style={{ fontWeight: 500 }}>{spine.pageCount}</span>
-              <span style={{ color: 'var(--color-text-muted)' }}>Buchrückenbreite:</span>
-              <span style={{ fontWeight: 500 }}>{spine.spineWidthMm} mm</span>
-              <span style={{ color: 'var(--color-text-muted)' }}>Cover-Gesamtbreite:</span>
-              <span style={{ fontWeight: 500 }}>{spine.totalCoverWidthMm} mm</span>
+              <span style={{ color: 'var(--color-text-muted)' }}>Buchrücken:</span>
+              <span style={{ fontWeight: 500 }}>
+                {cover.spineWidth} mm {exportSettings.spineWidthMm ? '(manuell)' : '(berechnet)'}
+              </span>
+              <span style={{ color: 'var(--color-text-muted)' }}>Umschlag (Endformat):</span>
+              <span style={{ fontWeight: 500 }}>
+                {Math.round(cover.trimWidth * 10) / 10} × {Math.round(cover.trimHeight * 10) / 10} mm
+              </span>
+              <span style={{ color: 'var(--color-text-muted)' }}>
+                {coverType === 'hardcover' ? 'Einschlag:' : 'Beschnitt:'}
+              </span>
+              <span style={{ fontWeight: 500 }}>{cover.wrap} mm</span>
             </div>
           </div>
+          <p style={hintStyle}>
+            Die Rückenbreite ist eine Schätzung. Wenn die Druckerei einen exakten Wert nennt, trage ihn manuell ein.
+          </p>
         </div>
 
         {/* Zusammenfassung */}
@@ -259,29 +353,106 @@ export function ExportStep() {
         >
           <div className="section-title">Zusammenfassung</div>
           <div style={{ fontSize: '0.875rem' }}>
-            <div>Projektname: {project.name}</div>
-            <div>Größe: {project.size.width}×{project.size.height} {project.size.unit}</div>
-            <div>Beschnitt: {project.bleed} mm</div>
-            <div>Seiten: {project.pages.length + 1} (inkl. Cover)</div>
-            <div>Farbprofil: {exportSettings.colorProfile}</div>
-            <div>Bilder verwendet: {project.images.filter((i) => i.used).length}</div>
+            <div>Projekt: {project.name}</div>
+            <div>
+              Endformat: {project.size.width}×{project.size.height} {project.size.unit}, Beschnitt {project.bleed} mm
+            </div>
+            <div>Innenseiten: {project.pages.length}</div>
+            <div>
+              Farbe: {exportSettings.pdfXConformance === 'none' && exportSettings.colorProfile !== 'CMYK' ? 'sRGB' : 'CMYK'}
+              {exportSettings.pdfXConformance !== 'none' ? ` · ${exportSettings.pdfXConformance}` : ''}
+            </div>
+            {pageIssues.map((i) => (
+              <div key={i.code} style={{ color: SEVERITY_COLOR[i.severity], marginTop: '0.25rem' }}>
+                ⚠ {i.message}
+              </div>
+            ))}
           </div>
         </div>
 
+        {/* Ergebnis */}
+        {error && (
+          <div
+            role="alert"
+            style={{
+              padding: 'var(--spacing-md)',
+              border: '1px solid #c0392b',
+              borderRadius: 'var(--radius-md)',
+              marginBottom: 'var(--spacing-lg)',
+              fontSize: '0.875rem',
+            }}
+          >
+            <strong>Export fehlgeschlagen:</strong> {error}
+            {errorIssues.length > 0 && <IssueList issues={errorIssues} />}
+          </div>
+        )}
+
+        {result && (
+          <div
+            data-testid="export-result"
+            style={{
+              padding: 'var(--spacing-md)',
+              border: `1px solid ${result.report.ok ? '#27ae60' : '#b9770e'}`,
+              borderRadius: 'var(--radius-md)',
+              marginBottom: 'var(--spacing-lg)',
+              fontSize: '0.875rem',
+            }}
+          >
+            <div style={{ fontWeight: 600, marginBottom: 'var(--spacing-sm)' }}>
+              {result.report.ok ? '✓ Export erfolgreich' : '⚠ Export erstellt — bitte Hinweise prüfen'}
+            </div>
+            <div style={{ display: 'flex', gap: 'var(--spacing-sm)', flexWrap: 'wrap', marginBottom: 'var(--spacing-sm)' }}>
+              {result.downloadUrls.cover && (
+                <a className="btn btn-secondary" href={getDownloadUrl(result.downloadUrls.cover)} download>
+                  ⬇ Umschlag
+                </a>
+              )}
+              {result.downloadUrls.content && (
+                <a className="btn btn-secondary" href={getDownloadUrl(result.downloadUrls.content)} download>
+                  ⬇ Innenteil
+                </a>
+              )}
+              {result.downloadUrls.report && (
+                <a className="btn btn-secondary" href={getDownloadUrl(result.downloadUrls.report)} download>
+                  ⬇ Prüfbericht
+                </a>
+              )}
+            </div>
+            <div style={hintStyle}>
+              {result.report.colorSpace}
+              {result.report.pdfx ? ` · ${result.report.pdfx}` : ''}
+              {result.report.iccProfile ? ` · ${result.report.iccProfile}` : ''} · {result.report.dpi} dpi · Downloads
+              bleiben ca. 30 Minuten verfügbar.
+            </div>
+            {result.report.issues.length > 0 && <IssueList issues={result.report.issues} />}
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: 'var(--spacing-md)' }}>
-          <button className="btn btn-secondary" onClick={() => setStep('edit')}>
+          <button className="btn btn-secondary" onClick={() => setStep('edit')} disabled={isExporting}>
             ← Zurück
           </button>
-          <button
-            className="btn btn-primary"
-            onClick={handleExport}
-            disabled={isExporting}
-            style={{ flex: 1 }}
-          >
-            {isExporting ? 'Exportiere...' : 'PDF exportieren'}
+          <button className="btn btn-primary" onClick={handleExport} disabled={isExporting} style={{ flex: 1 }}>
+            {isExporting ? progressLabel(progress) : 'PDF exportieren'}
           </button>
         </div>
       </div>
     </>
+  );
+}
+
+function IssueList({ issues }: { issues: PreflightIssue[] }) {
+  return (
+    <ul style={{ listStyle: 'none', padding: 0, margin: 'var(--spacing-sm) 0 0', display: 'grid', gap: '0.35rem' }}>
+      {groupIssues(issues).map(({ issue, count, pages }) => (
+        <li key={`${issue.severity}-${issue.code}-${issue.message}`} style={{ color: SEVERITY_COLOR[issue.severity] }}>
+          <strong>{SEVERITY_LABEL[issue.severity]}:</strong> {count > 1 ? `${count}× ` : ''}
+          {count > 1 ? issue.message.replace(/^(Seite \d+|Cover): /, '') : issue.message}
+          {count > 1 && pages.length > 0 && (
+            <span style={{ color: 'var(--color-text-muted)' }}> ({formatPages(pages)})</span>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }

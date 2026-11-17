@@ -1,0 +1,200 @@
+import { describe, it, expect } from 'vitest';
+import {
+  computePageGeometry,
+  computeCoverGeometry,
+  computeCoverCrop,
+  placeSlot,
+  checkPageCount,
+  sanitizeFilename,
+  effectiveDpi,
+  pixelsFor,
+  CROP_MARK_SLUG_MM,
+} from './index.js';
+
+describe('computePageGeometry', () => {
+  it('adds bleed on every side', () => {
+    const g = computePageGeometry(210, 297, 3, false);
+    expect(g.mediaWidth).toBe(216);
+    expect(g.mediaHeight).toBe(303);
+    expect(g.trimBox).toEqual({ x: 3, y: 3, width: 210, height: 297 });
+    expect(g.bleedBox).toEqual({ x: 0, y: 0, width: 216, height: 303 });
+  });
+
+  it('adds a slug for crop marks outside the bleed', () => {
+    const g = computePageGeometry(210, 210, 3, true);
+    const s = CROP_MARK_SLUG_MM;
+    expect(g.slug).toBe(s);
+    expect(g.mediaWidth).toBe(210 + 2 * (3 + s));
+    expect(g.trimBox.x).toBe(s + 3);
+    expect(g.bleedBox.x).toBe(s);
+  });
+});
+
+describe('placeSlot', () => {
+  const area = { x: 3, y: 3, width: 200, height: 100 };
+
+  it('converts percentages to mm', () => {
+    const p = placeSlot({ type: 'image', x: 10, y: 20, width: 50, height: 50 }, area, 3);
+    expect(p.designRect).toEqual({ x: 23, y: 23, width: 100, height: 50 });
+    expect(p.printRect).toEqual(p.designRect);
+  });
+
+  it('extends full-bleed images into the bleed on all sides', () => {
+    const p = placeSlot({ type: 'image', x: 0, y: 0, width: 100, height: 100 }, area, 3);
+    expect(p.printRect).toEqual({ x: 0, y: 0, width: 206, height: 106 });
+    expect(p.bleedEdges).toEqual({ left: true, top: true, right: true, bottom: true });
+  });
+
+  it('only extends edges that touch the trim', () => {
+    const p = placeSlot({ type: 'image', x: 0, y: 10, width: 50, height: 90 }, area, 3);
+    expect(p.bleedEdges).toEqual({ left: true, top: false, right: false, bottom: true });
+    expect(p.printRect.x).toBe(0);
+    expect(p.printRect.y).toBe(13);
+    expect(p.printRect.width).toBe(103);
+    expect(p.printRect.height).toBe(93);
+  });
+
+  it('respects disabled outer edges (e.g. spine side of the cover)', () => {
+    const p = placeSlot({ type: 'image', x: 0, y: 0, width: 100, height: 100 }, area, 3, {
+      left: false,
+      top: true,
+      right: true,
+      bottom: true,
+    });
+    expect(p.printRect.x).toBe(3);
+  });
+
+  it('never extends text into the bleed', () => {
+    const p = placeSlot({ type: 'text', x: 0, y: 0, width: 100, height: 100 }, area, 3);
+    expect(p.printRect).toEqual(p.designRect);
+  });
+});
+
+describe('computeCoverCrop', () => {
+  const rect = { x: 0, y: 0, width: 100, height: 100 };
+
+  it('crops a landscape image centered for a square slot', () => {
+    const c = computeCoverCrop(3000, 2000, rect, rect);
+    expect(c).toEqual({ left: 500, top: 0, width: 2000, height: 2000 });
+  });
+
+  it('applies zoom around the center', () => {
+    const c = computeCoverCrop(2000, 2000, rect, rect, 2);
+    expect(c).toEqual({ left: 500, top: 500, width: 1000, height: 1000 });
+  });
+
+  it('pan 0 / 1 selects the edges of the zoomed slack', () => {
+    expect(computeCoverCrop(2000, 2000, rect, rect, 2, 0, 0)).toMatchObject({ left: 0, top: 0 });
+    expect(computeCoverCrop(2000, 2000, rect, rect, 2, 1, 1)).toMatchObject({ left: 1000, top: 1000 });
+  });
+
+  it('ignores pan at zoom 1 (like the editor)', () => {
+    const c = computeCoverCrop(3000, 2000, rect, rect, 1, 0, 0);
+    expect(c.left).toBe(500);
+  });
+
+  it('extends the crop for bleed while keeping the design area', () => {
+    const design = { x: 3, y: 3, width: 100, height: 100 };
+    const print = { x: 0, y: 0, width: 106, height: 106 };
+    const c = computeCoverCrop(4000, 4000, design, print, 2);
+    // 20 px per mm at zoom 2 → 106 mm = 2120 px, centred on the image
+    expect(c.width).toBe(2120);
+    expect(c.left).toBe(940);
+  });
+
+  it('zooms in slightly if the bleed would exceed the source', () => {
+    const design = { x: 3, y: 3, width: 100, height: 100 };
+    const print = { x: 0, y: 0, width: 106, height: 106 };
+    const c = computeCoverCrop(2000, 2000, design, print);
+    expect(c.width).toBeLessThanOrEqual(2000);
+    expect(c.height).toBeLessThanOrEqual(2000);
+    expect(c.left).toBeGreaterThanOrEqual(0);
+  });
+
+  it('never returns a crop outside the source', () => {
+    for (const pan of [0, 0.3, 1]) {
+      const c = computeCoverCrop(1234, 777, rect, { x: -3, y: -3, width: 106, height: 106 }, 3, pan, 1 - pan);
+      expect(c.left + c.width).toBeLessThanOrEqual(1234);
+      expect(c.top + c.height).toBeLessThanOrEqual(777);
+    }
+  });
+});
+
+describe('computeCoverGeometry', () => {
+  it('lays out back, spine and front', () => {
+    const g = computeCoverGeometry({
+      pageWidth: 210,
+      pageHeight: 297,
+      bleed: 3,
+      contentPageCount: 100,
+      paperStock: '115gsm',
+      withCropMarks: false,
+    });
+    expect(g.spineWidth).toBe(13);
+    expect(g.trimWidth).toBe(433);
+    expect(g.backPanel.x).toBe(3);
+    expect(g.spine.x).toBe(213);
+    expect(g.frontPanel.x).toBe(226);
+    expect(g.mediaWidth).toBe(439);
+  });
+
+  it('uses an explicit spine width when given', () => {
+    const g = computeCoverGeometry({
+      pageWidth: 200,
+      pageHeight: 200,
+      bleed: 3,
+      contentPageCount: 10,
+      spineWidthMm: 8.5,
+      withCropMarks: false,
+    });
+    expect(g.spineWidth).toBe(8.5);
+  });
+
+  it('uses the wrap for hardcovers', () => {
+    const g = computeCoverGeometry({
+      pageWidth: 200,
+      pageHeight: 200,
+      bleed: 3,
+      contentPageCount: 40,
+      coverType: 'hardcover',
+      coverWrapMm: 15,
+      withCropMarks: false,
+    });
+    expect(g.wrap).toBe(15);
+    expect(g.mediaHeight).toBe(230);
+  });
+});
+
+describe('checkPageCount', () => {
+  it('passes valid counts', () => {
+    expect(checkPageCount(28, { minPages: 26, maxPages: 100, pageMultiple: 2 })).toEqual([]);
+  });
+
+  it('reports too few, too many and wrong multiples', () => {
+    expect(checkPageCount(10, { minPages: 26 })[0]!.code).toBe('PAGE_COUNT_MIN');
+    expect(checkPageCount(300, { maxPages: 200 })[0]!.severity).toBe('error');
+    const m = checkPageCount(29, { pageMultiple: 4 });
+    expect(m[0]!.code).toBe('PAGE_COUNT_MULTIPLE');
+    expect(m[0]!.message).toContain('3 Seite');
+  });
+});
+
+describe('sanitizeFilename', () => {
+  it('removes path separators and reserved characters', () => {
+    expect(sanitizeFilename('../../etc/passwd')).toBe('etc-passwd');
+    expect(sanitizeFilename('Urlaub: Italien/2026')).toBe('Urlaub- Italien-2026');
+    expect(sanitizeFilename('Hochzeit „Anna & Ben“')).toBe('Hochzeit „Anna & Ben“');
+  });
+
+  it('falls back for empty names', () => {
+    expect(sanitizeFilename('   ')).toBe('fotobuch');
+    expect(sanitizeFilename('...')).toBe('fotobuch');
+  });
+});
+
+describe('dpi helpers', () => {
+  it('computes effective dpi and pixels', () => {
+    expect(effectiveDpi(2480, 210)).toBeCloseTo(300, 0);
+    expect(pixelsFor(210, 300)).toBe(2480);
+  });
+});
