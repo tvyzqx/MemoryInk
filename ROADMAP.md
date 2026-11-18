@@ -23,6 +23,14 @@
 - [x] Session-Management
 
 ### 1.2 Editor Verbesserungen
+- [x] Cover bearbeitbar (Bilder, Template, Text) + Rückseite
+- [x] Bilder per Drag & Drop aus der Bildleiste auf Seiten ziehen
+- [x] Seitenminiaturen in der Seitenliste
+- [x] Gespeicherte Projekte wieder öffnen (IndexedDB, inkl. Bilder)
+- [x] Auto-Layout über die Layout-Engine (chronologisch nach EXIF, ausrichtungsbewusst, abwechslungsreich)
+- [ ] Doppelseiten-Ansicht im Editor
+- [ ] Text-Toolbar: vertikale Ausrichtung, Zeilenabstand
+- [ ] Bildqualitäts-Warnung (effektive DPI) schon im Editor anzeigen
 - [x] Bild-Zoom und Pan innerhalb Slots
 - [x] Text-Bearbeitung inline
 - [x] Undo/Redo Funktionalität
@@ -64,9 +72,10 @@
 - [x] CMYK & PDF/X-1a / PDF/X-3 via Ghostscript (OutputIntent mit ICC-Profil)
 - [x] Preflight-Prüfbericht (Auflösung, leere Slots, Sicherheitsabstand, Seitenzahl)
 - [ ] PDF/X-4 nativ (Ghostscript ≥ 10.03 oder eigener Writer)
-- [ ] Rückseite des Umschlags gestaltbar (eigenes Template)
+- [x] Rückseite des Umschlags gestaltbar (eigenes Template)
 - [ ] Doppelseiten-Export (Spreads) für Layflat-Bindung
-- [ ] Web-Fonts für Templates einbetten (Google Fonts lokal bereitstellen)
+- [x] Schriften selbst gehostet (@fontsource) und ins PDF eingebettet
+- [x] Editor maßstabsgetreu (Seitenformat, Schriftgröße in pt, gleiche Ausrichtung wie im PDF)
 - [ ] Direkte Bestellung bei Druckereien (API)
 
 ---

@@ -11,12 +11,13 @@ Ein modernes Fotobuch-Erstellungstool mit automatischem Layout, Template-System 
 - **Intelligente Bildanalyse** — Qualitätsbewertung, Szenerkennung, Gesichtserkennung, Duplikat-Erkennung
 - **Automatische Sortierung** — Nach Datum, Format, GPS, Kamera
 - **Template-System** — Buch- und Seiten-Templates (JSON-basiert) mit visuellem Editor
-- **Auto-Layout** — Bilder werden automatisch auf passende Slots verteilt
-- **Visueller Editor** — Seiten bearbeiten, Zoom/Pan, Text inline, Drag & Drop
+- **Auto-Layout** — chronologisch nach EXIF-Aufnahmedatum, Hoch-/Querformat passend zu den Slots, abwechslungsreiche Layouts, Cover mit Titel
+- **Visueller Editor** — maßstabsgetreu wie im Druck: Cover, Rückseite und Seiten bearbeiten, Zoom/Pan, Text inline mit eingebetteten Schriften, Drag & Drop
 - **Druckfertiger PDF-Export** — Innenteil + Umschlag (mit Buchrücken), Beschnitt, TrimBox/BleedBox, Schnittmarken, CMYK & PDF/X-1a/X-3 via Ghostscript, Preflight-Prüfbericht
 - **Druckerei-Presets** — Pixum, CEWE, dm, Professionelle Druckereien (Fogra39)
 - **PWA** — Offline-fähig, installierbar auf Desktop & Mobile
-- **Lokale Speicherung** — IndexedDB, kein Cloud-Konto erforderlich
+- **Lokale Speicherung** — Projekte und Originalbilder in IndexedDB, „Zuletzt bearbeitet“ auf der Startseite, kein Cloud-Konto erforderlich
+- **Schriften** — Playfair Display, Lato, Open Sans, Montserrat, Roboto (selbst gehostet, im PDF eingebettet)
 
 ---
 
@@ -248,7 +249,7 @@ Der Export (`packages/pdf-exporter`) erzeugt pro Buch bis zu drei Dateien:
 
 **Seitengeometrie:** MediaBox = Endformat + 2 × Beschnitt (+ 2 × 10 mm Rand für Schnittmarken, falls aktiviert). Die Schnittmarken liegen vollständig außerhalb des Beschnitts.
 
-**Umschlag:** Breite = 2 × Seitenbreite + Buchrücken. Die Rückenbreite wird aus Seitenzahl, Papier und Einband geschätzt oder manuell vorgegeben (`spineWidthMm`). Bei Hardcover wird statt des Beschnitts der Einschlag (`coverWrapMm`, z. B. 15 mm) verwendet. Rückentext wird ab 6 mm Rückenbreite gedruckt.
+**Umschlag:** Rückseite (optional, eigenes Layout) | Buchrücken | Vorderseite. Breite = 2 × Seitenbreite + Buchrücken. Die Rückenbreite wird aus Seitenzahl, Papier und Einband geschätzt oder manuell vorgegeben (`spineWidthMm`). Bei Hardcover wird statt des Beschnitts der Einschlag (`coverWrapMm`, z. B. 15 mm) verwendet. Rückentext wird ab 6 mm Rückenbreite gedruckt.
 
 **Voraussetzungen:** Chromium (wird von Puppeteer installiert) und für CMYK/PDF/X **Ghostscript ≥ 9.5**. Für verbindliche Fogra39-Farben das Profil `ISOcoated_v2_eci.icc` bereitstellen (siehe [`icc/README.md`](./icc/README.md)). Ohne das Profil wird das generische Ghostscript-Profil verwendet, und der Prüfbericht warnt davor.
 

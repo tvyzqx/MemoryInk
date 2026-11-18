@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { readExif } from '../utils/exif';
 import { subscribeWithSelector } from 'zustand/middleware';
 import type {
   BookProject,
@@ -315,7 +316,7 @@ export const useAppStore = create<AppState>()(
       try {
         for (const file of files) {
           const id = generateId();
-          const dims = await getImageDimensions(file);
+          const [dims, exif] = await Promise.all([getImageDimensions(file), readExif(file)]);
 
           // Store blob in IndexedDB
           const storedImage: StoredImage = {
@@ -342,7 +343,7 @@ export const useAppStore = create<AppState>()(
               height: dims.height,
               fileSize: file.size,
               mimeType: file.type,
-              exif: { dateTaken: new Date(file.lastModified) },
+              exif,
             },
             used: false,
           });
