@@ -88,7 +88,7 @@ pnpm --filter @memoryink/image-analyzer test
 pnpm --filter @memoryink/web test:e2e
 ```
 
-Die Export-Tests gegen eine laufende API laufen mit `E2E_API=1`. Der Login-Test (`e2e/10-auth-token.spec.ts`) braucht zusätzlich eine API mit `MEMORYINK_AUTH=token`, einen Web-Build, der auf diese API zeigt (`E2E_TOKEN_WEB=http://localhost:…`), und ein Token (`E2E_TOKEN`, aus `user add e2e`).
+Die Export-Tests gegen eine laufende API laufen mit `E2E_API=1`. Der Login-Test (`e2e/10-auth-token.spec.ts`) braucht zusätzlich eine API mit `MEMORYINK_AUTH=token`, einen Web-Build, der auf diese API zeigt (`E2E_TOKEN_WEB=http://localhost:…`), und ein Token (`E2E_TOKEN`, aus `user add e2e`). Der Konto-Test (`e2e/12-account.spec.ts`) löscht die Cloud-Daten seines Nutzers und braucht deshalb ein eigenes Token (`E2E_ACCOUNT_TOKEN`, aus `user add e2e-konto`; anderer Name per `E2E_ACCOUNT_USER`).
 
 ### Docker
 
@@ -135,6 +135,25 @@ Für beide Arten gilt:
 
 Projekte bleiben lokal im Browser. Pro Projekt lässt sich im Editor-Kopf **„In der Cloud sichern“** einschalten (bei `token` mit Anmeldung): Dann gehen das Projekt und die Originalbilder an die API, Änderungen werden nach dem automatischen Speichern übertragen und beim Öffnen abgeglichen. Auf einem zweiten Gerät erscheint das Projekt auf der Startseite unter **„In der Cloud“** und lässt sich laden. Haben zwei Geräte gleichzeitig geändert, werden die Stände zusammengeführt (pro Projektfeld, Seite, Layout, Bild- oder Textplatz): Verschiedene Änderungen bleiben alle erhalten. Hat nur dieselbe Stelle auf beiden Geräten einen anderen Wert, gewinnt das Gerät, das zuletzt speichert; es zeigt dann „N Änderungen von einem anderen Gerät überschrieben – ansehen“, und dort lässt sich jede Änderung einzeln zurückholen. Auf einem zweiten Gerät erscheinen die Bilder zuerst als Vorschau vom Server (auch HEIC-Fotos, die der Server umwandelt); die Originale bleiben in der Cloud, bis sie gebraucht werden. Wer ein Projekt ohne Verbindung bearbeiten will, schaltet im Cloud-Status **„Offline verfügbar halten“** ein. Der PDF-Export synchronisierter Projekte läuft auf dem Server aus den hochgeladenen Originalen. Beim Löschen eines synchronisierten Projekts fragt die App **„Nur auf diesem Gerät“** oder **„Überall“**; andere Geräte entfernen ihre Kopie dann selbst bzw. bieten „Wiederherstellen“ an, wenn sie noch nicht übertragene Änderungen haben. Details: [docs/cloud-sync.md](./docs/cloud-sync.md).
 
+### Cloud-Konto: Speicher, Export, Löschen
+
+Auf der Startseite zeigt **„Cloud-Konto“** den belegten Speicher (und das Kontingent, falls gesetzt). **„Alle Daten herunterladen (ZIP)“** liefert alle Projekte (`project.json`) mit ihren Originalbildern. **„Cloud-Daten löschen …“** entfernt nach Eingabe des Kontonamens alle Projekte und Bilder des Kontos vom Server; vorher lädt die App fehlende Originale auf das Gerät. Die Projekte bleiben auf allen Geräten als lokale Projekte erhalten. Ist das Kontingent erschöpft, zeigt der Cloud-Status „Cloud-Speicher voll“, und die Bilder werden hochgeladen, sobald wieder Platz ist.
+
+### Betrieb: Aufräumen, Kontingent, Monitoring
+
+Die API räumt einmal am Tag auf (`GC_INTERVAL_HOURS`): Bilder, die kein Projekt mehr braucht (nach `GC_BLOB_GRACE_HOURS`), gelöschte Projekte nach `TOMBSTONE_TTL_DAYS`, den Vorschau-Cache (über `PREVIEW_CACHE_MAX_BYTES` die am längsten nicht gebrauchten zuerst) und abgelaufene Sitzungen. Konten werden nie automatisch gelöscht.
+
+```bash
+node packages/api/dist/cli.js user list                     # mit Speicher, Kontingent, letzter Aktivität
+node packages/api/dist/cli.js user quota anna 20G           # oder: default | unlimited
+node packages/api/dist/cli.js user export anna anna.zip     # alle Daten als ZIP
+node packages/api/dist/cli.js user delete anna --yes        # Konto mit allen Daten löschen
+node packages/api/dist/cli.js gc --dry-run                  # Aufräumen (ohne --dry-run: wirklich)
+node packages/api/dist/cli.js stats
+```
+
+`GET /health` prüft Datenbank, Bild- und Vorschau-Verzeichnis (`503` bei Fehler). `GET /metrics` liefert Kennzahlen im Prometheus-Format (Konten, Projekte, Speicher, Vorschau-Cache, Exporte, letzter Aufräumlauf, abgelehnte Uploads): mit `METRICS_TOKEN` als `Authorization: Bearer …`, sonst nur bei direkten Anfragen von `127.0.0.1` (nicht über einen Reverse-Proxy).
+
 ---
 
 ## Umgebungsvariablen
@@ -167,6 +186,12 @@ Projekte bleiben lokal im Browser. Pro Projekt lässt sich im Editor-Kopf **„I
 | `BLOB_MAX_BYTES` | Größte Bilddatei für `/sync/blobs` | `52428800` (50 MB) |
 | `SYNC_DOC_MAX_BYTES` | Größtes Projekt-Dokument für `PUT /sync/projects/:id` | `2097152` (2 MB) |
 | `PREVIEW_DIR` | Cache für Vorschauen (`/sync/blobs/:sha256/preview`) und umgewandelte HEIC-Bilder | `$DATA_DIR/previews` |
+| `QUOTA_BYTES` | Speicher pro Konto für Originale, z. B. `10G` (pro Konto per `user quota` änderbar) | unbegrenzt |
+| `GC_INTERVAL_HOURS` | Aufräumjob im API-Prozess, `0` = aus (CLI: `gc`) | `24` |
+| `GC_BLOB_GRACE_HOURS` | Schonfrist für Bilder ohne Projekt | `72` |
+| `TOMBSTONE_TTL_DAYS` | Aufbewahrung „überall gelöschter“ Projekte für andere Geräte | `90` |
+| `PREVIEW_CACHE_MAX_BYTES` | Obergrenze des Vorschau-Caches, `0` = keine | `2G` |
+| `METRICS_TOKEN` | Bearer-Token für `GET /metrics` | — (nur Loopback) |
 | `HEIC_CONVERTER` | Werkzeug für HEIC/HEIF: `auto` (`heif-dec`, `heif-convert`, `magick`, `convert`), ein Werkzeugname bzw. -pfad oder `none` | `auto` |
 | `GOOGLE_CLIENT_ID` | Google OAuth Client ID | — |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth Client Secret | — |
@@ -252,7 +277,7 @@ PATCH /session         — Session-Daten aktualisieren
 DELETE /session        — Session beenden (Logout)
 ```
 
-Ohne Anmeldung erreichbar sind nur `GET /health`, `GET /`, `GET /export/presets` und `/session`. Alle anderen Routen antworten bei aktiver Anmeldung ohne Nutzer mit 401.
+Ohne Anmeldung erreichbar sind nur `GET /health`, `GET /`, `GET /export/presets`, `/session` und `GET /metrics` (eigene Prüfung, s. o.). Alle anderen Routen antworten bei aktiver Anmeldung ohne Nutzer mit 401.
 
 ### Projekte
 
@@ -280,15 +305,28 @@ Die schreibenden Routen sind **veraltet** (Header `Deprecation: true`) und für 
 
 ```
 POST   /sync/blobs/missing     — Welche Bilder fehlen? { sha256: [] } → { missing }
-PUT    /sync/blobs/:sha256     — Original hochladen (Rohdaten, Content-Type image/*), Hash wird geprüft
+PUT    /sync/blobs/:sha256     — Original hochladen (Rohdaten, Content-Type image/*), Hash wird geprüft;
+                                 507 { usedBytes, quotaBytes } bei vollem Kontingent
 GET    /sync/blobs/:sha256     — Original laden (nur eigene)
 GET    /sync/blobs/:sha256/preview?w=1024
                                — Vorschau als WebP (256/512/1024/2048 px, ohne EXIF/GPS, gecacht; HEIC per HEIC_CONVERTER)
-GET    /sync/projects?since=   — Eigene synchronisierte Projekte (inkl. gelöschter) → { projects, serverTime }
+GET    /sync/projects?since=   — Eigene synchronisierte Projekte (inkl. gelöschter) → { projects, serverTime, resetAt }
 GET    /sync/projects/:id      — { id, revision, document }, ETag = Revision, If-None-Match → 304
 PUT    /sync/projects/:id      — { document, baseRevision } bzw. If-Match: 201/200 { revision },
                                  409 (Revision veraltet, mit Serverdokument), 422 { missingBlobs }, 413
 DELETE /sync/projects/:id      — Mit If-Match, hinterlässt einen Tombstone (410 beim Abruf)
+```
+
+`resetAt` (auch in `404`/`409`) nennt das letzte „Cloud-Daten löschen“ des Kontos: Geräte, die ein Projekt vorher synchronisiert haben, schalten den Sync dafür ab, statt es neu hochzuladen.
+
+### Konto
+
+```
+GET    /account                — { user, storage: { usedBytes, quotaBytes, blobs, projects }, resetAt }
+GET    /account/export         — ZIP mit account.json, projects/<Name>-<id>/project.json und images/
+DELETE /account/data           — { confirm: <Nutzername> } → alle Projekte und Bilder des Kontos löschen
+GET    /health                 — { status, checks: { database, blobs, previews } }, 503 bei Fehler
+GET    /metrics                — Prometheus (METRICS_TOKEN oder Loopback)
 ```
 
 Projekt-, Seiten- und Bild-IDs vergibt der Client (`[A-Za-z0-9_-]`, max. 64). `POST /projects/:id/export` exportiert synchronisierte Projekte direkt aus den hochgeladenen Originalen (HEIC wird umgewandelt) und nimmt optional `templates` (eigene Seitenvorlagen) im Body an.

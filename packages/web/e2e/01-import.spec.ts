@@ -59,7 +59,9 @@ test.describe('Bilder importieren', () => {
     const expected = crypto.createHash('sha256').update(fs.readFileSync(file!)).digest('hex');
     await importImages(page, [file!]);
 
-    const stored = await page.evaluate(
+    // The originals are written to IndexedDB in the background after the import
+    const read = () =>
+      page.evaluate(
       () =>
         new Promise<{ version: number; stores: string[]; hashes: Array<string | undefined> }>((resolve, reject) => {
           const req = indexedDB.open('memoryink');
@@ -78,6 +80,8 @@ test.describe('Bilder importieren', () => {
           };
         }),
     );
+    await expect.poll(async () => (await read()).hashes.length, { timeout: 10_000 }).toBe(1);
+    const stored = await read();
     expect(stored.version).toBe(3);
     expect(stored.stores).toEqual(['images', 'outbox', 'overwritten', 'projects', 'sync']);
     expect(stored.hashes).toEqual([expected]);

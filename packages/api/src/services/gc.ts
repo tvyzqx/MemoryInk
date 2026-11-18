@@ -5,6 +5,7 @@ import { db, getMeta, setMeta } from '../db/schema.js';
 import { SHA256_HEX, type BlobStore } from '../storage/blob-store.js';
 import type { BlobLocks } from '../storage/blob-locks.js';
 import * as blobs from './blob-service.js';
+import { formatSize } from './ops-config.js';
 
 // ============================================
 // Cleanup job (stage 6, section 18)
@@ -338,13 +339,12 @@ function ownerCount(sha256: string): number {
 }
 
 export function describeGcReport(r: GcReport): string {
-  const mb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   return [
     `${r.dryRun ? 'Probelauf – würde entfernen' : 'Entfernt'}:`,
     `  Gelöschte Projekte (Tombstones): ${r.tombstones}`,
     `  Bild-Zuordnungen ohne Projekt:   ${r.blobRows}`,
-    `  Originale:                       ${r.blobFiles} (${mb(r.blobBytes)})`,
-    `  Vorschauen/Umwandlungen:         ${r.previewFiles} (${mb(r.previewBytes)})`,
+    `  Originale:                       ${r.blobFiles} (${formatSize(r.blobBytes)})`,
+    `  Vorschauen/Umwandlungen:         ${r.previewFiles} (${formatSize(r.previewBytes)})`,
     `  Einträge ohne Datei:             ${r.danglingRows}`,
     `  Verwaiste/temporäre Dateien:     ${r.orphanFiles}`,
     `  Abgelaufene Sitzungen:           ${r.sessions}`,
