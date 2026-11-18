@@ -10,6 +10,7 @@ import * as blobs from '../services/blob-service.js';
 import * as documents from '../services/document-service.js';
 import { previewWidth, UnsupportedImageError, type ImageDerivatives } from '../services/image-derivatives.js';
 import * as account from '../services/account-service.js';
+import * as libraries from '../services/library-service.js';
 import { BlobLocks } from '../storage/blob-locks.js';
 import { BLOB_MIME_TYPES, inspectImage, InvalidImageError } from '../services/image-inspect.js';
 
@@ -225,6 +226,70 @@ export async function syncRoutes(fastify: FastifyInstance, opts: SyncRoutesOptio
     }
     return { deleted: true, revision: result.revision };
   });
+
+  // ============================================
+  // Template library of the account (own page templates and book templates)
+  // ============================================
+
+  // GET /sync/library — { revision, library, updatedAt, serverTime, resetAt } (ETag, If-None-Match → 304)
+  fastify.get('/sync/library', async (request, reply) => {
+    const user = currentUser(request);
+    const current = libraries.getLibrary(user.id);
+    reply.header('ETag', `"${current.revision}"`);
+    reply.header('Cache-Control', 'private, no-cache');
+    if (parseRevisionHeader(request.headers['if-none-match']) === current.revision) {
+      return reply.status(304).send();
+    }
+    return { ...current, serverTime: new Date().toISOString(), resetAt: account.dataResetAt(user.id) };
+  });
+
+  // PUT /sync/library — { library, baseRevision, deviceId? } bzw. If-Match; 409 with the current library
+  fastify.put<{ Body: { library?: unknown; baseRevision?: unknown; deviceId?: unknown } }>(
+    '/sync/library',
+    { bodyLimit: maxDocumentBytes + 64 * 1024 },
+    async (request, reply) => {
+      const user = currentUser(request);
+      const body = request.body;
+      if (!body || typeof body !== 'object') {
+        return reply.status(400).send({ error: 'Bad Request', message: 'JSON-Body { library, baseRevision } erwartet.' });
+      }
+      const ifMatch = parseRevisionHeader(request.headers['if-match']);
+      let baseRevision: number | null =
+        typeof body.baseRevision === 'number' && Number.isInteger(body.baseRevision) && body.baseRevision >= 0
+          ? body.baseRevision
+          : null;
+      if (body.baseRevision !== undefined && baseRevision === null) {
+        return reply.status(400).send({ error: 'Bad Request', message: 'baseRevision ungültig.' });
+      }
+      if (ifMatch !== null && baseRevision !== null && ifMatch !== baseRevision) {
+        return reply.status(400).send({ error: 'Bad Request', message: 'If-Match und baseRevision widersprechen sich.' });
+      }
+      baseRevision ??= ifMatch;
+      if (baseRevision === null) {
+        return reply
+          .status(428)
+          .send({ error: 'Precondition Required', message: 'baseRevision bzw. If-Match fehlt (0 für die erste Bibliothek).' });
+      }
+      const { library, errors } = libraries.validateLibrary(body.library);
+      if (!library) return reply.status(400).send({ error: 'Invalid library', message: errors[0], errors });
+      if (Buffer.byteLength(JSON.stringify(library)) > maxDocumentBytes) {
+        return reply.status(413).send({ error: 'Payload Too Large', message: `Höchstens ${maxDocumentBytes} Bytes.` });
+      }
+      const deviceId = typeof body.deviceId === 'string' && documents.CLIENT_ID.test(body.deviceId) ? body.deviceId : undefined;
+      const result = libraries.putLibrary(user.id, library, baseRevision, deviceId);
+      if (result.kind === 'conflict') {
+        return reply.status(409).send({
+          error: 'conflict',
+          message: `Die Vorlagen-Bibliothek hat auf dem Server Revision ${result.current.revision}, nicht ${baseRevision}.`,
+          ...result.current,
+          serverTime: new Date().toISOString(),
+          resetAt: account.dataResetAt(user.id),
+        });
+      }
+      reply.header('ETag', `"${result.revision}"`);
+      return { revision: result.revision, serverTime: new Date().toISOString() };
+    },
+  );
 
   // Raw image bodies: hand the stream to the handler (size is checked while streaming)
   fastify.addContentTypeParser(/^image\//, (_request, payload, done) => done(null, payload));

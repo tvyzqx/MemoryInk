@@ -24,6 +24,19 @@ Das Skript baut ein Testbuch (210 × 210 mm, 3 mm Beschnitt, 26 Innenseiten, Ums
 
 `PRUEFPROTOKOLL.md` im Ausgabeordner hält fest, was lokal geprüft wurde: Ghostscript-Version, verwendetes Profil (Warnung beim generischen Ersatzprofil), PDF-Version, MediaBox/TrimBox/BleedBox, `GTS_PDFXVersion`, eingebettete Schriften, DeviceRGB/OutputIntent und die mittlere Farbdeckung pro Seite (Ghostscript `inkcov`).
 
+**Profil und Werkzeuge ohne Paketverwaltung** (so auf dem Entwicklungsserver eingerichtet, 18. November 2026):
+
+```bash
+# Fogra39-Profil der ECI (ISO Coated v2; ECI_Offset_2009 enthält auch die 300-%-Variante)
+mkdir -p /tmp/mi-tools/icc && curl -L -o /tmp/mi-tools/eci.zip https://eci.org/lib/exe/eci_offset_2009.zip
+unzip -j /tmp/mi-tools/eci.zip 'ECI_Offset_2009/ISOcoated_v2_eci.icc' 'ECI_Offset_2009/ISOcoated_v2_300_eci.icc' -d /tmp/mi-tools/icc
+# qpdf als Einzeldatei (Strukturprüfung, kein PDF/X-Preflight)
+curl -L -o /tmp/mi-tools/qpdf.zip https://github.com/qpdf/qpdf/releases/download/v12.4.2/qpdf-12.4.2-bin-linux-x86_64.zip
+unzip /tmp/mi-tools/qpdf.zip -d /tmp/mi-tools/qpdf   # → /tmp/mi-tools/qpdf/bin/qpdf --check <datei.pdf>
+```
+
+Ein echter PDF/X-Preflight unter Linux ist nur mit **callas pdfToolbox CLI** möglich (kommerziell; Download und Testlizenz nach Anmeldung bei callas). Acrobat Pro und PitStop gibt es nicht für Linux.
+
 **Wichtig:** Ohne `MEMORYINK_CMYK_ICC` verwendet Ghostscript sein generisches CMYK-Profil (`default_cmyk.icc`). Die Dateien sind dann formal PDF/X, die Farben aber nicht auf Fogra39 abgestimmt, und der OutputIntent nennt das generische Profil. Für die externe Prüfung immer mit dem echten Profil erzeugen.
 
 ## 2. Prüfen
@@ -74,6 +87,24 @@ Viele Druckereien haben einen kostenlosen Upload-Check (Datencheck). Am besten `
 - **TrimBox-Lage:** Chromium rundet die Seitenhöhe auf ganze Punkt; dadurch liegt unter dem Beschnitt 0,1 mm mehr Rand (TrimBox bei y = 13,1 statt 13 mm von unten). Endformat und Beschnitt sind exakt.
 - **PDF/X-1a unter Ghostscript 10.05:** wird bewusst mit dem alten Schalter `-dPDFX` erzeugt, weil `-dPDFX=1` die TrimBox/BleedBox verliert (README, „PDF/X-4“).
 
-## 5. Was zurückmelden
+## 5. Ergebnisse
 
-Bitte pro geprüfter Datei: Werkzeug und Version, verwendetes Profil, Ergebnis (bestanden / Fehler / Warnungen) und den Bericht als PDF. Bei Fehlern die Fehlermeldung wörtlich und die betroffene Seite. Ergebnisse unter einem neuen Abschnitt „Ergebnisse“ in dieser Datei eintragen und den Punkt in `ROADMAP.md` (1.5 und 2.3) abhaken.
+### Lokal, 18. November 2026 (noch keine externe Prüfung)
+
+Testdateien mit `MEMORYINK_CMYK_ICC=ISOcoated_v2_eci.icc` und Ghostscript 10.05.1 erzeugt (`pdfx-samples.mjs`).
+
+| Prüfung | Werkzeug | Ergebnis |
+|---------|----------|----------|
+| PDF-Struktur aller 11 Dateien (Varianten 1–6) | qpdf 12.4.2 `--check` | keine Syntax- oder Stream-Fehler |
+| OutputIntent (2–5) | qpdf (QDF-Ausgabe) | `GTS_PDFX`, `OutputConditionIdentifier` **FOGRA39**, `RegistryName` http://www.color.org, `Trapped /False` |
+| `GTS_PDFXVersion` / PDF-Version | Prüfprotokoll | X-1a:2001 und X-3:2002 mit PDF 1.3, X-4 mit PDF 1.6; Korrekturabzug ohne |
+| Farbräume | Prüfprotokoll | kein DeviceRGB in 2–5 |
+| Schriften | Prüfprotokoll | alle Type0/CIDFontType2 eingebettet, keine Type3 |
+| TrimBox/BleedBox | Prüfprotokoll | Innenteil 210 × 210 mm, Umschlag 423,4 × 210 mm, Beschnitt 3 mm |
+| Farbdeckung | Ghostscript `inkcov` | Seitenmittel höchstens 313 % (Innenteil) bzw. 254 % (Umschlag) — Spitzenwerte nur mit einem Preflight prüfbar |
+
+Offen bleibt die formale PDF/X-Prüfung (Checkliste Abschnitt 3) mit pdfToolbox, Acrobat oder dem Datencheck einer Druckerei. Erst danach ROADMAP 1.5 und 2.3 abhaken.
+
+## 6. Was zurückmelden
+
+Bitte pro geprüfter Datei: Werkzeug und Version, verwendetes Profil, Ergebnis (bestanden / Fehler / Warnungen) und den Bericht als PDF. Bei Fehlern die Fehlermeldung wörtlich und die betroffene Seite. Ergebnisse im Abschnitt „Ergebnisse“ dieser Datei eintragen und den Punkt in `ROADMAP.md` (1.5 und 2.3) abhaken.

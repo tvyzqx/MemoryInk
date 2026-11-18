@@ -38,3 +38,11 @@ export async function goToExportStep(page: Page, dir: string, imageCount = 1) {
   await page.getByRole('button', { name: 'Exportieren →' }).click();
   await expect(page.getByRole('heading', { name: 'Druckfertig exportieren' })).toBeVisible({ timeout: 5000 });
 }
+
+/**
+ * Keep the template library of this page local: tests that count own templates must not get
+ * the account's library (servers without login share one for all devices).
+ */
+export async function isolateTemplateLibrary(page: Page) {
+  await page.route('**/sync/library', (route) => route.abort());
+}

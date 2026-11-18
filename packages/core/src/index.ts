@@ -161,6 +161,8 @@ export interface BookTemplate {
   bleed: number;
   /** Cover template ID */
   coverTemplateId: string;
+  /** Template of the designed back cover (absent: the back cover only gets the cover colour) */
+  backCoverTemplateId?: string;
   /** Default page template sequence */
   pageSequence: PageSequenceItem[];
   /** Available fonts for this template */
@@ -772,3 +774,4 @@ export * from './preflight.js';
 export * from './slot-align.js';
 export * from './custom-templates.js';
 export * from './custom-book-templates.js';
+export * from './template-library.js';

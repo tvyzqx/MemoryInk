@@ -5,7 +5,15 @@ import { API_BASE, apiFetch, AuthRequiredError, CSRF_HEADER, CSRF_VALUE } from '
 
 export interface AccountInfo {
   user: { name: string; createdAt: string };
-  storage: { usedBytes: number; quotaBytes: number | null; blobs: number; projects: number };
+  storage: {
+    usedBytes: number;
+    quotaBytes: number | null;
+    blobs: number;
+    projects: number;
+    /** Own templates in the account's library (servers before the library sync: absent) */
+    pageTemplates?: number;
+    bookTemplates?: number;
+  };
   resetAt: string | null;
 }
 
@@ -59,6 +67,8 @@ export interface AccountImportReport {
   exportedAt: string | null;
   projects: ImportedProject[];
   images: { imported: number; existing: number; invalid: number; bytes: number };
+  /** Template library: added and skipped (id exists or invalid) */
+  templates?: { pageTemplates: number; bookTemplates: number; skipped: number };
   warnings: string[];
   overQuota: boolean;
 }

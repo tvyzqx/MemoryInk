@@ -20,6 +20,9 @@ import {
   slotsInRect,
   snapMove,
   snapResize,
+  sanitizeTemplateBackground,
+  sanitizeTemplateMargin,
+  MAX_TEMPLATE_MARGIN,
 } from '@memoryink/core';
 import { TemplateShare } from './TemplateShare';
 import { PageTemplatePreview } from './PageTemplatePreview';
@@ -36,6 +39,10 @@ interface EditorState {
   id: string;
   name: string;
   category: string;
+  /** Page colour of the template (`#rrggbb`), '' = none (white, or the project's page colour) */
+  background: string;
+  /** Margin in percent of the page side (0 = none): guide lines, snapping, „In Rand einpassen“ */
+  margin: number;
   slots: EditorSlot[];
   /** Selected slots in selection order — the first one is the reference for "same size" */
   selectedIds: string[];
@@ -65,18 +72,54 @@ const HISTORY_LIMIT = 100;
 /** Space around the page in the canvas area (px; padding of the area, the canvas fits inside) */
 const CANVAS_PADDING = 32;
 
+type StoredFields = Pick<EditorState, 'id' | 'name' | 'category' | 'background' | 'margin' | 'slots'>;
+
 /** Template as stored (selection and editor options left out) */
-function toTemplate(state: Pick<EditorState, 'id' | 'name' | 'category' | 'slots'>): PageTemplate {
-  return {
+function toTemplate(state: StoredFields): PageTemplate {
+  const template: PageTemplate = {
     id: state.id,
     name: state.name.trim() || 'Eigene Vorlage',
     category: state.category.trim() || CUSTOM_TEMPLATE_CATEGORY,
     slots: state.slots,
   };
+  const background = sanitizeTemplateBackground(state.background);
+  if (background) template.background = background;
+  const margin = sanitizeTemplateMargin(state.margin);
+  if (margin !== undefined) template.margin = margin;
+  return template;
+}
+
+/** The margin box as an extra snap target (its edges are the margin lines) */
+function withMarginBox(others: EditorSlot[], margin: number): EditorSlot[] {
+  if (margin <= 0) return others;
+  return [...others, { id: '__margin', type: 'image', x: margin, y: margin, width: 100 - 2 * margin, height: 100 - 2 * margin }];
 }
 
 /** Comparable content of the editor (to detect unsaved changes) */
-const contentKey = (s: Pick<EditorState, 'id' | 'name' | 'category' | 'slots'>) => JSON.stringify(toTemplate(s));
+const contentKey = (s: StoredFields) => JSON.stringify(toTemplate(s));
+
+/** Slot boxes fitted into the margin box (their common bounding box fills it, proportions per axis) */
+function fitIntoMargin(slots: EditorSlot[], ids: ReadonlySet<string>, margin: number): EditorSlot[] {
+  const chosen = slots.filter((s) => ids.has(s.id));
+  if (chosen.length === 0) return slots;
+  const left = Math.min(...chosen.map((s) => s.x));
+  const top = Math.min(...chosen.map((s) => s.y));
+  const right = Math.max(...chosen.map((s) => s.x + s.width));
+  const bottom = Math.max(...chosen.map((s) => s.y + s.height));
+  const sx = (100 - 2 * margin) / Math.max(right - left, 0.001);
+  const sy = (100 - 2 * margin) / Math.max(bottom - top, 0.001);
+  return slots.map((s) =>
+    ids.has(s.id)
+      ? {
+          ...s,
+          x: round3(margin + (s.x - left) * sx),
+          y: round3(margin + (s.y - top) * sy),
+          width: round3(s.width * sx),
+          height: round3(s.height * sy),
+        }
+      : s,
+  );
+}
 
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
 
@@ -170,6 +213,8 @@ export function TemplateEditorStep() {
         id: own ? template.id : newCustomTemplateId(),
         name: template ? (own ? template.name : `${template.name} (Kopie)`) : 'Mein Template',
         category: template?.category && template.category !== CUSTOM_TEMPLATE_CATEGORY ? template.category : CUSTOM_TEMPLATE_CATEGORY,
+        background: sanitizeTemplateBackground(template?.background) ?? '',
+        margin: sanitizeTemplateMargin(template?.margin) ?? 0,
         slots: template ? template.slots.map((sl) => ({ ...sl })) : [],
         selectedIds: [],
       };
@@ -478,7 +523,7 @@ export function TemplateEditorStep() {
       let dy = canvasToPct(pos.y - halfH, CANVAS_H) - start.y;
       dx = Math.min(Math.max(dx, -box.x), 100 - box.x - box.width);
       dy = Math.min(Math.max(dy, -box.y), 100 - box.y - box.height);
-      const others = s.slots.filter((sl) => !drag.ids.includes(sl.id));
+      const others = withMarginBox(s.slots.filter((sl) => !drag.ids.includes(sl.id)), s.margin);
       const snapped = snapMove(
         { ...box, x: box.x + dx, y: box.y + dy },
         others,
@@ -528,7 +573,7 @@ export function TemplateEditorStep() {
         top: Math.abs(newBox.y - oldBox.y) > eps,
         bottom: Math.abs(newBox.y + newBox.height - (oldBox.y + oldBox.height)) > eps,
       };
-      const others = s.slots.filter((sl) => !s.selectedIds.includes(sl.id));
+      const others = withMarginBox(s.slots.filter((sl) => !s.selectedIds.includes(sl.id)), s.margin);
       const pct = {
         x: canvasToPct(newBox.x, CANVAS_W),
         y: canvasToPct(newBox.y, CANVAS_H),
@@ -814,6 +859,73 @@ export function TemplateEditorStep() {
             />
           </div>
 
+          {/* Page: colour and margin of the template */}
+          <div data-testid="template-page-settings">
+            <div className="section-title">Seite</div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-xs)', fontSize: '0.875rem', marginBottom: '6px' }}>
+              <input
+                type="checkbox"
+                data-testid="template-background-toggle"
+                checked={state.background !== ''}
+                onChange={(e) => setState((s) => ({ ...s, background: e.target.checked ? s.background || '#f5f0e6' : '' }))}
+              />
+              Eigene Seitenfarbe
+              {state.background !== '' && (
+                <input
+                  type="color"
+                  aria-label="Seitenfarbe der Vorlage"
+                  data-testid="template-background"
+                  value={state.background}
+                  onChange={(e) => setState((s) => ({ ...s, background: e.target.value }))}
+                  style={{ marginLeft: 'auto', width: '40px', height: '24px', padding: 0, border: 'none' }}
+                />
+              )}
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-xs)', fontSize: '0.875rem' }}>
+              Rand
+              <input
+                type="number"
+                data-testid="template-margin"
+                min={0}
+                max={MAX_TEMPLATE_MARGIN}
+                step={0.5}
+                value={state.margin}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setState((s) => ({ ...s, margin: Number.isFinite(v) ? Math.min(Math.max(v, 0), MAX_TEMPLATE_MARGIN) : 0 }));
+                }}
+                style={{ width: '64px', padding: '2px 6px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--color-border)' }}
+              />
+              %
+              {state.margin > 0 && (
+                <span style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>
+                  ≈ {((pageWidthMm * state.margin) / 100).toFixed(1).replace('.', ',')} mm
+                </span>
+              )}
+            </label>
+            {state.margin > 0 && (
+              <button
+                className="btn btn-secondary"
+                data-testid="fit-into-margin"
+                style={{ width: '100%', marginTop: '6px', fontSize: '0.8rem' }}
+                disabled={state.slots.length === 0}
+                title="Ausgewählte Plätze (ohne Auswahl: alle) so skalieren, dass sie den Rand ausfüllen"
+                onClick={() => {
+                  record();
+                  setState((s) => {
+                    const ids = new Set(s.selectedIds.length > 0 ? s.selectedIds : s.slots.map((sl) => sl.id));
+                    return { ...s, slots: fitIntoMargin(s.slots, ids, s.margin) };
+                  });
+                }}
+              >
+                In Rand einpassen
+              </button>
+            )}
+            <div style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem', marginTop: '4px' }}>
+              Die Seitenfarbe gilt, solange eine Seite keine eigene hat. Der Rand ist nur eine Hilfslinie (wird nicht gedruckt).
+            </div>
+          </div>
+
           {/* New slot type */}
           <div>
             <div className="section-title">Neuer Slot-Typ</div>
@@ -1031,8 +1143,23 @@ export function TemplateEditorStep() {
                   y={0}
                   width={CANVAS_W}
                   height={CANVAS_H}
-                  fill={PAGE_BG}
+                  fill={state.background || PAGE_BG}
                 />
+
+                {/* Margin (guide only, not printed) */}
+                {state.margin > 0 && (
+                  <Rect
+                    name="margin-guide"
+                    x={pctToCanvas(state.margin, CANVAS_W)}
+                    y={pctToCanvas(state.margin, CANVAS_H)}
+                    width={pctToCanvas(100 - 2 * state.margin, CANVAS_W)}
+                    height={pctToCanvas(100 - 2 * state.margin, CANVAS_H)}
+                    stroke="#0ea5e9"
+                    strokeWidth={1}
+                    dash={[6, 4]}
+                    listening={false}
+                  />
+                )}
 
                 {/* Grid lines */}
                 {gridLines}

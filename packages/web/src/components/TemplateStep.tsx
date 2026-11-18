@@ -72,7 +72,7 @@ export function TemplateStep() {
     if (!project || !selectedTemplate) return;
 
     const pageTemplateMap = new Map(pageTemplates.map((t) => [t.id, t]));
-    const { cover, pages, usedImageIds } = generateBookLayout({
+    const { cover, backCover, pages, usedImageIds } = generateBookLayout({
       images: project.images,
       bookTemplate: selectedTemplate,
       pageTemplates: pageTemplateMap,
@@ -92,7 +92,7 @@ export function TemplateStep() {
             bleed: selectedTemplate.bleed,
             fonts: selectedTemplate.fonts ?? state.project.fonts,
             cover,
-            backCover: undefined,
+            backCover,
             pages,
             images: state.project.images.map((img) => ({ ...img, used: used.has(img.id) })),
             updatedAt: new Date(),

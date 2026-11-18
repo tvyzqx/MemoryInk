@@ -125,6 +125,14 @@ describe('generateBookLayout', () => {
     const empty = generateBookLayout({ images: [], bookTemplate: book, pageTemplates: templates, pageWidth: 1, pageHeight: 1 });
     expect(empty.pages).toEqual([]);
     expect(empty.cover.templateId).toBe('title');
+    expect(empty.backCover).toBeUndefined();
+  });
+
+  it('adds an empty back cover with the template of the book template (only if the template exists)', () => {
+    const withBack = generateBookLayout({ images, bookTemplate: { ...book, backCoverTemplateId: 'title' }, pageTemplates: templates, pageWidth: 210, pageHeight: 210 });
+    expect(withBack.backCover).toMatchObject({ templateId: 'title', content: [] });
+    const unknown = generateBookLayout({ images, bookTemplate: { ...book, backCoverTemplateId: 'gibt-es-nicht' }, pageTemplates: templates, pageWidth: 210, pageHeight: 210 });
+    expect(unknown.backCover).toBeUndefined();
   });
 });
 

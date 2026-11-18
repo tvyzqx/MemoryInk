@@ -1,6 +1,6 @@
 # Cloud-Synchronisation
 
-Stand: 18. November 2026 · Status: **umgesetzt** (Etappen 1–6, Konto-Import, Hinweis „überschrieben“ auf allen Geräten)
+Stand: 18. November 2026 · Status: **umgesetzt** (Etappen 1–6, Konto-Import, Hinweis „überschrieben“ auf allen Geräten, Vorlagen-Bibliothek)
 
 Projekte und Originalbilder liegen in der Web-App lokal in IndexedDB. Pro Projekt lässt sich „In der Cloud sichern“ einschalten: Dann gleicht ein Sync-Worker das Projekt als Dokument mit Revisionen und die Bilder inhaltsadressiert mit der API ab. Dieses Dokument beschreibt Verfahren, Schnittstellen und Entscheidungen. Bedienung und Konfiguration stehen im [README](../README.md) („Anmeldung“, „In der Cloud sichern“, „Betrieb“, „API-Referenz“).
 
@@ -68,6 +68,7 @@ IDs vergibt der Client (`generateId()`); der Server übernimmt sie, ein ID-Mappi
 | `blobs` | `owner_id, sha256, size, mime_type, width, height, created_at`, PK `(owner_id, sha256)`; die Datei liegt pro Inhalt nur einmal im `BlobStore` |
 | `sync_conflicts` | Hinweise „überschrieben“ für andere Geräte (Abschnitt 7) |
 | `server_meta` | Bericht des letzten Aufräumlaufs |
+| `template_libraries` | eigene Vorlagen pro Konto: `owner_id PK, revision, document (JSON { pageTemplates, bookTemplates }), updated_at, updated_by_device` (Abschnitt 8a) |
 
 Projekte entstehen nur über `PUT /sync/projects/:id` und haben immer einen Besitzer. Die frühere feingranulare Projekt-API (`/projects` anlegen/ändern, `/pages`, `/cover`, `/back-cover`, `/upload`, `/uploads/*`) ist entfernt; die Migration löscht Projekte, die nie per Sync geschrieben wurden (`revision = 0`) oder keinen Besitzer haben, sowie die Tabellen `pages` und `images`.
 
@@ -175,6 +176,25 @@ Bei `409` führt der Worker `merge3(base, lokal, server, { prefer: 'local' })` a
 
 ---
 
+## 8a. Vorlagen-Bibliothek
+
+Eigene Seitenvorlagen (`memoryink:templates`) und eigene Buch-Templates (`memoryink:book-templates`) liegen im Browser in `localStorage` und werden **automatisch** mit dem Konto abgeglichen, sobald der Server erreichbar und man angemeldet ist (bei `none` immer, als Nutzer `local`). Es gibt keinen Schalter; Projekte behalten ihre Kopien (`project.templates`) unabhängig davon.
+
+```
+GET /sync/library   — { revision, library, updatedAt, serverTime, resetAt }, ETag, If-None-Match → 304
+PUT /sync/library   — { library, baseRevision, deviceId? } bzw. If-Match → 200 { revision, serverTime } | 409 (aktueller Stand) | 400 | 413 | 428
+```
+
+- **Ein Dokument pro Konto** (`services/library-service.ts`) mit Revision wie bei Projekten. Ohne Zeile: Revision 0, leer. Geprüft wird jede Vorlage (`validatePageTemplate`, `sanitizeLibrary` aus core); eine ungültige oder doppelte ID lehnt den ganzen PUT mit `400 {errors}` ab. Höchstens 500 Seitenvorlagen und 200 Buch-Templates, Größe wie `SYNC_DOC_MAX_BYTES`.
+- **Client** (`sync/library.ts`, Auslöser in `sync/runtime.ts`): beim Start, 2 s nach jeder Änderung der Bibliothek, bei `online`/`visibilitychange`, alle 60 s und nach Login bzw. Konto-Import. Die Basis (zuletzt synchronisierter Stand mit Revision und Serverzeit) liegt in `localStorage` unter `memoryink:library-sync`, gebunden an API-URL und Nutzer-ID — eine Basis eines anderen Kontos wird nie benutzt.
+- **Zusammenführen** (`mergeLibraries` in core) pro Vorlagen-ID gegen die Basis: Änderung auf einer Seite gewinnt; Löschen gilt nur für unveränderte Vorlagen (Löschen gegen Ändern: die Änderung bleibt); beide Seiten verschieden geändert → die Fassung des Servers behält die ID, die eigene wird als Kopie mit neuer ID und dem Namenszusatz „ (dieses Gerät)“ gespeichert (Hinweis auf der Startseite). Ohne Basis (erstes Gerät, anderes Konto) werden die Bibliotheken vereinigt. Bei `409` wird erneut zusammengeführt (bis zu 5 Versuche).
+- **Cloud-Daten löschen** leert die Bibliothek und erhöht die Revision (ein alter ETag passt nie wieder). Geräte mit einer Basis vor `resetAt` führen ohne Basis zusammen: Sie behalten ihre Vorlagen und laden sie wieder hoch. `memoryink user delete` entfernt die Zeile.
+- **Konto-ZIP:** `templates.json` (`format: 'memoryink-template-library'`, Version 1) mit beiden Listen, nur wenn die Bibliothek nicht leer ist. Der **Import** fügt Vorlagen mit neuer ID hinzu; vorhandene IDs bleiben unverändert (Bericht `templates: { pageTemplates, bookTemplates, skipped }`).
+- **Daten von `local`:** `adoptLocalData` überträgt auch die Bibliothek (fehlende IDs) an den ersten Nutzer.
+- `GET /account` zählt `pageTemplates` und `bookTemplates` im Speicherbereich.
+
+---
+
 ## 9. Betrieb
 
 | Variable | Default | Bedeutung |
@@ -210,8 +230,8 @@ DELETE /account/data        — {confirm: <Nutzername>} → {projects, blobs, by
 POST   /account/import      — Body application/zip (höchstens IMPORT_MAX_BYTES, Default 20G) → Bericht
 ```
 
-- **ZIP:** `account.json` (`format: 'memoryink-account-export'`, Version, Speicher, Bilder pro Projekt), `projects/<Name>-<id>/project.json` (Dokument mit Revision) und `…/images/<Dateiname>` (doppelte Namen `-2`, `-3`, Namen für Dateisysteme bereinigt), Bilder ohne Projekt unter `unassigned/`.
-- **Cloud-Daten löschen:** alle Projekte (mit Tombstones und Exporten) und Blob-Zeilen des Kontos, danach verwaiste Dateien; Konto und Token bleiben. `resetAt` in Liste, `404` und `409` zeigt anderen Geräten, dass bewusst gelöscht wurde: Sie schalten den Sync ab und behalten die lokale Kopie. Die Web-App lädt vorher fehlende Originale und fragt bei Lücken ein zweites Mal. `memoryink user delete <name> --yes` entfernt zusätzlich Konto und Sitzungen.
+- **ZIP:** `account.json` (`format: 'memoryink-account-export'`, Version, Speicher, Bilder pro Projekt), `projects/<Name>-<id>/project.json` (Dokument mit Revision) und `…/images/<Dateiname>` (doppelte Namen `-2`, `-3`, Namen für Dateisysteme bereinigt), Bilder ohne Projekt unter `unassigned/`, die Vorlagen-Bibliothek als `templates.json` (Abschnitt 8a).
+- **Cloud-Daten löschen:** alle Projekte (mit Tombstones und Exporten) und Blob-Zeilen des Kontos, danach verwaiste Dateien; die Vorlagen-Bibliothek wird geleert; Konto und Token bleiben. `resetAt` in Liste, `404` und `409` zeigt anderen Geräten, dass bewusst gelöscht wurde: Sie schalten den Sync ab und behalten die lokale Kopie. Die Web-App lädt vorher fehlende Originale und fragt bei Lücken ein zweites Mal. `memoryink user delete <name> --yes` entfernt zusätzlich Konto und Sitzungen.
 - **Import** (`services/account-import.ts`, CLI `memoryink user import <name> <datei.zip>`, auch für `local`): prüft das Format, hasht in einem ersten Durchgang alle Bilder (Größenlimit auch beim Entpacken), legt fehlende wie einen Upload ab (Typ aus dem Inhalt) und spielt danach die Dokumente ein. Vorhandene Projekte bleiben unverändert, Tombstones des Kontos werden wiederbelebt, die ID eines anderen Kontos ergibt eine neue ID; die exportierte Revision bleibt erhalten. Der Web-Import lehnt bei zu wenig Kontingent vorab mit `507` ab, die CLI importiert trotzdem und meldet es. Ein Import pro Konto gleichzeitig (`409 import_running`).
 - **Web:** Konto-Bereich auf der Startseite (`AccountPanel`; bei `none` nur, wenn der Server Daten von `local` hat): Speicherbalken, „Alle Daten herunterladen (ZIP)“, „Cloud-Daten löschen…“, „Aus ZIP wiederherstellen …“ mit Fortschritt, Bericht und „Wieder verbinden“ für lokale Kopien mit derselben ID.
 
@@ -245,9 +265,10 @@ POST   /account/import      — Body application/zip (höchstens IMPORT_MAX_BYTE
 ## 12. Tests
 
 - **core:** `merge.test.ts` (alle Einheiten, ohne `base`, `prefer`, Zurückholen).
-- **API:** `auth.test.ts` (Token, Proxy, CSRF, Besitz), `sync.test.ts` (Blobs: Hash, Typ, Größe, Dedupe, Owner-Isolation), `sync-projects.test.ts` (ETag, `409`/`422`/`413`/`428`, Tombstones, Hinweise „überschrieben“), `sync-preview.test.ts` (Vorschau, HEIC mit gefälschtem und — falls vorhanden — echtem Konverter, Export aus Blobs ohne Client-Pfade), `ops.test.ts` (Aufräumjob, Kontingent, Konto, `/health`, `/metrics`), `account-import.test.ts`, `cli.test.ts`, `db/migration.test.ts` (alte Datenbanken, `adoptLocalData`).
-- **Web** (vitest + fake-indexeddb): `sync/engine.test.ts` mit simuliertem Server (Erstkopplung, Pull, Zusammenführen, Vorschauen, Tombstones, `507`, Reset, Hinweise anderer Geräte), `store/local-db.test.ts` (IndexedDB-Migrationen, Outbox), `sync/describe.test.ts`, `api/sync.test.ts`.
-- **E2E** (Token-Modus, zwei Browser-Kontexte): `10-auth-token`, `11-cloud-sync` (A sichert, B lädt; gleichzeitige Änderungen; Vorschauen, Server-Export, Offline, Überall löschen), `12-account` (Speicher, ZIP, Cloud-Daten löschen, Import). Der Sync-Test verwendet PNGs, weil das Test-JPEG der Fixtures für sharp nicht lesbar ist.
+- **core:** `template-library.test.ts` (Zusammenführen, Kopie bei Konflikt, Bereinigen, Import).
+- **API:** `sync-library.test.ts` (Revisionen, `409`/`400`/`413`/`428`, Konten getrennt, Löschen), `auth.test.ts` (Token, Proxy, CSRF, Besitz), `sync.test.ts` (Blobs: Hash, Typ, Größe, Dedupe, Owner-Isolation), `sync-projects.test.ts` (ETag, `409`/`422`/`413`/`428`, Tombstones, Hinweise „überschrieben“), `sync-preview.test.ts` (Vorschau, HEIC mit gefälschtem und — falls vorhanden — echtem Konverter, Export aus Blobs ohne Client-Pfade), `ops.test.ts` (Aufräumjob, Kontingent, Konto, `/health`, `/metrics`), `account-import.test.ts`, `cli.test.ts`, `db/migration.test.ts` (alte Datenbanken, `adoptLocalData`).
+- **Web** (vitest + fake-indexeddb): `sync/library.test.ts` (zwei Geräte, Konflikt, `409` während des Hochladens, Reset, Kontowechsel), `sync/engine.test.ts` mit simuliertem Server (Erstkopplung, Pull, Zusammenführen, Vorschauen, Tombstones, `507`, Reset, Hinweise anderer Geräte), `store/local-db.test.ts` (IndexedDB-Migrationen, Outbox), `sync/describe.test.ts`, `api/sync.test.ts`.
+- **E2E** (Token-Modus, zwei Browser-Kontexte): `10-auth-token`, `11-cloud-sync` (A sichert, B lädt; gleichzeitige Änderungen; Vorschauen, Server-Export, Offline, Überall löschen), `12-account` (Speicher, ZIP, Cloud-Daten löschen, Import), `18-template-library-sync` (Seitenvorlage mit Farbe/Rand und Buch-Template mit Rückseite auf ein zweites Gerät, Löschen). Der Sync-Test verwendet PNGs, weil das Test-JPEG der Fixtures für sharp nicht lesbar ist.
 
 ---
 

@@ -130,6 +130,15 @@ beforeAll(async () => {
   const p2 = doc('proj-2', [{ id: 'i3', sha256: sha(green) }], 'Sommer/Herbst');
   await putDoc(tokenA, p2, 0);
   await putDoc(tokenA, { ...p2, name: 'Sommer/Herbst 2026' }, 1);
+  // Template library: one page template and a book template using it
+  const library = {
+    pageTemplates: [{ id: 'custom-t1', name: 'Rahmen', category: 'custom', background: '#eeeeee', slots: [{ id: 's', type: 'image', x: 10, y: 10, width: 80, height: 80 }] }],
+    bookTemplates: [
+      { id: 'custom-book-1', name: 'Reise', category: 'custom', defaultSize: { width: 210, height: 210, unit: 'mm' }, bleed: 3, coverTemplateId: 'custom-t1', pageSequence: [] },
+    ],
+  };
+  const lib = await app.inject({ method: 'PUT', url: '/sync/library', headers: bearer(tokenA), payload: { library, baseRevision: 0 } });
+  expect(lib.statusCode).toBe(200);
   exported = await exportZip(tokenA);
 });
 
@@ -154,6 +163,10 @@ describe('POST /account/import', () => {
       ['proj-2', 'created'],
     ]);
     expect(report.images).toMatchObject({ imported: 3, existing: 0, invalid: 0 });
+    expect(report.templates).toEqual({ pageTemplates: 1, bookTemplates: 1, skipped: 0 });
+    const lib = (await app.inject({ method: 'GET', url: '/sync/library', headers: bearer(tokenA) })).json();
+    expect(lib.library.pageTemplates.map((t: { name: string; background: string }) => [t.name, t.background])).toEqual([['Rahmen', '#eeeeee']]);
+    expect(lib.library.bookTemplates[0].name).toBe('Reise');
 
     const p2 = await app.inject({ method: 'GET', url: '/sync/projects/proj-2', headers: bearer(tokenA) });
     expect(p2.json()).toMatchObject({ revision: 2, document: { name: 'Sommer/Herbst 2026' } });
@@ -173,6 +186,7 @@ describe('POST /account/import', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().projects.every((p: { result: string }) => p.result === 'exists')).toBe(true);
     expect(res.json().images).toMatchObject({ imported: 0, existing: 3 });
+    expect(res.json().templates).toEqual({ pageTemplates: 0, bookTemplates: 0, skipped: 2 });
   });
 
   it('revives a deleted project above its tombstone revision', async () => {

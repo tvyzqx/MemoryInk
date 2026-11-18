@@ -14,6 +14,7 @@ import {
   prepareAccountDataDeletion,
   reconnectProjects,
   refreshRemoteProjects,
+  syncLibraryNow,
   useSyncStore,
 } from '../sync/runtime';
 
@@ -40,6 +41,8 @@ export function AccountPanel() {
   const [importFile, setImportFile] = useState<File | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const syncedCount = useSyncStore((s) => s.syncedIds.length);
+  // Template counts change with the library sync
+  const libraryAt = useSyncStore((s) => s.library.at);
 
   const load = useCallback(async () => {
     const session = await getSession();
@@ -57,11 +60,12 @@ export function AccountPanel() {
 
   useEffect(() => {
     void load();
-  }, [load, syncedCount]);
+  }, [load, syncedCount, libraryAt]);
 
   if (!account) return null;
   const { storage } = account;
-  if (authMode === 'none' && storage.blobs === 0 && storage.projects === 0) return null;
+  const templates = (storage.pageTemplates ?? 0) + (storage.bookTemplates ?? 0);
+  if (authMode === 'none' && storage.blobs === 0 && storage.projects === 0 && templates === 0) return null;
 
   const quota = storage.quotaBytes;
   const share = quota ? Math.min(1, storage.usedBytes / quota) : 0;
@@ -72,6 +76,13 @@ export function AccountPanel() {
       <div style={{ fontSize: '0.875rem', marginBottom: 'var(--spacing-sm)' }} data-testid="account-storage">
         {formatBytes(storage.usedBytes)} {quota ? `von ${formatBytes(quota)} ` : ''}belegt · {storage.projects} Projekt
         {storage.projects === 1 ? '' : 'e'}, {storage.blobs} Bild{storage.blobs === 1 ? '' : 'er'}
+        {storage.pageTemplates !== undefined && (
+          <span data-testid="account-templates">
+            {' '}
+            · {storage.pageTemplates} Seitenvorlage{storage.pageTemplates === 1 ? '' : 'n'}, {storage.bookTemplates ?? 0}{' '}
+            Buch-Template{storage.bookTemplates === 1 ? '' : 's'}
+          </span>
+        )}
       </div>
       {quota !== null && (
         <div
@@ -100,7 +111,7 @@ export function AccountPanel() {
           className="btn btn-secondary"
           style={{ color: 'var(--color-danger)' }}
           onClick={() => setDeleting(true)}
-          disabled={storage.blobs === 0 && storage.projects === 0}
+          disabled={storage.blobs === 0 && storage.projects === 0 && templates === 0}
         >
           Cloud-Daten löschen …
         </button>
@@ -165,7 +176,7 @@ function DeleteAccountDataDialog({ name, onDone }: { name: string; onDone: () =>
       setBusy('Cloud-Daten werden gelöscht …');
       const result = await deleteAccountCloudData(typed.trim());
       setDone(
-        `Gelöscht: ${result.projects} Projekt${result.projects === 1 ? '' : 'e'} und ${result.blobs} Bild${result.blobs === 1 ? '' : 'er'} (${formatBytes(result.bytes)}). Die Projekte auf diesem Gerät bleiben als lokale Projekte erhalten.`,
+        `Gelöscht: ${result.projects} Projekt${result.projects === 1 ? '' : 'e'} und ${result.blobs} Bild${result.blobs === 1 ? '' : 'er'} (${formatBytes(result.bytes)}). Die Projekte auf diesem Gerät bleiben als lokale Projekte erhalten; eigene Vorlagen bleiben auf den Geräten und werden beim nächsten Abgleich wieder gesichert.`,
       );
     } catch (err) {
       setError(
@@ -209,7 +220,9 @@ function DeleteAccountDataDialog({ name, onDone }: { name: string; onDone: () =>
             <p style={{ fontSize: '0.875rem', marginBottom: 'var(--spacing-sm)' }}>
               Alle Projekte und Originalbilder dieses Kontos werden vom Server gelöscht. Das lässt sich nicht
               rückgängig machen. Projekte auf diesem Gerät bleiben als lokale Projekte erhalten, auf anderen
-              Geräten ebenso (ohne Synchronisation). Vorher am besten „Alle Daten herunterladen“.
+              Geräten ebenso (ohne Synchronisation). Die Vorlagen-Bibliothek wird geleert; eigene Vorlagen bleiben auf
+              den Geräten und werden beim nächsten Abgleich wieder gesichert. Vorher am besten „Alle Daten
+              herunterladen“.
             </p>
             {missing !== null && (
               <p role="alert" style={{ fontSize: '0.875rem', color: 'var(--color-danger)', marginBottom: 'var(--spacing-sm)' }}>
@@ -284,6 +297,7 @@ function ImportAccountDialog({ file, onDone }: { file: File; onDone: () => void 
         .map((p) => p.id);
       setLocalCopies(await localCopiesOf(imported));
       await refreshRemoteProjects({ full: true });
+      void syncLibraryNow();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -328,6 +342,13 @@ function ImportAccountDialog({ file, onDone }: { file: File; onDone: () => void 
               {formatBytes(report.images.bytes)}) eingespielt.
               {count('exists') > 0 && ` ${plural(count('exists'), 'Projekt war', 'Projekte waren')} schon in der Cloud und ${count('exists') === 1 ? 'blieb' : 'blieben'} unverändert.`}
             </p>
+            {report.templates && report.templates.pageTemplates + report.templates.bookTemplates + report.templates.skipped > 0 && (
+              <p style={{ marginBottom: 'var(--spacing-sm)' }} data-testid="account-import-templates">
+                Vorlagen: {plural(report.templates.pageTemplates, 'Seitenvorlage', 'Seitenvorlagen')} und{' '}
+                {plural(report.templates.bookTemplates, 'Buch-Template', 'Buch-Templates')} eingespielt
+                {report.templates.skipped > 0 && `, ${report.templates.skipped} schon vorhanden (unverändert)`}.
+              </p>
+            )}
             {count('renamed') > 0 && (
               <p style={{ marginBottom: 'var(--spacing-sm)' }}>
                 {plural(count('renamed'), 'Projekt hat', 'Projekte haben')} eine neue ID bekommen (die alte gehört einem
@@ -360,7 +381,7 @@ function ImportAccountDialog({ file, onDone }: { file: File; onDone: () => void 
           </div>
         ) : (
           <p style={{ fontSize: '0.875rem', marginBottom: 'var(--spacing-sm)' }}>
-            Spielt Projekte und Originalbilder aus „{file.name}“ ({formatBytes(file.size)}) in dieses Konto ein. Projekte,
+            Spielt Projekte, Originalbilder und Vorlagen aus „{file.name}“ ({formatBytes(file.size)}) in dieses Konto ein. Projekte,
             die schon in der Cloud sind, bleiben unverändert; gelöschte werden wiederhergestellt.
           </p>
         )}

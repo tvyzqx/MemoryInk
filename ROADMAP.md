@@ -59,6 +59,8 @@
 - [x] Eigene Vorlagen im automatischen Layout („Eigene Vorlagen mitverwenden“, Standard: alle; `extraAutoTemplates`)
 - [x] Vorlagen-Editor: Plätze drehen (Drehgriff mit 15°-Raster, Gradfeld), Textstil-Voreinstellung pro Textplatz (mit Vorschau); API prüft Drehung und Textstil
 - [x] Eigene Buch-Templates: Editor (Format, Beschnitt, Schriften, Farben, Titelseite, Seitenfolge), eingebaute als Kopie anpassen, aus dem offenen Projekt übernehmen, JSON-Export/-Import mit den benutzten eigenen Seitenvorlagen
+- [x] Vorlagen-Bibliothek mit dem Konto synchronisieren: eigene Seitenvorlagen und Buch-Templates als ein Dokument pro Konto (`GET/PUT /sync/library`, Revision, Zusammenführen pro Vorlage, bei Konflikt Kopie „… (dieses Gerät)“), automatisch bei Anmeldung; im Konto-ZIP (`templates.json`), beim Import und bei der Übernahme der Daten von `local` (Auswahl vom 18. November 2026)
+- [x] Vorlagen-Editor: Seitenfarbe und Satzspiegel-Rand pro Vorlage (Hilfslinie, Einrasten, „In Rand einpassen“); Buch-Template-Editor: Rückseite festlegen (`backCoverTemplateId`, „Layout generieren“ legt sie an)
 - [ ] (zurückgestellt) Projekt mit Originalen als Datei sichern/öffnen, ohne Cloud
 
 ### 1.5 Zuverlässiger PDF-Export (Auswahl vom 18. November 2026)

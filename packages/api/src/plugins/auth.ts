@@ -163,8 +163,10 @@ export function setupAuth(fastify: FastifyInstance, config: AuthConfig): void {
   fastify.addHook('onRequest', (request, reply) => authHook(fastify, config, request, reply));
 
   const adopted = users.adoptLocalData(config.mode);
-  if (adopted.projects > 0 || adopted.blobs > 0) {
-    fastify.log.info(`Daten aus dem Betrieb ohne Anmeldung übernommen: ${adopted.projects} Projekt(e), ${adopted.blobs} Bild(er)`);
+  if (adopted.projects > 0 || adopted.blobs > 0 || adopted.templates > 0) {
+    fastify.log.info(
+      `Daten aus dem Betrieb ohne Anmeldung übernommen: ${adopted.projects} Projekt(e), ${adopted.blobs} Bild(er), ${adopted.templates} Vorlage(n)`,
+    );
   }
   if (config.mode === 'none') {
     fastify.log.warn(

@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import path from 'node:path';
-import { goToEditStep } from './helpers.js';
+import { goToEditStep, isolateTemplateLibrary } from './helpers.js';
 
 /** Content page 1 with the "Zwei Querformat" template and an image in both slots */
 async function pageWithTwoImages(page: Page, dir: string) {
@@ -24,6 +24,10 @@ async function pageWithTwoImages(page: Page, dir: string) {
 const src = (slot: ReturnType<Page['locator']>) => slot.getByTestId('slot-image').getAttribute('src');
 
 test.describe('Editor-Ausbau', () => {
+  test.beforeEach(async ({ page }) => {
+    await isolateTemplateLibrary(page);
+  });
+
   let tmpDir: string;
 
   test.beforeAll(() => {

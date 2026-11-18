@@ -2,6 +2,7 @@ import * as crypto from 'node:crypto';
 import { nanoid } from 'nanoid';
 import { db } from '../db/schema.js';
 import type { AuthMode } from '../auth/config.js';
+import { dropLibrary, getLibrary, mergeIntoLibrary } from './library-service.js';
 
 // ============================================
 // Users (token / proxy auth)
@@ -157,6 +158,8 @@ export function findUserByToken(token: string): User | null {
 export interface AdoptedLocalData {
   projects: number;
   blobs: number;
+  /** Templates of the library added to the user's library */
+  templates: number;
 }
 
 /**
@@ -166,13 +169,13 @@ export interface AdoptedLocalData {
  * Without any user, or with the auth off, nothing changes. Idempotent.
  */
 export function adoptLocalData(mode: AuthMode): AdoptedLocalData {
-  if (mode === 'none') return { projects: 0, blobs: 0 };
+  if (mode === 'none') return { projects: 0, blobs: 0, templates: 0 };
   const first = db
     .prepare(
       'SELECT id FROM users WHERE id != ? AND revoked_at IS NULL ORDER BY created_at ASC, rowid ASC LIMIT 1',
     )
     .get(LOCAL_USER_ID) as { id: string } | undefined;
-  if (!first) return { projects: 0, blobs: 0 };
+  if (!first) return { projects: 0, blobs: 0, templates: 0 };
   return db.transaction(() => {
     const projects = db.prepare('UPDATE projects SET owner_id = ? WHERE owner_id = ?').run(first.id, LOCAL_USER_ID).changes;
     const blobs = db
@@ -182,6 +185,14 @@ export function adoptLocalData(mode: AuthMode): AdoptedLocalData {
       )
       .run(first.id, LOCAL_USER_ID).changes;
     db.prepare('DELETE FROM blobs WHERE owner_id = ?').run(LOCAL_USER_ID);
-    return { projects, blobs };
+    // Template library: templates the user does not have yet (by id)
+    const local = getLibrary(LOCAL_USER_ID);
+    let templates = 0;
+    if (local.revision > 0) {
+      const added = mergeIntoLibrary(first.id, local.library);
+      templates = added.pages + added.books;
+      dropLibrary(LOCAL_USER_ID);
+    }
+    return { projects, blobs, templates };
   })();
 }

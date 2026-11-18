@@ -33,6 +33,8 @@ export interface BookLayoutInput {
 
 export interface BookLayoutOutput {
   cover: Page;
+  /** Only if the book template sets a back cover template that is available */
+  backCover?: Page;
   pages: Page[];
   usedImageIds: string[];
 }
@@ -213,5 +215,10 @@ export function generateBookLayout(input: BookLayoutInput): BookLayoutOutput {
     rotation = (rotation + 1) % autoTemplates.length;
   }
 
-  return { cover, pages, usedImageIds: [...used] };
+  // ---- Back cover (designed by the user later; only the template is set) ----
+  const backTemplateId = bookTemplate.backCoverTemplateId;
+  const backCover: Page | undefined =
+    backTemplateId && pageTemplates.has(backTemplateId) ? { id: generateId(), templateId: backTemplateId, content: [] } : undefined;
+
+  return { cover, ...(backCover && { backCover }), pages, usedImageIds: [...used] };
 }

@@ -8,7 +8,7 @@
 
 import type { BookProject, BookTemplate, ColorScheme, PageSequenceItem, PageTemplate, Size, Unit } from './index.js';
 import { generateId } from './index.js';
-import { CUSTOM_TEMPLATE_CATEGORY, newCustomTemplateId, normalizeSlotRotation, sanitizeTextStyle } from './custom-templates.js';
+import { CUSTOM_TEMPLATE_CATEGORY, newCustomTemplateId, sanitizePageTemplate } from './custom-templates.js';
 
 /** Format marker of an exported book template (JSON) */
 export const BOOK_TEMPLATE_BUNDLE_FORMAT = 'memoryink-book-template';
@@ -30,8 +30,14 @@ export function newCustomBookTemplateId(): string {
 }
 
 /** Page template ids a book template refers to (cover first, then the sequence; no duplicates) */
-export function bookTemplatePageIds(book: Pick<BookTemplate, 'coverTemplateId' | 'pageSequence'>): string[] {
-  return [...new Set([book.coverTemplateId, ...book.pageSequence.map((s) => s.templateId)])];
+export function bookTemplatePageIds(book: Pick<BookTemplate, 'coverTemplateId' | 'backCoverTemplateId' | 'pageSequence'>): string[] {
+  return [
+    ...new Set([
+      book.coverTemplateId,
+      ...(book.backCoverTemplateId ? [book.backCoverTemplateId] : []),
+      ...book.pageSequence.map((s) => s.templateId),
+    ]),
+  ];
 }
 
 function sanitizeRepeat(value: unknown): PageSequenceItem['repeat'] | null {
@@ -91,6 +97,7 @@ export function sanitizeBookTemplate(input: unknown): BookTemplate | null {
     coverTemplateId: t.coverTemplateId,
     pageSequence,
   };
+  if (typeof t.backCoverTemplateId === 'string' && ID.test(t.backCoverTemplateId)) book.backCoverTemplateId = t.backCoverTemplateId;
   if (typeof t.description === 'string' && t.description.trim()) book.description = t.description.trim().slice(0, 500);
   if (fonts.length > 0) book.fonts = fonts;
   if (colorScheme) book.colorScheme = colorScheme;
@@ -109,7 +116,7 @@ export function availableBookTemplates(builtIn: readonly BookTemplate[], library
  * follows as 'auto' (in order of first use), so a new layout shares the images among them.
  */
 export function bookTemplateFromProject(
-  project: Pick<BookProject, 'name' | 'size' | 'bleed' | 'fonts' | 'cover' | 'pages'>,
+  project: Pick<BookProject, 'name' | 'size' | 'bleed' | 'fonts' | 'cover' | 'backCover' | 'pages'>,
 ): Omit<BookTemplate, 'id'> {
   const [first, ...rest] = project.pages;
   const pageSequence: PageSequenceItem[] = [];
@@ -132,6 +139,7 @@ export function bookTemplateFromProject(
     coverTemplateId: project.cover.templateId,
     pageSequence,
   };
+  if (project.backCover) book.backCoverTemplateId = project.backCover.templateId;
   if (project.fonts.length > 0) book.fonts = [...project.fonts];
   return book;
 }
@@ -156,40 +164,6 @@ export function exportBookTemplateBundle(
     version: BOOK_TEMPLATE_BUNDLE_VERSION,
     bookTemplate: book,
     pageTemplates: pageTemplates.filter((t) => used.has(t.id) && !builtInPageIds.has(t.id)),
-  };
-}
-
-function sanitizePageTemplate(input: unknown): PageTemplate | null {
-  if (!input || typeof input !== 'object') return null;
-  const t = input as Record<string, unknown>;
-  if (typeof t.id !== 'string' || !ID.test(t.id) || !Array.isArray(t.slots) || t.slots.length > 50) return null;
-  const slots: PageTemplate['slots'] = [];
-  for (const raw of t.slots) {
-    if (!raw || typeof raw !== 'object') return null;
-    const s = raw as Record<string, unknown>;
-    const nums = [s.x, s.y, s.width, s.height];
-    if (typeof s.id !== 'string' || (s.type !== 'image' && s.type !== 'text')) return null;
-    if (!nums.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
-    const slot: PageTemplate['slots'][number] = {
-      id: s.id.slice(0, 80),
-      type: s.type,
-      x: s.x as number,
-      y: s.y as number,
-      width: s.width as number,
-      height: s.height as number,
-    };
-    const rotation = normalizeSlotRotation(s.rotation);
-    if (rotation) slot.rotation = rotation;
-    if (s.imageFit === 'cover' || s.imageFit === 'contain' || s.imageFit === 'fill') slot.imageFit = s.imageFit;
-    const textStyle = sanitizeTextStyle(s.textStyle);
-    if (textStyle) slot.textStyle = textStyle;
-    slots.push(slot);
-  }
-  return {
-    id: t.id,
-    name: typeof t.name === 'string' && t.name.trim() ? t.name.trim().slice(0, 120) : 'Eigene Vorlage',
-    category: typeof t.category === 'string' && t.category.trim() ? t.category.trim().slice(0, 40) : CUSTOM_TEMPLATE_CATEGORY,
-    slots,
   };
 }
 
@@ -247,6 +221,7 @@ export function importBookTemplateBundle(
     ...book,
     id: context.bookIdsTaken.has(book.id) ? newCustomBookTemplateId() : book.id,
     coverTemplateId: mapId(book.coverTemplateId),
+    ...(book.backCoverTemplateId && { backCoverTemplateId: mapId(book.backCoverTemplateId) }),
     pageSequence: book.pageSequence.map((s) => ({ ...s, templateId: mapId(s.templateId) })),
   };
   const known = new Set([...context.builtInPageIds, ...context.pageLibrary.map((t) => t.id), ...toAdd.map((t) => t.id)]);

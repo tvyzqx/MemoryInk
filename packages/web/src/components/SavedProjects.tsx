@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAppStore } from '../store';
-import { useSyncStore, refreshRemoteProjects, downloadRemoteProject, dismissNotice } from '../sync/runtime';
+import { useSyncStore, refreshRemoteProjects, downloadRemoteProject, dismissNotice, syncLibraryNow } from '../sync/runtime';
 import { DeleteProjectDialog } from './DeleteProjectDialog';
 import { getSession, type AuthMode } from '../api/client';
 import { LoginDialog } from './LoginDialog';
@@ -172,6 +172,7 @@ export function SavedProjects() {
           onLoggedIn={() => {
             setLoginMode(null);
             void refreshRemoteProjects();
+            void syncLibraryNow();
           }}
         />
       )}

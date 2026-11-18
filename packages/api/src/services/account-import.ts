@@ -10,7 +10,9 @@ import type { BlobStore } from '../storage/blob-store.js';
 import { BlobLocks } from '../storage/blob-locks.js';
 import * as blobs from './blob-service.js';
 import * as documents from './document-service.js';
-import { effectiveQuota, usedBytes } from './account-service.js';
+import { effectiveQuota, TEMPLATE_LIBRARY_FILE, TEMPLATE_LIBRARY_FORMAT, usedBytes } from './account-service.js';
+import { mergeIntoLibrary } from './library-service.js';
+import { sanitizeLibrary } from '@memoryink/core';
 import { detectImage, InvalidImageError } from './image-inspect.js';
 import { formatSize } from './ops-config.js';
 
@@ -64,6 +66,8 @@ export interface ImportReport {
     /** Bytes of the imported originals (quota usage added) */
     bytes: number;
   };
+  /** Template library: added templates and ones skipped because the id exists (or invalid) */
+  templates: { pageTemplates: number; bookTemplates: number; skipped: number };
   /** Free-text problems (shown in the CLI and the web app) */
   warnings: string[];
   /** Quota exceeded (only possible with `enforceQuota: false`, i.e. the admin CLI) */
@@ -200,6 +204,7 @@ export async function importAccountZip(ownerId: string, file: string, options: I
       exportedAt: typeof manifest.exportedAt === 'string' ? manifest.exportedAt : null,
       projects: [],
       images: { imported: 0, existing: 0, invalid: 0, bytes: 0 },
+      templates: { pageTemplates: 0, bookTemplates: 0, skipped: 0 },
       warnings: [],
       overQuota: false,
     };
@@ -318,6 +323,20 @@ export async function importAccountZip(ownerId: string, file: string, options: I
         ...(missingImages > 0 ? { missingImages } : {}),
       });
     }
+
+    // --- Template library: add what the account does not have (existing templates stay) ---
+    const libraryEntry = entries.find((e) => e.fileName === TEMPLATE_LIBRARY_FILE);
+    if (libraryEntry) {
+      try {
+        const data: unknown = JSON.parse((await readEntry(zip, libraryEntry, options.maxDocumentBytes * 2)).toString('utf8'));
+        if (!isObject(data) || data.format !== TEMPLATE_LIBRARY_FORMAT) throw new Error('unbekanntes Format');
+        const { library, dropped } = sanitizeLibrary(data);
+        const added = mergeIntoLibrary(ownerId, library);
+        report.templates = { pageTemplates: added.pages, bookTemplates: added.books, skipped: added.skipped + dropped };
+      } catch (err) {
+        report.warnings.push(`${TEMPLATE_LIBRARY_FILE}: nicht lesbar (${err instanceof Error ? err.message : String(err)})`);
+      }
+    }
     return report;
   } finally {
     zip.close();
@@ -334,6 +353,12 @@ export function describeImportReport(report: ImportReport): string {
       `, ${count('exists')} schon vorhanden, ${count('invalid')} fehlerhaft`,
     `Originale: ${report.images.imported} importiert (${formatSize(report.images.bytes)}), ${report.images.existing} schon vorhanden, ${report.images.invalid} fehlerhaft`,
   ];
+  const t = report.templates;
+  if (t.pageTemplates + t.bookTemplates + t.skipped > 0) {
+    lines.push(
+      `Vorlagen: ${t.pageTemplates} Seitenvorlage(n) und ${t.bookTemplates} Buch-Template(s) importiert, ${t.skipped} schon vorhanden oder fehlerhaft`,
+    );
+  }
   const missing = report.projects.reduce((sum, p) => sum + (p.missingImages ?? 0), 0);
   if (missing > 0) lines.push(`Ohne Original: ${missing} Bild(er) — Geräte, die sie haben, laden sie beim nächsten Abgleich hoch.`);
   for (const p of report.projects) {

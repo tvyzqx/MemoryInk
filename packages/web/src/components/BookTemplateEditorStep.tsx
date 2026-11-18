@@ -99,7 +99,8 @@ export function BookTemplateEditorStep() {
   const dirty = contentKey(draft) !== savedKey;
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pickCover, setPickCover] = useState(false);
+  /** Which page the palette picks a template for (null: palette adds to the sequence) */
+  const [picking, setPicking] = useState<null | 'cover' | 'back'>(null);
   const [paletteFilter, setPaletteFilter] = useState<'all' | 'own'>('all');
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
@@ -141,7 +142,7 @@ export function BookTemplateEditorStep() {
     setSavedKey(template && customBookTemplates.some((t) => t.id === template.id) ? contentKey(next) : '');
     setNote(null);
     setError(null);
-    setPickCover(false);
+    setPicking(null);
   };
 
   const save = () => {
@@ -203,9 +204,12 @@ export function BookTemplateEditorStep() {
   };
 
   const onPaletteClick = (t: PageTemplate) => {
-    if (pickCover) {
+    if (picking === 'cover') {
       update({ coverTemplateId: t.id });
-      setPickCover(false);
+      setPicking(null);
+    } else if (picking === 'back') {
+      update({ backCoverTemplateId: t.id });
+      setPicking(null);
     } else {
       setSequence((seq) => [...seq, { templateId: t.id, repeat: 'auto' }]);
     }
@@ -428,14 +432,48 @@ export function BookTemplateEditorStep() {
         <main className="book-editor-main">
           <section>
             <h3>Titelseite</h3>
-            <div className={`book-editor-cover ${pickCover ? 'picking' : ''}`} data-testid="book-template-cover">
+            <div className={`book-editor-cover ${picking === 'cover' ? 'picking' : ''}`} data-testid="book-template-cover">
               {byId.get(draft.coverTemplateId) ? (
                 <PageTemplatePreview template={byId.get(draft.coverTemplateId)!} {...thumb(96)} />
               ) : null}
               <span>{templateName(draft.coverTemplateId)}</span>
-              <button className={`btn ${pickCover ? 'btn-primary' : 'btn-secondary'}`} data-testid="book-template-pick-cover" onClick={() => setPickCover((v) => !v)}>
-                {pickCover ? 'Rechts eine Vorlage wählen …' : 'Titelseite ändern'}
+              <button
+                className={`btn ${picking === 'cover' ? 'btn-primary' : 'btn-secondary'}`}
+                data-testid="book-template-pick-cover"
+                onClick={() => setPicking((v) => (v === 'cover' ? null : 'cover'))}
+              >
+                {picking === 'cover' ? 'Rechts eine Vorlage wählen …' : 'Titelseite ändern'}
               </button>
+            </div>
+          </section>
+
+          <section>
+            <h3>Rückseite</h3>
+            <div className={`book-editor-cover ${picking === 'back' ? 'picking' : ''}`} data-testid="book-template-back-cover">
+              {draft.backCoverTemplateId && byId.get(draft.backCoverTemplateId) ? (
+                <PageTemplatePreview template={byId.get(draft.backCoverTemplateId)!} {...thumb(96)} />
+              ) : null}
+              <span>{draft.backCoverTemplateId ? templateName(draft.backCoverTemplateId) : 'Keine (nur Farbe der Titelseite)'}</span>
+              <button
+                className={`btn ${picking === 'back' ? 'btn-primary' : 'btn-secondary'}`}
+                data-testid="book-template-pick-back-cover"
+                onClick={() => setPicking((v) => (v === 'back' ? null : 'back'))}
+              >
+                {picking === 'back' ? 'Rechts eine Vorlage wählen …' : draft.backCoverTemplateId ? 'Rückseite ändern' : 'Rückseite gestalten'}
+              </button>
+              {draft.backCoverTemplateId && (
+                <button
+                  className="btn btn-secondary"
+                  data-testid="book-template-remove-back-cover"
+                  onClick={() => {
+                    setNote(null);
+                    setDraft(({ backCoverTemplateId: _removed, ...rest }) => rest);
+                    setPicking(null);
+                  }}
+                >
+                  Entfernen
+                </button>
+              )}
             </div>
           </section>
 
@@ -529,9 +567,13 @@ export function BookTemplateEditorStep() {
 
         {/* ── Right: page template palette ── */}
         <aside className="book-editor-palette">
-          <div className="section-title">{pickCover ? 'Titelseite wählen' : 'Seitenvorlagen'}</div>
+          <div className="section-title">{picking === 'cover' ? 'Titelseite wählen' : picking === 'back' ? 'Rückseite wählen' : 'Seitenvorlagen'}</div>
           <p className="book-editor-muted" style={{ marginTop: 0 }}>
-            {pickCover ? 'Klick setzt die Titelseite.' : 'Klick fügt die Vorlage als „automatisch“ hinzu.'}
+            {picking === 'cover'
+              ? 'Klick setzt die Titelseite.'
+              : picking === 'back'
+                ? 'Klick setzt die Vorlage der Rückseite (z. B. „Rückseite“).'
+                : 'Klick fügt die Vorlage als „automatisch“ hinzu.'}
           </p>
           <div className="book-editor-filter">
             <button className={`btn ${paletteFilter === 'all' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setPaletteFilter('all')}>
@@ -545,7 +587,7 @@ export function BookTemplateEditorStep() {
             {palette.map((t) => (
               <button
                 key={t.id}
-                className={`book-editor-palette-item ${t.id === draft.coverTemplateId && pickCover ? 'selected' : ''}`}
+                className={`book-editor-palette-item ${(picking === 'cover' && t.id === draft.coverTemplateId) || (picking === 'back' && t.id === draft.backCoverTemplateId) ? 'selected' : ''}`}
                 data-testid="book-template-palette-item"
                 title={t.name}
                 onClick={() => onPaletteClick(t)}

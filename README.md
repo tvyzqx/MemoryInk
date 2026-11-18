@@ -135,11 +135,13 @@ Für beide Arten gilt:
 
 Projekte bleiben lokal im Browser. Pro Projekt lässt sich im Editor-Kopf **„In der Cloud sichern“** einschalten (bei `token` mit Anmeldung): Dann gehen das Projekt und die Originalbilder an die API, Änderungen werden nach dem automatischen Speichern übertragen und beim Öffnen abgeglichen. Auf einem zweiten Gerät erscheint das Projekt auf der Startseite unter **„In der Cloud“** und lässt sich laden. Haben zwei Geräte gleichzeitig geändert, werden die Stände zusammengeführt (pro Projektfeld, Seite, Layout, Bild- oder Textplatz): Verschiedene Änderungen bleiben alle erhalten. Hat nur dieselbe Stelle auf beiden Geräten einen anderen Wert, gewinnt das Gerät, das zuletzt speichert; es zeigt dann „N Änderungen von einem anderen Gerät überschrieben – ansehen“, und dort lässt sich jede Änderung einzeln zurückholen. Die anderen Geräte erfahren es beim nächsten Abgleich („… auf einem anderen Gerät überschrieben“) und können ihre Fassung ebenso zurückholen. Auf einem zweiten Gerät erscheinen die Bilder zuerst als Vorschau vom Server (auch HEIC-Fotos, die der Server umwandelt); die Originale bleiben in der Cloud, bis sie gebraucht werden. Wer ein Projekt ohne Verbindung bearbeiten will, schaltet im Cloud-Status **„Offline verfügbar halten“** ein. Der PDF-Export synchronisierter Projekte läuft auf dem Server aus den hochgeladenen Originalen. Beim Löschen eines synchronisierten Projekts fragt die App **„Nur auf diesem Gerät“** oder **„Überall“**; andere Geräte entfernen ihre Kopie dann selbst bzw. bieten „Wiederherstellen“ an, wenn sie noch nicht übertragene Änderungen haben. Details: [docs/cloud-sync.md](./docs/cloud-sync.md).
 
+**Eigene Vorlagen** (Seitenvorlagen aus dem Vorlagen-Editor und eigene Buch-Templates) gleicht die App automatisch mit dem Konto ab, sobald der Server erreichbar und man angemeldet ist (ohne Anmeldung: immer) — beim Start, nach dem Speichern einer Vorlage, beim Zurückkehren in den Tab und jede Minute. Auf einem neuen Gerät kommen die eigenen Vorlagen dazu, lokale werden hochgeladen; Löschen und Ändern wirken auf allen Geräten. Hat dieselbe Vorlage auf zwei Geräten verschiedene Änderungen, behält die Vorlage die Fassung des anderen Geräts, die eigene bleibt als Kopie „… (dieses Gerät)“ erhalten (Hinweis auf der Startseite). Projekte behalten ihre Kopien der Vorlagen.
+
 ### Cloud-Konto: Speicher, Export, Löschen
 
-Auf der Startseite zeigt **„Cloud-Konto“** den belegten Speicher (und das Kontingent, falls gesetzt). **„Alle Daten herunterladen (ZIP)“** liefert alle Projekte (`project.json`) mit ihren Originalbildern. **„Cloud-Daten löschen …“** entfernt nach Eingabe des Kontonamens alle Projekte und Bilder des Kontos vom Server; vorher lädt die App fehlende Originale auf das Gerät. Die Projekte bleiben auf allen Geräten als lokale Projekte erhalten. Ist das Kontingent erschöpft, zeigt der Cloud-Status „Cloud-Speicher voll“, und die Bilder werden hochgeladen, sobald wieder Platz ist.
+Auf der Startseite zeigt **„Cloud-Konto“** den belegten Speicher (und das Kontingent, falls gesetzt). **„Alle Daten herunterladen (ZIP)“** liefert alle Projekte (`project.json`) mit ihren Originalbildern und die eigenen Vorlagen (`templates.json`). **„Cloud-Daten löschen …“** entfernt nach Eingabe des Kontonamens alle Projekte und Bilder des Kontos vom Server und leert die Vorlagen-Bibliothek; vorher lädt die App fehlende Originale auf das Gerät. Die Projekte bleiben auf allen Geräten als lokale Projekte erhalten, die eigenen Vorlagen ebenso (sie werden beim nächsten Abgleich wieder gesichert). Ist das Kontingent erschöpft, zeigt der Cloud-Status „Cloud-Speicher voll“, und die Bilder werden hochgeladen, sobald wieder Platz ist.
 
-**„Aus ZIP wiederherstellen …“** spielt so ein ZIP wieder ein, etwa nach dem Löschen oder auf einem neuen Server. Projekte, die schon in der Cloud sind, bleiben unverändert (ein zweiter Import schadet also nicht), gelöscht markierte werden wiederhergestellt; Revisionen bleiben erhalten, damit Geräte ohne Zusammenführen weitermachen. Liegen Projekte mit derselben ID ohne Synchronisation auf dem Gerät, bietet die App **„Wieder verbinden“** an. Der Import gilt fürs Kontingent; nicht passende Importe lehnt der Server ab. Ohne Anmeldung (`none`) und für Umzüge spielt der Admin das ZIP per `user import` ein (ohne Kontingentprüfung).
+**„Aus ZIP wiederherstellen …“** spielt so ein ZIP wieder ein, etwa nach dem Löschen oder auf einem neuen Server. Projekte und Vorlagen, die schon in der Cloud sind, bleiben unverändert (ein zweiter Import schadet also nicht), gelöscht markierte werden wiederhergestellt; Revisionen bleiben erhalten, damit Geräte ohne Zusammenführen weitermachen. Liegen Projekte mit derselben ID ohne Synchronisation auf dem Gerät, bietet die App **„Wieder verbinden“** an. Der Import gilt fürs Kontingent; nicht passende Importe lehnt der Server ab. Ohne Anmeldung (`none`) und für Umzüge spielt der Admin das ZIP per `user import` ein (ohne Kontingentprüfung).
 
 ### Betrieb: Aufräumen, Kontingent, Monitoring
 
@@ -244,7 +246,7 @@ node packages/api/dist/cli.js stats
 }
 ```
 
-Koordinaten sind in Prozent (0–100) relativ zur Seitengröße ohne Beschnitt.
+Koordinaten sind in Prozent (0–100) relativ zur Seitengröße ohne Beschnitt. Optional: `background` (Seitenfarbe `#rrggbb`, gilt, solange die Seite keine eigene Farbe hat) und `margin` (Rand in Prozent der Seitenkante, 0–25; nur Gestaltungshilfe im Vorlagen-Editor, wird nicht gedruckt).
 
 ### Buch-Templates
 
@@ -263,9 +265,9 @@ Buch-Templates definieren Größe, Beschnitt, Seitenfolge und Farbschema:
 }
 ```
 
-`repeat`: `"once"` und eine Zahl (feste Seiten in dieser Reihenfolge am Buchanfang), `"auto"` (alle automatischen Layouts teilen sich die übrigen Bilder; pro Seite wird das passendste gewählt, möglichst abwechselnd). Die Titelseite (`coverTemplateId`) bekommt das größte passende Bild und den Projektnamen.
+`repeat`: `"once"` und eine Zahl (feste Seiten in dieser Reihenfolge am Buchanfang), `"auto"` (alle automatischen Layouts teilen sich die übrigen Bilder; pro Seite wird das passendste gewählt, möglichst abwechselnd). Die Titelseite (`coverTemplateId`) bekommt das größte passende Bild und den Projektnamen. Optional legt `backCoverTemplateId` die Vorlage der gestalteten Rückseite fest: „Layout generieren“ legt dann eine leere Rückseite mit dieser Vorlage an (ohne Angabe bekommt die Rückseite nur die Farbe der Titelseite und lässt sich im Editor mit „+ Rückseite gestalten“ hinzufügen).
 
-**Eigene Buch-Templates:** Im Schritt „Buch-Template auswählen“ legt „+ Eigenes Buch-Template“ ein neues an, „Anpassen“ öffnet ein eingebautes als Kopie, „Bearbeiten“/„Löschen“ gelten für eigene (★, Kategorie „Eigene“). Der Buch-Template-Editor hat links Name, Kategorie, Beschreibung, Format (Vorgaben oder Breite/Höhe in mm), Beschnitt, Schriften und ein optionales Farbschema; in der Mitte Titelseite und Seitenfolge (einmal / mehrmals / automatisch, verschieben per Ziehen oder ↑/↓); rechts alle Seitenvorlagen inklusive eigener zum Hinzufügen bzw. als Titelseite. „Aus aktuellem Projekt übernehmen“ setzt Format, Beschnitt, Schriften und Titelseite des offenen Projekts ein, dazu die erste Seite einmal und alle weiteren Layouts automatisch (`bookTemplateFromProject`). Gespeichert wird im Browser (`localStorage`, `memoryink:book-templates`); Projekte merken sich nur die ID, gebraucht wird das Buch-Template nur beim „Layout generieren“. „Als JSON exportieren“ schreibt ein Paket mit den benutzten eigenen Seitenvorlagen (`format: "memoryink-book-template"`); beim Import kommen fehlende Seitenvorlagen in „Meine Vorlagen“, gleichnamige mit anderem Inhalt und eine schon vergebene Buch-ID bekommen neue IDs (`importBookTemplateBundle` in core).
+**Eigene Buch-Templates:** Im Schritt „Buch-Template auswählen“ legt „+ Eigenes Buch-Template“ ein neues an, „Anpassen“ öffnet ein eingebautes als Kopie, „Bearbeiten“/„Löschen“ gelten für eigene (★, Kategorie „Eigene“). Der Buch-Template-Editor hat links Name, Kategorie, Beschreibung, Format (Vorgaben oder Breite/Höhe in mm), Beschnitt, Schriften und ein optionales Farbschema; in der Mitte Titelseite, Rückseite („Rückseite gestalten“/„Entfernen“) und Seitenfolge (einmal / mehrmals / automatisch, verschieben per Ziehen oder ↑/↓); rechts alle Seitenvorlagen inklusive eigener zum Hinzufügen bzw. als Titelseite. „Aus aktuellem Projekt übernehmen“ setzt Format, Beschnitt, Schriften, Titelseite und (falls gestaltet) Rückseite des offenen Projekts ein, dazu die erste Seite einmal und alle weiteren Layouts automatisch (`bookTemplateFromProject`). Gespeichert wird im Browser (`localStorage`, `memoryink:book-templates`) und mit dem Konto abgeglichen („In der Cloud sichern“); Projekte merken sich nur die ID, gebraucht wird das Buch-Template nur beim „Layout generieren“. „Als JSON exportieren“ schreibt ein Paket mit den benutzten eigenen Seitenvorlagen (`format: "memoryink-book-template"`); beim Import kommen fehlende Seitenvorlagen in „Meine Vorlagen“, gleichnamige mit anderem Inhalt und eine schon vergebene Buch-ID bekommen neue IDs (`importBookTemplateBundle` in core).
 
 ### Visueller Template-Editor
 
@@ -273,7 +275,9 @@ Der eingebaute Konva-Canvas-Editor erlaubt das Erstellen eigener Seiten-Template
 
 Die Zeichenfläche hat das Seitenverhältnis des offenen Projekts (ohne Projekt wählbar: 4:3 quer, quadratisch, A4 hoch/quer) und passt sich dem Fenster an; Plätze werden weiterhin in Prozent gespeichert. Beim Verschieben und Größeziehen rasten Plätze an Seitenrändern, Seitenmitte sowie Kanten und Mitten der anderen Plätze ein (rosa Hilfslinien, Abstand 1 %, abschaltbar; sonst am Raster — `snapMove`, `snapResize` in core). Rückgängig/Wiederholen per Knopf oder Strg+Z / Strg+Umschalt+Z / Strg+Y.
 
-**Eigene Vorlagen:** „In meinen Vorlagen speichern“ legt die Vorlage in einer Bibliothek im Browser ab (`localStorage`, Schlüssel `memoryink:templates`); sie erscheint in allen Projekten im Seiten-Editor unter „Seiten-Layout“ (mit ★). Nutzt eine Seite sie, kommt eine Kopie ins Projekt (`project.templates`), damit Sync, andere Geräte und der PDF-Export (`POST /export`, `POST /projects/:id/export`) sie kennen; nicht mehr genutzte Kopien fallen wieder heraus (`syncProjectTemplates`). Im Seiten-Editor öffnet „Layout anpassen…“ das Layout der aktuellen Seite (eingebaute Layouts als Kopie, gleiche Platz-IDs, Inhalte bleiben); „Speichern & auf Seite anwenden“ kehrt mit der neuen Vorlage zurück. Wird eine eigene Vorlage erneut gespeichert, ändern sich die Seiten des offenen Projekts mit (ein Rückgängig-Schritt); andere Projekte behalten ihre Kopie, bis die Vorlage dort erneut angewendet wird.
+**Seite:** „Eigene Seitenfarbe“ setzt die Farbe der Vorlage (`background`; im Editor, in der Vorschau und im PDF, solange die Seite keine eigene Farbe hat). „Rand“ (in Prozent der Seitenkante, mit Umrechnung in mm) zeigt einen gestrichelten Satzspiegel; Plätze rasten an seinen Linien ein, und „In Rand einpassen“ skaliert die gewählten Plätze (ohne Auswahl: alle) so, dass sie den Rand genau ausfüllen. Der Rand wird nicht gedruckt.
+
+**Eigene Vorlagen:** „In meinen Vorlagen speichern“ legt die Vorlage in einer Bibliothek im Browser ab (`localStorage`, Schlüssel `memoryink:templates`, mit dem Konto abgeglichen); sie erscheint in allen Projekten im Seiten-Editor unter „Seiten-Layout“ (mit ★). Nutzt eine Seite sie, kommt eine Kopie ins Projekt (`project.templates`), damit Sync, andere Geräte und der PDF-Export (`POST /export`, `POST /projects/:id/export`) sie kennen; nicht mehr genutzte Kopien fallen wieder heraus (`syncProjectTemplates`). Im Seiten-Editor öffnet „Layout anpassen…“ das Layout der aktuellen Seite (eingebaute Layouts als Kopie, gleiche Platz-IDs, Inhalte bleiben); „Speichern & auf Seite anwenden“ kehrt mit der neuen Vorlage zurück. Wird eine eigene Vorlage erneut gespeichert, ändern sich die Seiten des offenen Projekts mit (ein Rückgängig-Schritt); andere Projekte behalten ihre Kopie, bis die Vorlage dort erneut angewendet wird.
 
 **Drehung und Textstil:** Jeder Platz lässt sich drehen — per Drehgriff am Auswahlrahmen (rastet alle 15° ein), per Gradfeld oder Schnellknöpfen (−90° … +90°); gedreht wird um die Mitte, wie im Seiten-Editor und im PDF. Hilfslinien und Ausrichten rechnen mit dem ungedrehten Rahmen. Textplätze bekommen eine Textstil-Voreinstellung (Schrift, Größe, Farbe, fett/kursiv, Ausrichtung, Zeilenabstand; „Textstil zurücksetzen“), die die Zeichenfläche als „Beispieltext“ zeigt; auf der Seite gilt sie für jeden Text, solange er sie nicht selbst überschreibt. Die API übernimmt nur gültige Werte (`normalizeSlotRotation`, `sanitizeTextStyle` in core).
 
@@ -319,15 +323,22 @@ PUT    /sync/projects/:id      — { document, baseRevision, deviceId?, overwrit
 DELETE /sync/projects/:id      — Mit If-Match, hinterlässt einen Tombstone (410 beim Abruf)
 ```
 
-`resetAt` (auch in `404`/`409`) nennt das letzte „Cloud-Daten löschen“ des Kontos: Geräte, die ein Projekt vorher synchronisiert haben, schalten den Sync dafür ab, statt es neu hochzuladen.
+```
+GET    /sync/library           — { revision, library: { pageTemplates, bookTemplates }, updatedAt, serverTime, resetAt },
+                                 ETag = Revision, If-None-Match → 304 (ohne Bibliothek: Revision 0, leer)
+PUT    /sync/library           — { library, baseRevision, deviceId? } bzw. If-Match: 200 { revision },
+                                 409 mit der aktuellen Bibliothek, 400 { errors } (ungültige oder doppelte Vorlage), 413, 428
+```
+
+`resetAt` (auch in `404`/`409`) nennt das letzte „Cloud-Daten löschen“ des Kontos: Geräte, die ein Projekt vorher synchronisiert haben, schalten den Sync dafür ab, statt es neu hochzuladen. Die Vorlagen-Bibliothek führen sie danach ohne Basis zusammen (nichts wird gelöscht).
 
 ### Konto
 
 ```
-GET    /account                — { user, storage: { usedBytes, quotaBytes, blobs, projects }, resetAt }
-GET    /account/export         — ZIP mit account.json, projects/<Name>-<id>/project.json und images/
+GET    /account                — { user, storage: { usedBytes, quotaBytes, blobs, projects, pageTemplates, bookTemplates }, resetAt }
+GET    /account/export         — ZIP mit account.json, projects/<Name>-<id>/project.json, images/ und templates.json
 POST   /account/import         — ZIP aus /account/export (application/zip) → Bericht; 507 bei vollem Kontingent
-DELETE /account/data           — { confirm: <Nutzername> } → alle Projekte und Bilder des Kontos löschen
+DELETE /account/data           — { confirm: <Nutzername> } → alle Projekte und Bilder des Kontos löschen, Vorlagen-Bibliothek leeren
 GET    /health                 — { status, checks: { database, blobs, previews } }, 503 bei Fehler
 GET    /metrics                — Prometheus (METRICS_TOKEN oder Loopback)
 ```

@@ -29,6 +29,8 @@ import {
   availableBookTemplates,
   availablePageTemplates,
   sanitizeBookTemplate,
+  sanitizePageTemplate,
+  type TemplateLibrary,
   putProjectTemplate,
   syncProjectTemplates,
 } from '@memoryink/core';
@@ -169,6 +171,8 @@ export interface AppState {
   saveCustomTemplate: (template: PageTemplate, options?: { applyToPageIndex?: number }) => void;
   /** Remove an own template from the library (projects keep their copies) */
   deleteCustomTemplate: (templateId: string) => void;
+  /** Replace both libraries (sync with the account); projects keep their copies */
+  setTemplateLibrary: (library: TemplateLibrary) => void;
   /** Open template editor: template to edit (null = new) and the step to return to */
   templateEditor: { templateId: string | null; returnStep: AppStep } | null;
   openTemplateEditor: (templateId?: string | null) => void;
@@ -313,9 +317,7 @@ const CUSTOM_TEMPLATES_KEY = 'memoryink:templates';
 function readCustomTemplates(): PageTemplate[] {
   try {
     const stored = JSON.parse(globalThis.localStorage?.getItem(CUSTOM_TEMPLATES_KEY) ?? '[]');
-    return Array.isArray(stored)
-      ? stored.filter((t): t is PageTemplate => !!t && typeof t.id === 'string' && Array.isArray(t.slots))
-      : [];
+    return Array.isArray(stored) ? stored.map(sanitizePageTemplate).filter((t): t is PageTemplate => t !== null) : [];
   } catch {
     return [];
   }
@@ -447,6 +449,13 @@ export const useAppStore = create<AppState>()(
         const customTemplates = state.customTemplates.filter((t) => t.id !== templateId);
         writeCustomTemplates(customTemplates);
         return { customTemplates };
+      }),
+
+    setTemplateLibrary: (library) =>
+      set(() => {
+        writeCustomTemplates(library.pageTemplates);
+        writeCustomBookTemplates(library.bookTemplates);
+        return { customTemplates: library.pageTemplates, customBookTemplates: library.bookTemplates };
       }),
 
     templateEditor: null,

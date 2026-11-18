@@ -28,6 +28,7 @@ legacy.close();
 process.env.DATA_DIR = dataDir;
 const { db, addColumnIfMissing, closeDb } = await import('./schema.js');
 const users = await import('../services/user-service.js');
+const libraries = await import('../services/library-service.js');
 
 afterAll(() => {
   closeDb();
@@ -82,12 +83,14 @@ describe('data of "local" (made while the auth was off)', () => {
     add('p2', 'local');
     addBlob('local', 'a'.repeat(64));
     addBlob('local', 'b'.repeat(64));
-    expect(users.adoptLocalData('none')).toEqual({ projects: 0, blobs: 0 });
+    const tpl = (id: string, name: string) => ({ id, name, category: 'custom', slots: [{ id: 's', type: 'image' as const, x: 0, y: 0, width: 100, height: 100 }] });
+    libraries.putLibrary('local', { pageTemplates: [tpl('custom-a', 'A'), tpl('custom-b', 'B lokal')], bookTemplates: [] }, 0);
+    expect(users.adoptLocalData('none')).toEqual({ projects: 0, blobs: 0, templates: 0 });
     expect(owners()).toEqual({ p1: 'local', p2: 'local' });
   });
 
   it('stays with "local" in token mode before the first user exists', () => {
-    expect(users.adoptLocalData('token')).toEqual({ projects: 0, blobs: 0 });
+    expect(users.adoptLocalData('token')).toEqual({ projects: 0, blobs: 0, templates: 0 });
     expect(owners()).toEqual({ p1: 'local', p2: 'local' });
   });
 
@@ -95,9 +98,14 @@ describe('data of "local" (made while the auth was off)', () => {
     const first = users.createUser('erste').user;
     users.createUser('zweite');
     addBlob(first.id, 'b'.repeat(64)); // already uploaded by the user: kept once
-    expect(users.adoptLocalData('token')).toEqual({ projects: 2, blobs: 1 });
+    const own = { id: 'custom-b', name: 'B eigen', category: 'custom', slots: [] };
+    libraries.putLibrary(first.id, { pageTemplates: [own], bookTemplates: [] }, 0);
+    expect(users.adoptLocalData('token')).toEqual({ projects: 2, blobs: 1, templates: 1 });
+    // the user's template with the same id stays, the other one is added; "local" has none left
+    expect(libraries.getLibrary(first.id).library.pageTemplates.map((t) => t.name)).toEqual(['B eigen', 'A']);
+    expect(libraries.getLibrary('local').revision).toBe(0);
     expect(owners()).toEqual({ p1: first.id, p2: first.id });
     expect(blobs()).toEqual([`${first.id}:${'a'.repeat(64)}`, `${first.id}:${'b'.repeat(64)}`]);
-    expect(users.adoptLocalData('token')).toEqual({ projects: 0, blobs: 0 });
+    expect(users.adoptLocalData('token')).toEqual({ projects: 0, blobs: 0, templates: 0 });
   });
 });

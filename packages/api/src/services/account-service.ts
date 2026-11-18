@@ -5,6 +5,7 @@ import { db } from '../db/schema.js';
 import type { BlobStore } from '../storage/blob-store.js';
 import type { BlobLocks } from '../storage/blob-locks.js';
 import { deleteProject } from './project-service.js';
+import { clearLibrary, dropLibrary, getLibrary, libraryCounts } from './library-service.js';
 import { removeUnownedFiles, type RemovedFiles } from './gc.js';
 import { destroyUserSessions } from '../plugins/session.js';
 
@@ -19,6 +20,9 @@ export interface StorageInfo {
   blobs: number;
   /** Live synced projects (no tombstones) */
   projects: number;
+  /** Own page templates and book templates in the library */
+  pageTemplates: number;
+  bookTemplates: number;
 }
 
 export function usedBytes(ownerId: string): number {
@@ -51,7 +55,13 @@ export function storageInfo(userId: string, defaultQuota: number | null): Storag
   const projects = db
     .prepare('SELECT COUNT(*) AS n FROM projects WHERE owner_id = ? AND revision > 0 AND deleted_at IS NULL')
     .get(userId) as { n: number };
-  return { usedBytes: blobs.bytes, quotaBytes: effectiveQuota(userId, defaultQuota), blobs: blobs.n, projects: projects.n };
+  return {
+    usedBytes: blobs.bytes,
+    quotaBytes: effectiveQuota(userId, defaultQuota),
+    blobs: blobs.n,
+    projects: projects.n,
+    ...libraryCounts(userId),
+  };
 }
 
 /** Latest project change or upload of the user (ISO), null if none */
@@ -117,6 +127,8 @@ export async function deleteAccountData(userId: string, deps: FileDeps, markRese
     })
     .immediate();
   for (const id of projectIds) deleteProject(id);
+  if (markReset) clearLibrary(userId);
+  else dropLibrary(userId);
   const removed = await removeUnownedFiles(hashes, deps);
   return { ...removed, projects: projectIds.length, blobs: hashes.length, bytes };
 }
@@ -178,9 +190,14 @@ function isObject(v: unknown): v is Record<string, unknown> {
 
 /**
  * All data of a user as a ZIP stream: account.json, projects/<name>-<id>/project.json and
- * images/<filename> (originals), unassigned/<sha256>.<ext> for blobs without a project.
+ * images/<filename> (originals), unassigned/<sha256>.<ext> for blobs without a project and
+ * templates.json (template library, if not empty).
  * Originals are stored uncompressed (already compressed formats), ZIP64 for large exports.
  */
+/** File and format marker of the template library in an account export */
+export const TEMPLATE_LIBRARY_FILE = 'templates.json';
+export const TEMPLATE_LIBRARY_FORMAT = 'memoryink-template-library';
+
 export function accountZip(userId: string, blobStore: BlobStore, defaultQuota: number | null): Readable {
   const user = db.prepare('SELECT name, created_at FROM users WHERE id = ?').get(userId) as { name: string; created_at: string };
   const zip = new yazl.ZipFile();
@@ -252,6 +269,15 @@ export function accountZip(userId: string, blobStore: BlobStore, defaultQuota: n
 
   const unassigned = blobRows.filter((b) => !assigned.has(b.sha256));
   for (const b of unassigned) addBlob(b.sha256, `unassigned/${b.sha256}${EXT[b.mime_type] ?? ''}`);
+
+  // Template library (own page templates and book templates); restored by the import
+  const { library } = getLibrary(userId);
+  if (library.pageTemplates.length + library.bookTemplates.length > 0) {
+    zip.addBuffer(
+      Buffer.from(JSON.stringify({ format: TEMPLATE_LIBRARY_FORMAT, version: 1, ...library }, null, 2)),
+      TEMPLATE_LIBRARY_FILE,
+    );
+  }
 
   const storage = storageInfo(userId, defaultQuota);
   zip.addBuffer(

@@ -138,6 +138,21 @@ db.exec(`
 `);
 
 // ============================================
+// Template library per account (own page templates and book templates)
+// ============================================
+// One JSON document per user with a revision (optimistic concurrency like project documents).
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS template_libraries (
+    owner_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    document TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    updated_by_device TEXT
+  );
+`);
+
+// ============================================
 // Removed fine-grained project API (POST /projects, /pages, /cover, /upload, …)
 // ============================================
 // Projects are only written through /sync/projects (always with an owner). Projects never

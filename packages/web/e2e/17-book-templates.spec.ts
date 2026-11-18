@@ -2,9 +2,13 @@ import { test, expect } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import path from 'node:path';
-import { goToTemplateStep } from './helpers.js';
+import { goToTemplateStep, isolateTemplateLibrary } from './helpers.js';
 
 test.describe('Eigene Buch-Templates', () => {
+  test.beforeEach(async ({ page }) => {
+    await isolateTemplateLibrary(page);
+  });
+
   let tmpDir: string;
 
   test.beforeAll(() => {

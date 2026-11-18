@@ -7,7 +7,9 @@ import { applyMergeConflict, type BookProject, type MergeConflict } from '@memor
 import * as localDb from '../store/local-db.js';
 import * as syncApi from '../api/sync.js';
 import * as accountApi from '../api/account.js';
-import { apiFetch, isApiUrl, AuthRequiredError } from '../api/client.js';
+import { API_BASE, apiFetch, getSession, isApiUrl, AuthRequiredError } from '../api/client.js';
+import * as libraryApi from '../api/library.js';
+import { LibrarySync, type LibrarySyncState } from './library.js';
 import { sha256Hex } from '../utils/hash.js';
 import { SyncEngine, type SyncInfo } from './engine.js';
 import {
@@ -34,6 +36,8 @@ interface SyncUiState {
   remoteError: string | null;
   /** Notice on the start screen (e.g. a project deleted everywhere from another device) */
   notice: string | null;
+  /** Template library: synced with the account, needs a login, or unreachable */
+  library: { status: 'unknown' | 'synced' | 'login' | 'error'; at?: number; error?: string };
 }
 
 export const useSyncStore = create<SyncUiState>(() => ({
@@ -42,6 +46,7 @@ export const useSyncStore = create<SyncUiState>(() => ({
   remoteOnly: [],
   remoteError: null,
   notice: null,
+  library: { status: 'unknown' },
 }));
 
 function deviceId(): string | undefined {
@@ -104,6 +109,85 @@ export const syncEngine = new SyncEngine({
   },
   scheduleRetry: (projectId, delayMs) => schedule(projectId, Math.max(delayMs, 250)),
 });
+
+// ============================================
+// Template library (own page templates and book templates)
+// ============================================
+
+const LIBRARY_SYNC_KEY = 'memoryink:library-sync';
+
+/** True while the sync writes the library into the store (no push for that change) */
+let applyingLibrary = false;
+
+export const librarySync = new LibrarySync({
+  api: libraryApi,
+  account: async () => {
+    const session = await getSession();
+    if (!session) throw new Error('Server nicht erreichbar');
+    if (!session.authenticated) return null;
+    return `${API_BASE}|${session.user?.id ?? 'local'}`;
+  },
+  local: () => {
+    const { customTemplates, customBookTemplates } = useAppStore.getState();
+    return { pageTemplates: customTemplates, bookTemplates: customBookTemplates };
+  },
+  apply: (library) => {
+    applyingLibrary = true;
+    try {
+      useAppStore.getState().setTemplateLibrary(library);
+    } finally {
+      applyingLibrary = false;
+    }
+  },
+  loadState: () => {
+    try {
+      const raw = localStorage.getItem(LIBRARY_SYNC_KEY);
+      return raw ? (JSON.parse(raw) as LibrarySyncState) : null;
+    } catch {
+      return null;
+    }
+  },
+  saveState: (state) => {
+    try {
+      localStorage.setItem(LIBRARY_SYNC_KEY, JSON.stringify(state));
+    } catch {
+      /* quota / private mode: the next sync merges without a base (nothing is lost) */
+    }
+  },
+  deviceId,
+  onCopies: (copies) => {
+    const names = copies.map((c) => `„${c.name}“`).join(', ');
+    useSyncStore.setState({
+      notice:
+        copies.length === 1
+          ? `Eine Vorlage wurde auch auf einem anderen Gerät geändert. Deine Fassung ist als ${names} gespeichert.`
+          : `${copies.length} Vorlagen wurden auch auf einem anderen Gerät geändert. Deine Fassungen sind gespeichert als ${names}.`,
+    });
+  },
+});
+
+let libraryTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Sync the template library now (errors only end up in the status) */
+export async function syncLibraryNow(): Promise<void> {
+  if (libraryTimer) {
+    clearTimeout(libraryTimer);
+    libraryTimer = null;
+  }
+  try {
+    const result = await librarySync.sync();
+    useSyncStore.setState({ library: { status: result.status, at: Date.now() } });
+  } catch (err) {
+    useSyncStore.setState({
+      library: err instanceof AuthRequiredError ? { status: 'login' } : { status: 'error', error: err instanceof Error ? err.message : String(err) },
+    });
+  }
+}
+
+function scheduleLibrary(delayMs = PUSH_DELAY_MS): void {
+  if (libraryTimer) clearTimeout(libraryTimer);
+  libraryTimer = setTimeout(() => void syncLibraryNow(), delayMs);
+}
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -428,7 +512,18 @@ export function startSync(): void {
     },
   );
 
+  // Template library: push edits (bundled), pull with the other triggers
+  useAppStore.subscribe(
+    (s) => [s.customTemplates, s.customBookTemplates] as const,
+    () => {
+      if (!applyingLibrary) scheduleLibrary();
+    },
+    { equalityFn: (a, b) => a[0] === b[0] && a[1] === b[1] },
+  );
+  void syncLibraryNow();
+
   const pullOpen = () => {
+    void syncLibraryNow();
     const id = useAppStore.getState().project?.id;
     if (id) void isSyncEnabled(id).then((enabled) => enabled && schedule(id, 0));
     // Start screen: keep the list „In der Cloud“ current (only once it could be loaded)

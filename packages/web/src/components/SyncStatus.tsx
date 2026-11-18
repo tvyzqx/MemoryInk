@@ -10,6 +10,7 @@ import {
   dismissOverwritten,
   setOffline,
   restoreDeletedProject,
+  syncLibraryNow,
   type OverwrittenEntry,
 } from '../sync/runtime';
 import { describeConflict } from '../sync/describe';
@@ -246,6 +247,7 @@ export function SyncStatus() {
           onLoggedIn={() => {
             setLoginMode(null);
             void (phase === 'off' ? enableSync(id) : syncNow(id));
+            void syncLibraryNow();
           }}
         />
       )}
