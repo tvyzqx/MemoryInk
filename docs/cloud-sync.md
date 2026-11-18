@@ -1,6 +1,6 @@
 # Konzept: Optionale Cloud-Synchronisation
 
-Stand: 18. November 2026 · Status: **Entwurf, Etappen 1 und 2 umgesetzt**
+Stand: 18. November 2026 · Status: **Entwurf, Etappen 1 und 2 umgesetzt, Etappe 3 in Arbeit**
 
 Das Web-Frontend speichert Projekte und Originalbilder heute nur lokal in IndexedDB. Die API bietet `/projects`-Endpunkte (SQLite), aber das Frontend nutzt sie nicht. Dieses Dokument beschreibt, wie beides optional zusammenkommen kann, ohne das lokale Arbeiten aufzugeben.
 
@@ -256,9 +256,17 @@ Unabhängig von der gewählten Option:
 | 9 | Server-Modell | **`project_documents` (JSON) ist maßgeblich.** `pages`/`images` werden daraus abgeleitet bzw. später abgelöst. |
 | 12 | Speicher-Backend | **Lokales Dateisystem** (`BLOB_DIR`) hinter einem kleinen `BlobStore`-Interface, damit S3-kompatibler Speicher später ohne Umbau dazukommen kann. |
 
+### Getroffen (18. November 2026, vor Etappe 3)
+
+| # | Thema | Entscheidung |
+|---|-------|--------------|
+| 3 | Opt-in-Ebene | **Pro Projekt** („In der Cloud sichern“). Nicht synchronisierte Projekte verhalten sich exakt wie bisher, Bestandsprojekte werden nicht ungefragt hochgeladen. |
+| 7 | Lokale Kopien auf Zweitgeräten | **Originale bei Bedarf laden:** Das Dokument kommt sofort, die Originale werden geladen, wenn das Projekt geöffnet wird (im Hintergrund). Vorschau-Route und „Offline verfügbar halten“ folgen in Etappe 5. |
+| 10 | Feingranulare `/projects`-Endpunkte | **Lesend und Export bleiben**, schreibende Einzelendpunkte sind *deprecated* (Header `Deprecation: true`). Für synchronisierte Projekte lehnen sie Schreibzugriffe mit `409` ab, damit es nur einen Schreibweg mit Revisionslogik gibt. Entfernt werden sie in einer späteren Version. |
+
 ### Noch offen
 
-3 (Opt-in pro Projekt oder global), 4 (Konfliktverhalten), 7 (lokale Kopien auf Zweitgeräten), 10 (Zukunft der feingranularen Endpunkte), 13 (Kontingent und Aufbewahrung), 14 (Teilen und Kollaboration). Die Vorschläge stehen jeweils in den Abschnitten oben.
+4 (Konfliktverhalten, Etappe 4), 13 (Kontingent und Aufbewahrung), 14 (Teilen und Kollaboration). Die Vorschläge stehen jeweils in den Abschnitten oben.
 
 <details><summary>Ursprüngliche Liste</summary>
 
@@ -380,3 +388,45 @@ Unabhängig von der gewählten Option:
 - Outbox: Pro Projekt wird derselbe Blob nur einmal eingereiht. `markOutboxFailed` setzt den Backoff (1 s, 2 s, 4 s … höchstens 5 min). Beim Löschen eines Projekts verschwinden auch Sync-Zustand und Outbox-Einträge.
 - Web-Unit-Tests laufen mit `pnpm --filter @memoryink/web test` (vitest, `src/**/*.test.ts`) und sind Teil von `pnpm test`. Ein E2E-Test prüft nach dem Import Schema v2 und den Hash in IndexedDB.
 - Noch offen für Etappe 3: Bilder aus Cloud-Importen (immich, Google Photos, iCloud, Dropbox) liegen nicht lokal vor und haben noch keinen Hash. Der Sync-Worker muss sie zuerst laden. Google-Photos-Tokens liegen weiterhin nur im Speicher (nach einem Neustart neu verbinden).
+
+---
+
+## 15. Etappe 3 im Detail: Dokument-Sync ohne Konflikte
+
+**Ziel:** Ein Projekt lässt sich pro Projekt „In der Cloud sichern“. Änderungen gehen nach dem Autosave als Fast-Forward an den Server, beim Öffnen wird gezogen. Ein zweites Gerät sieht das Projekt in einer Liste „In der Cloud“ und kann es laden. Echte Zusammenführung (`merge3`) kommt erst in Etappe 4: Bei `409` legt der Client vorerst eine **Kopie** seiner Version an und übernimmt den Serverstand.
+
+**Konfiguration**
+
+| Variable | Default | Bedeutung |
+|----------|---------|-----------|
+| `SYNC_DOC_MAX_BYTES` | 2 MB | Größtes Projekt-Dokument für `PUT /sync/projects/:id` (sonst `413`) |
+
+**Server**
+
+- Migration (idempotent): `projects.revision INTEGER NOT NULL DEFAULT 0`, `projects.deleted_at TEXT`, Tabelle `project_documents (project_id PK → projects ON DELETE CASCADE, revision, document, updated_at, updated_by_device)`. Revision 0 heißt: nie per Sync geschrieben (Bestandsprojekt der feingranularen API).
+- `project_documents` ist maßgeblich (Entscheidung 9). `GET /projects/:id` liefert für synchronisierte Projekte das Dokument, `GET /projects` zählt Seiten und Bilder daraus. Die Spalten `name`, `book_template_id`, `size_*`, `bleed`, `fonts`, `updated_at` von `projects` werden beim Schreiben nachgeführt (für Listen). `pages`/`images` werden nicht abgeleitet: Ihre `id` ist global eindeutig, Client-IDs sind es nur pro Projekt (eine „Kopie“ behält z. B. ihre Seiten-IDs).
+- `GET /sync/projects?since=<ISO>` → `{ projects: [{id, name, revision, updatedAt, deleted}], serverTime }`: eigene Projekte mit `revision > 0`, die seit `since` geändert wurden, inkl. Tombstones. Der Client merkt sich `serverTime` (nicht die eigene Uhr) für den nächsten Abruf.
+- `GET /sync/projects/:id` → `{ id, revision, document, updatedAt }`, `ETag: "<revision>"`, `If-None-Match` → `304`. Fremde, unbekannte und nie synchronisierte Projekte → `404`. Gelöschte → `410 {revision, deleted: true}`.
+- `PUT /sync/projects/:id`, Body `{ document, baseRevision, deviceId? }`, alternativ `If-Match: "<rev>"` (muss zu `baseRevision` passen):
+  - Validierung wie bei den Einzelendpunkten plus Struktur: `document.id` = `:id`, IDs von Projekt, Seiten und Bildern nach `^[A-Za-z0-9_-]{1,64}$` und eindeutig, Template-IDs, Slot-Inhalte (`parsePageContent`), höchstens 2000 Seiten und 10 000 Bilder → sonst `400 {errors}`.
+  - Neues Projekt (ID unbekannt, `baseRevision` 0) → `201 {revision: 1}`. Die Client-ID wird übernommen. Gehört die ID einem anderen Nutzer → `409 {error: 'id_taken'}` (ohne Dokument), der Client vergibt eine neue ID.
+  - Revision passt → `200 {revision: n+1}`. Passt sie nicht → `409 {error: 'conflict', revision, document}`.
+  - Jedes Bild mit `metadata.sha256` muss als Blob des Nutzers vorliegen → sonst `422 {missingBlobs}`. Bilder ohne Hash (Cloud-Import, der nicht geladen werden konnte) sind erlaubt, auf anderen Geräten fehlen sie dann.
+  - Zu groß → `413`. Tombstone: Ein `PUT` mit der Revision des Tombstones stellt das Projekt wieder her, sonst `410`.
+- `DELETE /sync/projects/:id` mit `If-Match` → Tombstone (`deleted_at`, `revision + 1`, Dokument wird entfernt), `409` bei falscher Revision, `428` ohne `If-Match`.
+- Feingranulare Schreibrouten (`POST/PATCH/PUT/DELETE /projects/:id…`, Upload) antworten für synchronisierte Projekte mit `409` und tragen generell `Deprecation: true`. Gelöschte Projekte sind dort `404`.
+
+**Web**
+
+- `api/sync.ts`: `listRemoteProjects(since)`, `getRemoteProject(id, knownRevision?)`, `putRemoteProject(id, document, baseRevision)` (liefert ein Ergebnisobjekt `ok | conflict | missingBlobs | idTaken | deleted`), `deleteRemoteProject`.
+- `sync/document.ts`: `toSyncDocument(project, hashes)` macht aus dem lokalen Projekt das Server-Dokument: `sha256` aus dem Bild-Store, `metadata.path` leer bei Bildern mit Hash (Objekt-URLs gelten nur in dieser Sitzung). Verglichen wird per JSON-Text mit `base`.
+- `sync/engine.ts` (`SyncEngine`, Abhängigkeiten injiziert, damit per vitest testbar), ein Durchlauf pro Projekt, nie zwei gleichzeitig:
+  1. Bilder vorbereiten: fehlende Hashes nachrechnen (`ensureImageHashes`). **Cloud-Import-Bilder** ohne lokalen Blob werden über ihre URL geladen (wie beim Export), gehasht und im Bild-Store abgelegt. Schlägt das fehl, bleibt das Bild ohne Hash und wird als „nicht übertragbar“ gezählt.
+  2. `missing` abfragen, fehlende Blobs in die Outbox, Outbox des Projekts abarbeiten (Backoff aus Etappe 2). Stehen noch Uploads aus, endet der Durchlauf mit `pending` und plant den nächsten.
+  3. Lokal geändert (Dokument ≠ `base`) → `PUT` mit `remoteRevision`. `200/201`: `base`/`remoteRevision` setzen. `422`: Blobs nachreichen, einmal erneut. `409 conflict`: **Kopie anlegen** (neue Projekt-, Seiten- und Bild-IDs, Name „… (Konflikt <Datum>)“, Bilder im Store dupliziert, ohne Sync) und den Serverstand übernehmen. `idTaken`: Fehlerstatus.
+  4. Nicht geändert → `GET` mit `If-None-Match`. Neuere Revision → übernehmen (Fast-Forward): IndexedDB schreiben und, falls das Projekt offen ist, den Editor-Zustand ersetzen (Undo-Verlauf wird geleert). Fehlende Originale werden im Hintergrund geladen (Entscheidung 7).
+- Auslöser: nach jedem Autosave eines synchronisierten Projekts (gebündelt, 2 s), beim Öffnen, bei `online`/`visibilitychange` und alle 60 s, solange ein synchronisiertes Projekt offen ist.
+- UI (minimal): Im Editor-Header ein Status („Nur lokal“ mit Knopf „In der Cloud sichern“, „Synchronisiert“, „Wird synchronisiert …“, „2 Bilder werden hochgeladen“, Fehler mit Knopf „Anmelden“ bzw. „Erneut versuchen“, Hinweis auf eine angelegte Konfliktkopie). Auf der Startseite ein Wolken-Symbol an synchronisierten Projekten und ein Bereich „In der Cloud“ mit Projekten, die auf diesem Gerät fehlen („Laden“).
+- Löschen bleibt in Etappe 3 lokal („nur auf diesem Gerät“); das Projekt erscheint danach wieder unter „In der Cloud“. Die Rückfrage „Überall löschen“ kommt mit Etappe 5.
+
+**Tests:** API: Owner-Isolation (GET/PUT/DELETE fremder Projekte), ETag/`If-None-Match`, `409` mit Serverdokument, `422 missingBlobs`, `413`, `400` bei ungültigen IDs, Client-ID übernommen, `id_taken`, `since`-Liste mit Tombstones, gesperrte Einzelendpunkte. Web (vitest + fake-indexeddb): `toSyncDocument`, Engine mit gefälschter API (Erstkopplung mit Upload, Fast-Forward-Push, Pull, 409 → Kopie, 422 → Nachreichen, Cloud-Import-Hash). E2E mit zwei Browser-Kontexten im Token-Modus: Gerät A sichert ein Projekt in der Cloud, Gerät B lädt es aus „In der Cloud“ und sieht Bild und Seite. A ändert, B sieht die Änderung nach dem Öffnen.
