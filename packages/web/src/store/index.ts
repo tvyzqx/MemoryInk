@@ -26,7 +26,9 @@ import {
   IMAGE_ROTATIONS,
   isPageColor,
   setPageAt,
+  availableBookTemplates,
   availablePageTemplates,
+  sanitizeBookTemplate,
   putProjectTemplate,
   syncProjectTemplates,
 } from '@memoryink/core';
@@ -121,7 +123,7 @@ export function revokeObjectUrl(imageId: string): void {
 // Store Types
 // ============================================
 
-export type AppStep = 'import' | 'template' | 'edit' | 'export' | 'template-editor';
+export type AppStep = 'import' | 'template' | 'edit' | 'export' | 'template-editor' | 'book-template-editor';
 
 export interface ProjectSummary {
   id: string;
@@ -135,7 +137,24 @@ export interface AppState {
   setStep: (step: AppStep) => void;
 
   // Templates
+  /** Built-in book templates */
+  builtInBookTemplates: BookTemplate[];
+  /** Book templates to offer: built-in, then the own ones (derived) */
   bookTemplates: BookTemplate[];
+  /** Own book templates on this device (book template editor; persisted in localStorage) */
+  customBookTemplates: BookTemplate[];
+  /** Save (add or replace) an own book template */
+  saveCustomBookTemplate: (template: BookTemplate) => void;
+  /** Remove an own book template (projects keep their pages; only the id stays in the project) */
+  deleteCustomBookTemplate: (templateId: string) => void;
+  /** Open book template editor: template to edit (null = new), start from the open project, step to return to */
+  bookTemplateEditor: { templateId: string | null; fromProject: boolean; returnStep: AppStep } | null;
+  openBookTemplateEditor: (options?: { templateId?: string | null; fromProject?: boolean }) => void;
+  /** Return from the book template editor; `selectId` becomes the chosen book template */
+  closeBookTemplateEditor: (selectId?: string) => void;
+  /** Book template chosen in the book template step (null: the first one) */
+  selectedBookTemplateId: string | null;
+  setSelectedBookTemplateId: (id: string | null) => void;
   /** Built-in page templates */
   builtInPageTemplates: PageTemplate[];
   /** Templates to offer and render: built-in, the project's own copies, the library (derived) */
@@ -310,6 +329,25 @@ function writeCustomTemplates(templates: PageTemplate[]): void {
   }
 }
 
+const CUSTOM_BOOK_TEMPLATES_KEY = 'memoryink:book-templates';
+
+function readCustomBookTemplates(): BookTemplate[] {
+  try {
+    const stored: unknown = JSON.parse(globalThis.localStorage?.getItem(CUSTOM_BOOK_TEMPLATES_KEY) ?? '[]');
+    return Array.isArray(stored) ? stored.map(sanitizeBookTemplate).filter((t): t is BookTemplate => t !== null) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCustomBookTemplates(templates: BookTemplate[]): void {
+  try {
+    globalThis.localStorage?.setItem(CUSTOM_BOOK_TEMPLATES_KEY, JSON.stringify(templates));
+  } catch {
+    /* private mode / quota */
+  }
+}
+
 /** Copy own templates the pages use into the project (and drop unused copies) */
 function withTemplates(project: BookProject, state: Pick<AppState, 'customTemplates' | 'builtInPageTemplates'>): BookProject {
   return syncProjectTemplates(project, state.customTemplates, new Set(state.builtInPageTemplates.map((t) => t.id)));
@@ -349,11 +387,39 @@ export const useAppStore = create<AppState>()(
     setStep: (step) => set({ step }),
 
     // Templates
+    builtInBookTemplates: [],
     bookTemplates: [],
     builtInPageTemplates: [],
     pageTemplates: [],
     loadTemplates: (books, pages) =>
-      set({ bookTemplates: books, builtInPageTemplates: pages }),
+      set({ builtInBookTemplates: books, builtInPageTemplates: pages }),
+
+    customBookTemplates: readCustomBookTemplates(),
+    saveCustomBookTemplate: (template) =>
+      set((state) => {
+        const at = state.customBookTemplates.findIndex((t) => t.id === template.id);
+        const customBookTemplates =
+          at >= 0 ? state.customBookTemplates.map((t, i) => (i === at ? template : t)) : [...state.customBookTemplates, template];
+        writeCustomBookTemplates(customBookTemplates);
+        return { customBookTemplates };
+      }),
+    deleteCustomBookTemplate: (templateId) =>
+      set((state) => {
+        const customBookTemplates = state.customBookTemplates.filter((t) => t.id !== templateId);
+        writeCustomBookTemplates(customBookTemplates);
+        return { customBookTemplates };
+      }),
+    bookTemplateEditor: null,
+    openBookTemplateEditor: ({ templateId = null, fromProject = false } = {}) =>
+      set((state) => ({ bookTemplateEditor: { templateId, fromProject, returnStep: state.step }, step: 'book-template-editor' })),
+    closeBookTemplateEditor: (selectId) =>
+      set((state) => ({
+        step: state.bookTemplateEditor?.returnStep ?? 'template',
+        bookTemplateEditor: null,
+        ...(selectId && { selectedBookTemplateId: selectId }),
+      })),
+    selectedBookTemplateId: null,
+    setSelectedBookTemplateId: (id) => set({ selectedBookTemplateId: id }),
 
     customTemplates: readCustomTemplates(),
     saveCustomTemplate: (template, options = {}) =>
@@ -934,6 +1000,18 @@ function updatePageTemplates() {
   if (pageTemplates.length === prev.length && pageTemplates.every((t, i) => t === prev[i])) return;
   useAppStore.setState({ pageTemplates });
 }
+
+function updateBookTemplates() {
+  const state = useAppStore.getState();
+  const bookTemplates = availableBookTemplates(state.builtInBookTemplates, state.customBookTemplates);
+  const prev = state.bookTemplates;
+  if (bookTemplates.length === prev.length && bookTemplates.every((t, i) => t === prev[i])) return;
+  useAppStore.setState({ bookTemplates });
+}
+
+useAppStore.subscribe((state) => state.builtInBookTemplates, updateBookTemplates);
+useAppStore.subscribe((state) => state.customBookTemplates, updateBookTemplates);
+updateBookTemplates();
 
 useAppStore.subscribe((state) => state.builtInPageTemplates, updatePageTemplates);
 useAppStore.subscribe((state) => state.customTemplates, updatePageTemplates);

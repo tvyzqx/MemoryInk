@@ -35,6 +35,8 @@ export function useKeyboardShortcuts() {
       const mod = e.ctrlKey || e.metaKey;
       // the book preview handles its own keys; nothing in the editor may change meanwhile
       if (state.bookPreviewOpen) return;
+      // the template editors have their own undo; project shortcuts must not act behind them
+      if (state.step === 'template-editor' || state.step === 'book-template-editor') return;
 
       // Ignore shortcuts when editing text (contentEditable, input, textarea, select)
       const target = e.target as HTMLElement;

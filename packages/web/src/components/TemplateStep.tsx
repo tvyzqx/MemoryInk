@@ -1,7 +1,6 @@
 import { useState, useMemo } from 'react';
 import { generateBookLayout } from '@memoryink/layout-engine';
 import { useAppStore, syncOwnTemplates } from '../store';
-import type { BookTemplate } from '@memoryink/core';
 import { PageTemplatePreview } from './PageTemplatePreview';
 import { autoLayoutCandidates, readExcludedAutoTemplates, writeExcludedAutoTemplates } from '../utils/auto-templates';
 
@@ -16,13 +15,27 @@ const CATEGORY_LABELS: Record<string, string> = {
   birthday: 'Geburtstag',
   nature: 'Natur',
   sport: 'Sport',
+  custom: 'Eigene',
 };
 
 export function TemplateStep() {
-  const { bookTemplates, pageTemplates, customTemplates, project, setStep, importProgress, openTemplateEditor } = useAppStore();
-  const [selectedTemplate, setSelectedTemplate] = useState<BookTemplate | null>(
-    bookTemplates[0] ?? null
-  );
+  const {
+    bookTemplates,
+    customBookTemplates,
+    deleteCustomBookTemplate,
+    openBookTemplateEditor,
+    selectedBookTemplateId,
+    setSelectedBookTemplateId,
+    pageTemplates,
+    customTemplates,
+    project,
+    setStep,
+    importProgress,
+    openTemplateEditor,
+  } = useAppStore();
+  const ownBookIds = useMemo(() => new Set(customBookTemplates.map((t) => t.id)), [customBookTemplates]);
+  const selectedTemplate =
+    bookTemplates.find((t) => t.id === (selectedBookTemplateId ?? project?.bookTemplateId)) ?? bookTemplates[0] ?? null;
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const ownCandidates = useMemo(() => autoLayoutCandidates(customTemplates), [customTemplates]);
   const [excluded, setExcluded] = useState<Set<string>>(readExcludedAutoTemplates);
@@ -140,8 +153,9 @@ export function TemplateStep() {
         {filteredTemplates.map((template) => (
           <div
             key={template.id}
-            className={`card template-card ${selectedTemplate?.id === template.id ? 'selected' : ''}`}
-            onClick={() => setSelectedTemplate(template)}
+            className={`card template-card ${selectedTemplate?.id === template.id ? 'selected' : ''} ${ownBookIds.has(template.id) ? 'template-card-own' : ''}`}
+            onClick={() => setSelectedBookTemplateId(template.id)}
+            data-testid={ownBookIds.has(template.id) ? 'own-book-template-card' : undefined}
             style={{
               cursor: 'pointer',
               aspectRatio: 'auto',
@@ -185,12 +199,12 @@ export function TemplateStep() {
                 paddingBottom: '2px',
               }}
             >
-              {template.pageSequence.slice(0, 4).map((seq) => {
+              {template.pageSequence.slice(0, 4).map((seq, i) => {
                 const pt = pageTemplates.find((t) => t.id === seq.templateId);
                 if (!pt) return null;
                 return (
                   <PageTemplatePreview
-                    key={seq.templateId}
+                    key={`${i}-${seq.templateId}`}
                     template={pt}
                     width={64}
                     height={48}
@@ -221,6 +235,34 @@ export function TemplateStep() {
                 ))}
               </div>
             )}
+
+            <div className="template-card-actions" onClick={(e) => e.stopPropagation()}>
+              {ownBookIds.has(template.id) ? (
+                <>
+                  <button className="btn btn-secondary" onClick={() => openBookTemplateEditor({ templateId: template.id })}>
+                    Bearbeiten
+                  </button>
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      if (!window.confirm(`Buch-Template „${template.name}“ löschen?`)) return;
+                      deleteCustomBookTemplate(template.id);
+                      if (selectedTemplate?.id === template.id) setSelectedBookTemplateId(null);
+                    }}
+                  >
+                    Löschen
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="btn btn-secondary"
+                  title="Als eigenes Buch-Template bearbeiten (Kopie)"
+                  onClick={() => openBookTemplateEditor({ templateId: template.id })}
+                >
+                  Anpassen
+                </button>
+              )}
+            </div>
           </div>
         ))}
       </div>
@@ -255,7 +297,14 @@ export function TemplateStep() {
           onClick={() => openTemplateEditor()}
           title="Eigenes Seiten-Template visuell erstellen"
         >
-          + Eigenes Template
+          + Eigene Seitenvorlage
+        </button>
+        <button
+          className="btn btn-secondary"
+          onClick={() => openBookTemplateEditor()}
+          title="Eigenes Buch-Template mit Titelseite und Seitenfolge anlegen"
+        >
+          + Eigenes Buch-Template
         </button>
         <button
           className="btn btn-primary"

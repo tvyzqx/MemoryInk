@@ -771,3 +771,4 @@ export * from './merge.js';
 export * from './preflight.js';
 export * from './slot-align.js';
 export * from './custom-templates.js';
+export * from './custom-book-templates.js';

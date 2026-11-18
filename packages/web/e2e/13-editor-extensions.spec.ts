@@ -197,7 +197,7 @@ test.describe('Editor-Ausbau', () => {
   test('Vorlagen-Editor: mehrere Plätze wählen, ausrichten, verteilen, gleich groß', async ({ page }) => {
     await goToEditStep(page, tmpDir, 1);
     await page.getByRole('button', { name: '← Template ändern' }).click();
-    await page.getByRole('button', { name: '+ Eigenes Template' }).click();
+    await page.getByRole('button', { name: '+ Eigene Seitenvorlage' }).click();
     await expect(page.getByRole('heading', { name: 'Template-Editor' })).toBeVisible();
 
     const canvas = page.locator('.konvajs-content canvas').first();

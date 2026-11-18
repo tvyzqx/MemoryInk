@@ -17,7 +17,7 @@ test.describe('Eigene Vorlagen: Drehung, Textstil, automatisches Layout', () => 
 
   test('Platz drehen (Griff und Feld), Textstil voreinstellen, im Layout mitverwenden', async ({ page }) => {
     await goToTemplateStep(page, tmpDir, 4);
-    await page.getByRole('button', { name: '+ Eigenes Template' }).click();
+    await page.getByRole('button', { name: '+ Eigene Seitenvorlage' }).click();
     await expect(page.getByRole('heading', { name: 'Template-Editor' })).toBeVisible();
 
     const canvas = page.locator('.konvajs-content canvas').first();

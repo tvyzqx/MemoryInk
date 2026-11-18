@@ -9,6 +9,7 @@ import { TemplateStep } from './components/TemplateStep';
 import { EditStep } from './components/EditStep';
 import { ExportStep } from './components/ExportStep';
 import { TemplateEditorStep } from './components/TemplateEditorStep';
+import { BookTemplateEditorStep } from './components/BookTemplateEditorStep';
 
 export default function App() {
   useTemplates();
@@ -17,13 +18,15 @@ export default function App() {
 
   return (
     <div className="app">
-      {step !== 'template-editor' && <Header />}
+      {step !== 'template-editor' && step !== 'book-template-editor' && <Header />}
 
       {step === 'import' && <ImportStep />}
 
       {step === 'template' && <TemplateStep />}
 
       {step === 'template-editor' && <TemplateEditorStep />}
+
+      {step === 'book-template-editor' && <BookTemplateEditorStep />}
 
       {(step === 'edit' || step === 'export') && (
         <>
