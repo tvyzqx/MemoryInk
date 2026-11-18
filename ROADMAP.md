@@ -64,7 +64,7 @@
 
 ### 2.3 Export-Erweiterungen
 - [x] CMYK-Farbprofil-Unterstützung
-- [x] PDF/X-1a und PDF/X-3 vollständig (PDF/X-4 → Fallback auf X-3, s. u.)
+- [x] PDF/X-1a, PDF/X-3 und PDF/X-4 (X-4 ab Ghostscript 10.05, sonst Fallback auf X-3)
 - [x] Cover-Spine Berechnung (basierend auf Seitenzahl)
 - [x] Verschiedene Druckerei-Presets
 - [x] Echter Export-Pfad: Bilder eingebettet, Zuschnitt wie im Editor, Beschnitt-Verlängerung
@@ -72,7 +72,8 @@
 - [x] Umschlag als Druckbogen (Rückseite | Rücken | Vorderseite) inkl. Hardcover-Einschlag
 - [x] CMYK & PDF/X-1a / PDF/X-3 via Ghostscript (OutputIntent mit ICC-Profil)
 - [x] Preflight-Prüfbericht (Auflösung, leere Slots, Sicherheitsabstand, Seitenzahl)
-- [ ] PDF/X-4 nativ — Ghostscript 10.0/10.02 kann es nicht (geprüft, siehe README „PDF/X-4“); nächster Schritt: Docker-Image auf trixie (gs 10.05) umstellen und mit `-dPDFX=4` validieren
+- [x] PDF/X-4 nativ mit Ghostscript ≥ 10.05 (`-dPDFX=4`, PDF 1.6, Live-Transparenz), Docker-Image auf trixie umgestellt (siehe README „PDF/X-4“)
+- [ ] PDF/X-4-Ausgabe einmal mit einem externen Preflight (Acrobat/pdfToolbox bzw. Druckerei) validieren
 - [x] Rückseite des Umschlags gestaltbar (eigenes Template)
 - [x] Doppelseiten-Export (Spreads) für Layflat-Bindung (1 | 2–3 | …, Beschnitt nur außen)
 - [x] Schriften selbst gehostet (@fontsource) und ins PDF eingebettet

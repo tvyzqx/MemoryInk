@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import sharp from 'sharp';
 import puppeteer from 'puppeteer';
 import type { BookProject, PageTemplate, ProjectImage } from '@memoryink/core';
-import { exportToPdf, closeBrowser, readPageBoxes, readInfo, readFontNames, ghostscriptVersion, PreflightError } from './index.js';
+import { exportToPdf, closeBrowser, readPageBoxes, readInfo, readFontNames, ghostscriptVersion, PreflightError, supportsPdfXLevels } from './index.js';
 
 // ============================================
 // Real end-to-end export: Chromium + sharp (+ Ghostscript for CMYK)
@@ -16,7 +16,9 @@ const chromeAvailable = await fs
   .access(puppeteer.executablePath())
   .then(() => true)
   .catch(() => false);
-const gsAvailable = (await ghostscriptVersion()) !== null;
+const gsVersion = await ghostscriptVersion();
+const gsAvailable = gsVersion !== null;
+const gsHasX4 = supportsPdfXLevels(gsVersion);
 
 const templates = new Map<string, PageTemplate>([
   [
@@ -188,6 +190,41 @@ describe.skipIf(!chromeAvailable)('exportToPdf (integration)', () => {
     );
     const files = await fs.readdir(out);
     expect(files.some((f) => f.endsWith('.pdf'))).toBe(false);
+  }, 120_000);
+
+  it.skipIf(!gsHasX4)('produces PDF/X-4 (PDF 1.6) with Ghostscript ≥ 10.05', async () => {
+    const out = path.join(dir, 'x4');
+    const r = await exportToPdf(
+      { ...project, pages: project.pages.slice(0, 1) },
+      templates,
+      out,
+      { colorProfile: 'CMYK', pdfXConformance: 'PDF/X-4:2010', target: 'content', includeCropMarks: true },
+    );
+    const pdf = await fs.readFile(r.contentPath!);
+    expect(pdf.toString('latin1', 0, 8)).toMatch(/^%PDF-1\.[6-7]/);
+    expect(await readInfo(pdf, 'GTS_PDFXVersion')).toBe('PDF/X-4');
+    expect(r.report.pdfx).toBe('PDF/X-4:2010');
+    expect(r.report.issues.some((i) => i.code === 'PDFX_VERSION_FALLBACK')).toBe(false);
+    const [b] = await readPageBoxes(pdf);
+    expect(b!.trim!.width).toBeCloseTo(200, 1);
+    expect(b!.bleed!.width).toBeCloseTo(206, 0);
+  }, 120_000);
+
+  it.skipIf(!gsAvailable || gsHasX4)('falls back to PDF/X-3 for PDF/X-4 with Ghostscript < 10.05', async () => {
+    const out = path.join(dir, 'x4-fallback');
+    const r = await exportToPdf(
+      { ...project, pages: project.pages.slice(0, 1) },
+      templates,
+      out,
+      { colorProfile: 'CMYK', pdfXConformance: 'PDF/X-4:2010', target: 'content', includeCropMarks: false },
+    );
+    const pdf = await fs.readFile(r.contentPath!);
+    expect(pdf.toString('latin1', 0, 8)).toBe('%PDF-1.3');
+    expect(await readInfo(pdf, 'GTS_PDFXVersion')).toBe('PDF/X-3:2002');
+    expect(r.report.pdfx).toBe('PDF/X-3:2002');
+    const w = r.report.issues.find((i) => i.code === 'PDFX_VERSION_FALLBACK');
+    expect(w?.message).toContain('10.05');
+    expect(w?.message).toContain(gsVersion!);
   }, 120_000);
 
   it.skipIf(!gsAvailable)('produces CMYK PDF/X-1a with output intent', async () => {

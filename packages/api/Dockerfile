@@ -1,5 +1,6 @@
 # ---- Build stage ----
-FROM node:20-bookworm-slim AS builder
+# Debian trixie: Ghostscript 10.05.1 writes native PDF/X-4 (-dPDFX=4); bookworm's 10.0.0 cannot.
+FROM node:20-trixie-slim AS builder
 
 RUN corepack enable && corepack prepare pnpm@9 --activate
 
@@ -35,13 +36,14 @@ RUN pnpm --filter @memoryink/pdf-exporter build
 RUN pnpm --filter @memoryink/api build
 
 # ---- Production stage ----
-FROM node:20-bookworm-slim AS production
+FROM node:20-trixie-slim AS production
 
 # Chromium renders the pages, Ghostscript converts to CMYK / PDF/X,
 # fonts provide sensible defaults for text without web fonts.
+# Ghostscript must be >= 10.05 for PDF/X-4 (older versions fall back to PDF/X-3).
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
-     chromium ghostscript fonts-dejavu-core fonts-liberation2 fonts-noto-core wget ca-certificates \
+     chromium ghostscript fonts-dejavu-core fonts-liberation fonts-noto-core wget ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
 RUN corepack enable && corepack prepare pnpm@9 --activate

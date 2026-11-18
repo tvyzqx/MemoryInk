@@ -1,7 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import { computePageGeometry } from '@memoryink/core';
 import { escapeHtml, renderDocument, renderPage, safeColor, safeFontFamily } from './html.js';
-import { buildPdfXDefinition, effectivePdfXVersion, psTextString } from './ghostscript.js';
+import {
+  buildPdfXDefinition,
+  effectivePdfXVersion,
+  parseGsVersion,
+  pdfXArgs,
+  psTextString,
+  supportsPdfXLevels,
+} from './ghostscript.js';
 import type { RenderPage } from './layout.js';
 
 const page = (extra: Partial<RenderPage> = {}): RenderPage => ({
@@ -127,10 +134,51 @@ describe('ghostscript helpers', () => {
     expect(psTextString('Ä')).toBe('<FEFF00C4>');
   });
 
-  it('falls back from PDF/X-4 to PDF/X-3', () => {
+  it('falls back from PDF/X-4 to PDF/X-3 without a capable Ghostscript', () => {
     expect(effectivePdfXVersion('PDF/X-4:2010')).toBe('PDF/X-3:2002');
+    expect(effectivePdfXVersion('PDF/X-4:2010', null)).toBe('PDF/X-3:2002');
+    expect(effectivePdfXVersion('PDF/X-4:2010', '10.02.1')).toBe('PDF/X-3:2002');
+    expect(effectivePdfXVersion('PDF/X-4:2010', '10.0.0')).toBe('PDF/X-3:2002');
     expect(effectivePdfXVersion('PDF/X-1a:2001')).toBe('PDF/X-1a:2001');
     expect(effectivePdfXVersion('none')).toBeNull();
+  });
+
+  it('writes PDF/X-4 from Ghostscript 10.05 on', () => {
+    expect(effectivePdfXVersion('PDF/X-4:2010', '10.05.1')).toBe('PDF/X-4:2010');
+    expect(effectivePdfXVersion('PDF/X-4:2010', '10.06.0')).toBe('PDF/X-4:2010');
+    expect(effectivePdfXVersion('PDF/X-4:2010', '11.00')).toBe('PDF/X-4:2010');
+    expect(effectivePdfXVersion('PDF/X-3:2002', '10.05.1')).toBe('PDF/X-3:2002');
+  });
+
+  it('parses Ghostscript versions', () => {
+    expect(parseGsVersion('10.05.1\n')).toEqual([10, 5, 1]);
+    expect(parseGsVersion('9.56')).toEqual([9, 56, 0]);
+    expect(parseGsVersion('garbage')).toBeNull();
+    expect(parseGsVersion(null)).toBeNull();
+    expect(supportsPdfXLevels('9.56.1')).toBe(false);
+    expect(supportsPdfXLevels('10.04.0')).toBe(false);
+    expect(supportsPdfXLevels('10.05.0')).toBe(true);
+  });
+
+  it('chooses the PDF/X switch by Ghostscript version', () => {
+    // old Ghostscript: boolean switch for everything that is written
+    expect(pdfXArgs('PDF/X-3:2002', '10.02.1')).toEqual(['-dPDFX', '-dCompatibilityLevel=1.3']);
+    expect(pdfXArgs('PDF/X-1a:2001', '10.0.0')).toEqual(['-dPDFX', '-dCompatibilityLevel=1.3']);
+    expect(() => pdfXArgs('PDF/X-4:2010', '10.02.1')).toThrow(/10\.05/);
+    // new Ghostscript: integer levels for X-3/X-4, X-1a keeps the switch (-dPDFX=1 loses TrimBox)
+    expect(pdfXArgs('PDF/X-4:2010', '10.05.1')).toEqual(['-dPDFX=4', '-dCompatibilityLevel=1.6']);
+    expect(pdfXArgs('PDF/X-3:2002', '10.05.1')).toEqual(['-dPDFX=3', '-dCompatibilityLevel=1.3']);
+    expect(pdfXArgs('PDF/X-1a:2003', '10.05.1')).toEqual(['-dPDFX', '-dCompatibilityLevel=1.3']);
+  });
+
+  it('writes GTS_PDFXVersion "PDF/X-4" for PDF/X-4', () => {
+    const def = buildPdfXDefinition({
+      version: 'PDF/X-4:2010',
+      title: 'T',
+      profile: { path: '/icc/a.icc', identifier: 'FOGRA39', condition: 'Fogra', isFallback: false },
+    });
+    expect(def).toContain('/GTS_PDFXVersion (PDF/X-4)');
+    expect(def).not.toContain('GTS_PDFXConformance');
   });
 
   it('builds a PDF/X definition with output intent', () => {

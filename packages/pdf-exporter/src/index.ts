@@ -29,6 +29,7 @@ import {
   effectivePdfXVersion,
   ghostscriptVersion,
   resolveCmykProfile,
+  PDFX_LEVELS_MIN_GS_LABEL,
   type CmykProfile,
 } from './ghostscript.js';
 
@@ -41,6 +42,11 @@ export {
   resolveCmykProfile,
   effectivePdfXVersion,
   buildPdfXDefinition,
+  supportsPdfXLevels,
+  parseGsVersion,
+  pdfXArgs,
+  PDFX_LEVELS_MIN_GS,
+  PDFX_LEVELS_MIN_GS_LABEL,
 } from './ghostscript.js';
 export { ImagePreparer, getOrientedSize } from './images.js';
 export { bundledFontCss, usedBundledFamilies } from './fonts.js';
@@ -249,13 +255,13 @@ export async function exportToPdf(
           });
         }
         if (wantsPdfX) {
-          pdfxVersion = effectivePdfXVersion(opts.pdfXConformance);
-          if (opts.pdfXConformance === 'PDF/X-4:2010') {
+          pdfxVersion = effectivePdfXVersion(opts.pdfXConformance, gs);
+          if (opts.pdfXConformance === 'PDF/X-4:2010' && pdfxVersion !== 'PDF/X-4:2010') {
             issues.push({
               severity: 'warning',
               code: 'PDFX_VERSION_FALLBACK',
               message:
-                `PDF/X-4 wird noch nicht unterstützt (Ghostscript ${gs} schreibt PDF/X nur als PDF 1.3 mit reduzierter Transparenz) — es wurde PDF/X-3:2002 (CMYK) erzeugt, das von nahezu allen Druckereien akzeptiert wird.`,
+                `PDF/X-4 benötigt Ghostscript ≥ ${PDFX_LEVELS_MIN_GS_LABEL} — Ghostscript ${gs} schreibt PDF/X nur als PDF 1.3 mit reduzierter Transparenz. Es wurde PDF/X-3:2002 (CMYK) erzeugt, das von nahezu allen Druckereien akzeptiert wird.`,
             });
           }
         }

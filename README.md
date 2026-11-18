@@ -13,7 +13,7 @@ Ein modernes Fotobuch-Erstellungstool mit automatischem Layout, Template-System 
 - **Template-System** — Buch- und Seiten-Templates (JSON-basiert) mit visuellem Editor
 - **Auto-Layout** — chronologisch nach EXIF-Aufnahmedatum, Hoch-/Querformat passend zu den Slots, abwechslungsreiche Layouts, Cover mit Titel
 - **Visueller Editor** — maßstabsgetreu wie im Druck: Cover, Rückseite und Seiten bearbeiten, Zoom/Pan, Text inline mit eingebetteten Schriften, Drag & Drop, effektive Bildauflösung (dpi) pro Bildplatz mit Warnung unter 200 dpi, einblendbare Hilfslinien für Beschnitt und Sicherheitsabstand (Taste G), Text-Toolbar mit vertikaler Ausrichtung und Zeilenabstand, Doppelseiten-Ansicht (Taste D)
-- **Druckfertiger PDF-Export** — Innenteil + Umschlag (mit Buchrücken), Beschnitt, TrimBox/BleedBox, Schnittmarken, CMYK & PDF/X-1a/X-3 via Ghostscript, Preflight-Prüfbericht
+- **Druckfertiger PDF-Export** — Innenteil + Umschlag (mit Buchrücken), Beschnitt, TrimBox/BleedBox, Schnittmarken, CMYK & PDF/X-1a/X-3/X-4 via Ghostscript (X-4 ab Ghostscript 10.05), Preflight-Prüfbericht
 - **Druckerei-Presets** — Pixum, CEWE, dm, Professionelle Druckereien (Fogra39)
 - **PWA** — Offline-fähig, installierbar auf Desktop & Mobile
 - **Lokale Speicherung** — Projekte und Originalbilder in IndexedDB, „Zuletzt bearbeitet“ auf der Startseite, kein Cloud-Konto erforderlich
@@ -253,18 +253,29 @@ Der Export (`packages/pdf-exporter`) erzeugt pro Buch bis zu drei Dateien:
 1. **Layout:** Slots werden in mm umgerechnet. Bilder, die an den Seitenrand stoßen, werden automatisch in den Beschnitt verlängert. Texte bleiben immer im Endformat.
 2. **Bilder:** EXIF-Drehung, Zuschnitt exakt wie im Editor (Zoom/Pan), Umrechnung nach sRGB (z. B. Display-P3 vom iPhone) und Verkleinerung auf die Ziel-Auflösung, ohne Hochrechnen (sharp).
 3. **Rendering:** Chromium (Puppeteer) erzeugt das PDF, danach werden auf jeder Seite **TrimBox** und **BleedBox** gesetzt (pdf-lib).
-4. **Farbe (optional):** Ghostscript wandelt alles nach CMYK um, mit dem Ausgabeprofil als OutputIntent → **PDF/X-1a:2001/2003** oder **PDF/X-3:2002** (PDF 1.3, Transparenzen reduziert, Schriften eingebettet). PDF/X-4 wird derzeit als PDF/X-3 erzeugt (Hinweis im Bericht).
+4. **Farbe (optional):** Ghostscript wandelt alles nach CMYK um, mit dem Ausgabeprofil als OutputIntent → **PDF/X-1a:2001/2003** oder **PDF/X-3:2002** (PDF 1.3, Transparenzen reduziert, Schriften eingebettet) oder **PDF/X-4** (PDF 1.6, Transparenz bleibt erhalten; nur mit Ghostscript ≥ 10.05, sonst Fallback auf PDF/X-3 mit Hinweis im Bericht).
 5. **Preflight:** effektive Bildauflösung, leere Bildplätze, Text zu nah am Rand (< 5 mm), fehlende Vorlagen, Seitenzahl gemäß Druckerei, Rückentext.
 
 **Seitengeometrie:** MediaBox = Endformat + 2 × Beschnitt (+ 2 × 10 mm Rand für Schnittmarken, falls aktiviert). Die Schnittmarken liegen vollständig außerhalb des Beschnitts.
 
 **Umschlag:** Rückseite (optional, eigenes Layout) | Buchrücken | Vorderseite. Breite = 2 × Seitenbreite + Buchrücken. Die Rückenbreite wird aus Seitenzahl, Papier und Einband geschätzt oder manuell vorgegeben (`spineWidthMm`). Bei Hardcover wird statt des Beschnitts der Einschlag (`coverWrapMm`, z. B. 15 mm) verwendet. Rückentext wird ab 6 mm Rückenbreite gedruckt.
 
-**PDF/X-4 (Stand November 2026):** wird derzeit als PDF/X-3:2002 erzeugt, mit Hinweis im Prüfbericht. Geprüft wurde:
+**PDF/X-4 (Stand 18. November 2026):** wird ab **Ghostscript 10.05** nativ erzeugt. Mit älteren Versionen gibt es den Fallback auf PDF/X-3:2002 und einen Hinweis `PDFX_VERSION_FALLBACK` im Prüfbericht. Die Version wird per `gs --version` erkannt (`supportsPdfXLevels()` in `packages/pdf-exporter/src/ghostscript.ts`).
 
-- Ghostscript 10.02.1 (lokal) und 10.0.0 (Docker-Image `node:20-bookworm-slim`, Debian-Paket `10.0.0~dfsg-11+deb12u9`): `-dPDFX` ist dort nur ein Schalter. Er erzwingt PDF 1.3 und reduziert Transparenzen, auch mit `-dCompatibilityLevel=1.6`. Das widerspricht PDF/X-4, das Live-Transparenz (PDF ≥ 1.6) verlangt. `-dPDFX=4` bricht mit `rangecheck`/`typecheck` ab. Den Test dazu gibt es in `packages/pdf-exporter/src/ghostscript.test.ts`.
-- Die aktuelle Ghostscript-Doku ([VectorDevices](https://ghostscript.readthedocs.io/en/latest/VectorDevices.html)) beschreibt `-dPDFX=1|3|4` („currently supports PDF/X versions 1, 3 and 4“). Dieselbe Seite schreibt aber auch, andere Formate als PDF/X-1 und X-3 würden nicht unterstützt. In welcher Version X-4 eingeführt wurde, ist nicht dokumentiert. Ein Kandidat ist Debian trixie mit Ghostscript 10.05.1 (Basis-Image `node:*-trixie-slim`). Ein Test damit war in dieser Umgebung nicht möglich.
-- Nächster Schritt: Das Image auf trixie umstellen. Dann prüfen, ob `gs -dPDFX=4 -sColorConversionStrategy=CMYK …` PDF ≥ 1.6 mit erhaltener Transparenz und gültigem OutputIntent schreibt, z. B. mit veraPDF oder dem Preflight von Acrobat. Erst danach `effectivePdfXVersion()` anpassen, abhängig von der erkannten Ghostscript-Version. Wichtig: Die neue Syntax `-dPDFX=<n>` ist nicht mit dem alten Schalter `-dPDFX` kompatibel.
+| Ghostscript | PDF/X-1a | PDF/X-3 | PDF/X-4 |
+|-------------|----------|---------|---------|
+| 10.0.0 (bookworm), 10.02.1 (Ubuntu 24.04) | `-dPDFX` → PDF 1.3 | `-dPDFX` → PDF 1.3 | nicht möglich, `-dPDFX=4` bricht ab → Fallback X-3 |
+| 10.05.1 (trixie) | `-dPDFX` → PDF 1.3 | `-dPDFX=3` → PDF 1.3 | `-dPDFX=4 -dCompatibilityLevel=1.6` → PDF 1.6 |
+
+Geprüft mit Ghostscript 10.05.1 aus Debian trixie (`10.05.1~dfsg-1+deb13u3`, aus den .deb-Paketen nur entpackt, nicht installiert). Testdatei: CMYK-Konvertierung eines RGB-PDFs mit halbtransparenter Fläche (`/ca 0.5`), TrimBox und BleedBox.
+
+- `-dPDFX=4` plus PDF/X-Definition (wie `PDFX_def.ps`, `GTS_PDFXVersion (PDF/X-4)`): PDF 1.6, `/ca 0.5` bleibt als ExtGState erhalten (keine Reduzierung), ausschließlich CMYK, OutputIntent `/GTS_PDFX` mit eingebettetem ICC-Profil, XMP mit `pdfxid:GTS_PDFXVersion="PDF/X-4"`, TrimBox/BleedBox bleiben erhalten.
+- `-dPDFX=3`: liefert dasselbe wie der alte Schalter (PDF 1.3, Transparenz reduziert, OutputIntent, Boxen erhalten).
+- `-dPDFX=1`: PDF 1.3 mit OutputIntent und `GTS_PDFXConformance`, **aber ohne TrimBox und BleedBox**. Für PDF/X-1a bleibt es deshalb auch unter 10.05 beim alten Schalter `-dPDFX`. Der liefert dort dasselbe wie unter 10.0/10.02, Boxen inklusive.
+- Grenze `≥ 10.05` ist bewusst konservativ: 10.03 und 10.04 wurden nicht getestet.
+- Nicht geprüft: eine formale Validierung mit einem PDF/X-Preflight (Acrobat, callas pdfToolbox). veraPDF prüft nur PDF/A, nicht PDF/X. Vor dem Einsatz bei einer Druckerei sollte ein Export einmal durch deren Preflight laufen.
+
+Den Test dazu gibt es in `packages/pdf-exporter/src/ghostscript.test.ts` (und `export.integration.test.ts`). Je nach gefundener Version laufen die X-4-Tests oder die Fallback-Tests. Mit einer anderen Ghostscript-Version testen: `GHOSTSCRIPT_PATH=/pfad/zu/gs pnpm --filter @memoryink/pdf-exporter test`. Das Docker-Image der API (`packages/api/Dockerfile`) basiert auf `node:20-trixie-slim` und bringt damit Ghostscript 10.05 mit.
 
 **Voraussetzungen:** Chromium (wird von Puppeteer installiert) und für CMYK/PDF/X **Ghostscript ≥ 9.5**. Für verbindliche Fogra39-Farben das Profil `ISOcoated_v2_eci.icc` bereitstellen (siehe [`icc/README.md`](./icc/README.md)). Ohne das Profil wird das generische Ghostscript-Profil verwendet, und der Prüfbericht warnt davor.
 

@@ -273,8 +273,8 @@ export type ColorProfile = 'sRGB' | 'AdobeRGB' | 'CMYK';
  * PDF/X conformance level.
  *
  * PDF/X-1a and PDF/X-3 are produced via Ghostscript (CMYK, OutputIntent).
- * PDF/X-4 is kept for compatibility but currently falls back to PDF/X-3:2002
- * (the exporter reports this as a preflight warning).
+ * PDF/X-4 (PDF 1.6, live transparency) needs Ghostscript ≥ 10.05; with older
+ * versions the exporter falls back to PDF/X-3:2002 and reports a preflight warning.
  */
 export type PdfXConformance =
   | 'none'
