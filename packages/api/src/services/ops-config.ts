@@ -44,6 +44,8 @@ export interface OpsConfig {
   previewCacheMaxBytes: number;
   /** Bearer token for /metrics (null: loopback only) */
   metricsToken: string | null;
+  /** Max. size of an account ZIP uploaded to POST /account/import (null: unlimited) */
+  importMaxBytes: number | null;
 }
 
 const HOUR = 3600_000;
@@ -75,5 +77,6 @@ export function parseOpsConfig(env: NodeJS.ProcessEnv = process.env): OpsConfig 
     tombstoneTtlMs: nonNegative(env, 'TOMBSTONE_TTL_DAYS', 90) * DAY,
     previewCacheMaxBytes: size(env, 'PREVIEW_CACHE_MAX_BYTES', 2 * 1024 ** 3) ?? 0,
     metricsToken: env.METRICS_TOKEN?.trim() || null,
+    importMaxBytes: size(env, 'IMPORT_MAX_BYTES', 20 * 1024 ** 3),
   };
 }

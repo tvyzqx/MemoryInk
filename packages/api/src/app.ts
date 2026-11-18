@@ -127,6 +127,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
         account: {
           info: 'GET /account',
           export: 'GET /account/export (ZIP)',
+          import: 'POST /account/import (ZIP from /account/export, application/zip)',
           deleteData: 'DELETE /account/data { confirm: <user name> }',
         },
         session: {
@@ -184,7 +185,15 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     defaultQuotaBytes: ops.defaultQuotaBytes,
     counters,
   });
-  await fastify.register(accountRoutes, { blobStore, previewDir, locks, defaultQuotaBytes: ops.defaultQuotaBytes });
+  await fastify.register(accountRoutes, {
+    blobStore,
+    previewDir,
+    locks,
+    defaultQuotaBytes: ops.defaultQuotaBytes,
+    maxBlobBytes,
+    maxDocumentBytes,
+    importMaxBytes: ops.importMaxBytes,
+  });
 
   // Cleanup job in the process (GC_INTERVAL_HOURS; `memoryink gc` does the same from the CLI)
   if (ops.gcIntervalMs > 0) {

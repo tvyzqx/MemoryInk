@@ -7,6 +7,7 @@
  *   memoryink user revoke <name>                    revoke token and sessions of a user
  *   memoryink user quota <name> <size|default|unlimited>
  *   memoryink user export <name> <file.zip>         all data of a user as ZIP
+ *   memoryink user import <name> <file.zip>         restore such a ZIP into the account
  *   memoryink user delete <name> --yes              delete the user with all data
  *   memoryink gc [--dry-run]                        cleanup job (section 18)
  *   memoryink stats                                 key figures
@@ -23,6 +24,7 @@ import { FsBlobStore } from './storage/blob-store.js';
 import { blobDir, previewDir } from './storage/paths.js';
 import { formatSize, parseOpsConfig, parseSize } from './services/ops-config.js';
 import { describeGcReport, lastGcReport, previewCacheSize, runGc } from './services/gc.js';
+import { describeImportReport, ImportError, importAccountZip } from './services/account-import.js';
 
 const USAGE = `Verwendung:
   memoryink user add <name>          Nutzer anlegen, Token wird einmal ausgegeben
@@ -32,6 +34,9 @@ const USAGE = `Verwendung:
                                      Kontingent zeigen/setzen (z. B. 20G; default = QUOTA_BYTES)
   memoryink user export <name> <datei.zip>
                                      Alle Daten des Nutzers als ZIP (Projekte und Originale)
+  memoryink user import <name> <datei.zip>
+                                     Konto-Export einspielen (vorhandene Projekte bleiben unverändert;
+                                     "local" = Nutzer ohne Anmeldung)
   memoryink user delete <name> --yes Nutzer mit allen Projekten und Bildern löschen
   memoryink gc [--dry-run]           Aufräumen (Bilder ohne Projekt, alte Tombstones, Vorschau-Cache)
   memoryink stats                    Kennzahlen
@@ -199,6 +204,36 @@ export async function runCli(argv: string[], out: Out = console.log, err: Out = 
       }
       out(`Daten von "${user.name}" exportiert: ${file} (${formatSize(fs.statSync(file).size)}).`);
       return 0;
+    }
+    case 'import': {
+      // The implicit user of MEMORYINK_AUTH=none has no row until its first request
+      const user =
+        name === users.LOCAL_USER_NAME ? users.ensureLocalUser() : requireUser(name, err, 'user import <name> <datei.zip>');
+      if (!user) return name ? 1 : 2;
+      const file = rest[0];
+      if (!file) {
+        err('ZIP-Datei fehlt: user import <name> <datei.zip>');
+        return 2;
+      }
+      if (!fs.existsSync(file)) {
+        err(`"${file}" nicht gefunden.`);
+        return 1;
+      }
+      try {
+        const report = await importAccountZip(user.id, file, {
+          blobStore: storeDeps().blobStore,
+          defaultQuotaBytes: parseOpsConfig().defaultQuotaBytes,
+          enforceQuota: false,
+          maxBlobBytes: Number(process.env.BLOB_MAX_BYTES) || 50 * 1024 * 1024,
+          maxDocumentBytes: Number(process.env.SYNC_DOC_MAX_BYTES) || 2 * 1024 * 1024,
+        });
+        out(`Import für "${user.name}"${report.sourceUser && report.sourceUser !== user.name ? ` (Export von "${report.sourceUser}")` : ''}:`);
+        out(describeImportReport(report));
+        return 0;
+      } catch (e) {
+        err(`Import fehlgeschlagen: ${e instanceof ImportError || e instanceof Error ? e.message : String(e)}`);
+        return 1;
+      }
     }
     case 'delete': {
       const user = requireUser(name, err, 'user delete <name> --yes');

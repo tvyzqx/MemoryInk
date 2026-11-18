@@ -218,28 +218,17 @@ export interface PutInput {
   deviceId?: string;
 }
 
-/** Store a new revision if `baseRevision` matches the current one (one transaction) */
-const putDocumentTx = db.transaction((input: PutInput): PutResult => {
-  const { ownerId, id, document, json, baseRevision } = input;
-  const state = projectState(id);
-  if (state && state.owner_id !== ownerId) return { kind: 'id_taken' };
-
-  const current = state?.revision ?? 0;
-  if (baseRevision !== current) {
-    const got = getDocument(ownerId, id);
-    return {
-      kind: 'conflict',
-      current: got.kind === 'ok' ? got.doc : null,
-      revision: current,
-      deleted: got.kind === 'deleted',
-    };
-  }
-
-  const missing = blobs.findMissing(ownerId, documentBlobHashes(document));
-  if (missing.length > 0) return { kind: 'missing_blobs', missing };
-
+/** Insert or update the project row and its document (inside a transaction) */
+function writeDocument(
+  state: ProjectStateRow | undefined,
+  ownerId: string,
+  id: string,
+  document: Record<string, unknown>,
+  json: string,
+  revision: number,
+  deviceId: string | null,
+): string {
   const now = new Date().toISOString();
-  const revision = current + 1;
   const size = document.size as { width: number; height: number; unit: string };
   const columns = [
     document.name as string,
@@ -270,8 +259,32 @@ const putDocumentTx = db.transaction((input: PutInput): PutResult => {
      VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(project_id) DO UPDATE SET revision = excluded.revision, document = excluded.document,
        updated_at = excluded.updated_at, updated_by_device = excluded.updated_by_device`,
-  ).run(id, revision, json, now, input.deviceId ?? null);
+  ).run(id, revision, json, now, deviceId);
+  return now;
+}
 
+/** Store a new revision if `baseRevision` matches the current one (one transaction) */
+const putDocumentTx = db.transaction((input: PutInput): PutResult => {
+  const { ownerId, id, document, json, baseRevision } = input;
+  const state = projectState(id);
+  if (state && state.owner_id !== ownerId) return { kind: 'id_taken' };
+
+  const current = state?.revision ?? 0;
+  if (baseRevision !== current) {
+    const got = getDocument(ownerId, id);
+    return {
+      kind: 'conflict',
+      current: got.kind === 'ok' ? got.doc : null,
+      revision: current,
+      deleted: got.kind === 'deleted',
+    };
+  }
+
+  const missing = blobs.findMissing(ownerId, documentBlobHashes(document));
+  if (missing.length > 0) return { kind: 'missing_blobs', missing };
+
+  const revision = current + 1;
+  const now = writeDocument(state, ownerId, id, document, json, revision, input.deviceId ?? null);
   return { kind: state ? 'updated' : 'created', revision, updatedAt: now };
 });
 
@@ -303,4 +316,35 @@ const deleteDocumentTx = db.transaction((ownerId: string, id: string, baseRevisi
 
 export function deleteDocument(ownerId: string, id: string, baseRevision: number): DeleteResult {
   return deleteDocumentTx(ownerId, id, baseRevision);
+}
+
+export type ImportResult =
+  | { kind: 'created' | 'revived'; revision: number }
+  | { kind: 'exists' }
+  | { kind: 'id_taken' };
+
+/**
+ * Store a document from an account export (ZIP import). A project the owner already has is left
+ * alone; a tombstone of the owner is revived above its revision. The exported revision is kept,
+ * so devices that synced the exported state continue without merging. Missing images are allowed
+ * (the export may lack originals; devices that have them upload them on their next sync).
+ */
+const importDocumentTx = db.transaction(
+  (ownerId: string, id: string, document: Record<string, unknown>, json: string, revision: number): ImportResult => {
+    const state = projectState(id);
+    if (state && state.owner_id !== ownerId) return { kind: 'id_taken' };
+    if (state && !state.deleted_at) return { kind: 'exists' };
+    const target = Math.max(1, revision, state ? state.revision + 1 : 0);
+    writeDocument(state, ownerId, id, document, json, target, null);
+    return { kind: state ? 'revived' : 'created', revision: target };
+  },
+);
+
+export function importDocument(
+  ownerId: string,
+  id: string,
+  document: Record<string, unknown>,
+  revision: number,
+): ImportResult {
+  return importDocumentTx(ownerId, id, document, JSON.stringify(document), revision);
 }

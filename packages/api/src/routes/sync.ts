@@ -4,7 +4,6 @@ import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import sharp from 'sharp';
 import { currentUser, uploadRateLimit } from '../plugins/auth.js';
 import { SHA256_HEX, type BlobStore } from '../storage/blob-store.js';
 import * as blobs from '../services/blob-service.js';
@@ -12,6 +11,7 @@ import * as documents from '../services/document-service.js';
 import { previewWidth, UnsupportedImageError, type ImageDerivatives } from '../services/image-derivatives.js';
 import * as account from '../services/account-service.js';
 import { BlobLocks } from '../storage/blob-locks.js';
+import { BLOB_MIME_TYPES, inspectImage, InvalidImageError } from '../services/image-inspect.js';
 
 // ============================================
 // Sync API — stage 2: content-addressed image blobs
@@ -41,29 +41,6 @@ export function parseRevisionHeader(value: string | string[] | undefined): numbe
   return m ? Number(m[1]) : null;
 }
 
-/** Accepted Content-Types for blob uploads (originals, decision 5) */
-export const BLOB_MIME_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-  'image/avif',
-  'image/tiff',
-  'image/heic',
-  'image/heif',
-]);
-
-/** MIME types matching a format reported by sharp */
-const FORMAT_MIME: Record<string, string[]> = {
-  jpeg: ['image/jpeg'],
-  png: ['image/png'],
-  webp: ['image/webp'],
-  gif: ['image/gif'],
-  tiff: ['image/tiff'],
-  // sharp reports AVIF and HEIC both as "heif"
-  heif: ['image/avif', 'image/heic', 'image/heif'],
-};
-
 const MAX_MISSING_QUERY = 1000;
 
 function mediaType(header: string | undefined): string {
@@ -78,42 +55,6 @@ class HttpError extends Error {
   ) {
     super(message);
   }
-}
-
-/** ISO-BMFF container (HEIC/HEIF/AVIF): bytes 4..7 are "ftyp" */
-async function isIsoBmff(file: string): Promise<boolean> {
-  const handle = await fsp.open(file, 'r');
-  try {
-    const buf = Buffer.alloc(12);
-    await handle.read(buf, 0, 12, 0);
-    return buf.toString('latin1', 4, 8) === 'ftyp';
-  } finally {
-    await handle.close();
-  }
-}
-
-/** Check that the file is an image of the declared type; returns its (displayed) dimensions */
-async function inspectImage(file: string, mimeType: string): Promise<{ width: number | null; height: number | null }> {
-  let meta: sharp.Metadata;
-  try {
-    meta = await sharp(file).metadata();
-  } catch {
-    // The prebuilt sharp binaries cannot read HEVC-coded HEIC — keep the original without
-    // dimensions (conversion comes with the preview route, decision 6)
-    if ((mimeType === 'image/heic' || mimeType === 'image/heif') && (await isIsoBmff(file))) {
-      return { width: null, height: null };
-    }
-    throw new HttpError(415, 'Unsupported Media Type', 'Die Datei ist kein lesbares Bild.');
-  }
-  const allowed = meta.format ? FORMAT_MIME[meta.format] : undefined;
-  if (!allowed || !allowed.includes(mimeType)) {
-    throw new HttpError(415, 'Unsupported Media Type', `Inhalt (${meta.format ?? 'unbekannt'}) passt nicht zu ${mimeType}.`);
-  }
-  let width = meta.width ?? null;
-  let height = meta.height ?? null;
-  // EXIF orientation 5–8: rotated by 90°, browsers display it swapped
-  if (meta.orientation !== undefined && meta.orientation >= 5) [width, height] = [height, width];
-  return { width, height };
 }
 
 function sendError(reply: FastifyReply, err: HttpError) {
@@ -364,7 +305,14 @@ export async function syncRoutes(fastify: FastifyInstance, opts: SyncRoutesOptio
 
         const quota = quotaError(user.id, sha256, size);
         if (quota) throw quota;
-        const { width, height } = await inspectImage(temp, mimeType);
+        let dims: { width: number | null; height: number | null };
+        try {
+          dims = await inspectImage(temp, mimeType);
+        } catch (err) {
+          if (err instanceof InvalidImageError) throw new HttpError(415, 'Unsupported Media Type', err.message);
+          throw err;
+        }
+        const { width, height } = dims;
         // Same lock as the cleanup job: the file must not be removed between put and the owner row
         const created = await locks.with(sha256, async () => {
           await blobStore.put(sha256, temp);
