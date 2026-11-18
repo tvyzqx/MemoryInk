@@ -66,6 +66,7 @@ export function SyncStatus() {
         type="button"
         data-testid="sync-status"
         data-phase={phase}
+        data-revision={info?.remoteRevision ?? 0}
         onClick={() => setShowDetails((v) => !v)}
         style={{ background: 'none', border: 'none', color: tone, cursor: 'pointer', fontSize: '0.875rem' }}
         title={info?.message ?? label}

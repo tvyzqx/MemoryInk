@@ -89,6 +89,8 @@ export class SyncEngine {
   /** Cloud-import images that could not be loaded in this session (not retried every run) */
   private readonly unreachable = new Set<string>();
   private readonly downloading = new Set<string>();
+  /** Originals the server refused (413/415/422) in this session — synced without original */
+  private readonly rejected = new Set<string>();
 
   constructor(private readonly deps: SyncEngineDeps) {}
 
@@ -187,9 +189,9 @@ export class SyncEngine {
     try {
       const local = JSON.parse(stored.data) as BookProject;
       const { hashes, unavailable } = await this.prepareImages(local);
-      const doc = toSyncDocument(local, hashes);
+      const doc = this.withoutRejected(toSyncDocument(local, hashes));
       const json = canonicalJson(doc);
-      this.report(projectId, { unavailableImages: unavailable });
+      this.report(projectId, { unavailableImages: unavailable + this.rejectedCount(local, hashes) });
 
       if (json !== state.base) return await this.push(projectId, local, doc, json, state.base);
       return await this.pull(projectId);
@@ -205,6 +207,25 @@ export class SyncEngine {
   // ============================================
   // Images
   // ============================================
+
+  /** Drop hashes of originals the server refused (the image stays in the project, without original) */
+  private withoutRejected(doc: Record<string, unknown>): Record<string, unknown> {
+    if (this.rejected.size === 0) return doc;
+    const images = (doc.images as BookProject['images']).map((img) => {
+      if (!img.metadata.sha256 || !this.rejected.has(img.metadata.sha256)) return img;
+      const { sha256: _dropped, ...metadata } = img.metadata;
+      return { ...img, metadata };
+    });
+    return { ...doc, images };
+  }
+
+  private rejectedCount(local: BookProject, hashes: ReadonlyMap<string, string>): number {
+    if (this.rejected.size === 0) return 0;
+    return local.images.filter((img) => {
+      const sha = hashes.get(img.id) ?? img.metadata.sha256;
+      return sha !== undefined && this.rejected.has(sha);
+    }).length;
+  }
 
   /** Hashes of all images; cloud imports without local original are loaded via their URL */
   private async prepareImages(project: BookProject): Promise<{ hashes: Map<string, string>; unavailable: number }> {
@@ -264,8 +285,13 @@ export class SyncEngine {
           await db.removeOutbox(entry.id);
         } catch (err) {
           if (err instanceof BlobRejectedError) {
+            // Don't block the project: sync it without this original (missing on other devices)
             await db.removeOutbox(entry.id);
-            throw new Error(`Bild „${image.filename}“ wurde vom Server abgelehnt: ${err.message}`);
+            this.rejected.add(entry.sha256!);
+            this.report(projectId, { message: `Bild „${image.filename}“ wurde vom Server abgelehnt: ${err.message}` });
+            this.again.add(projectId); // the document has to be rebuilt without the hash
+            this.report(projectId, { pendingUploads: --pending });
+            continue;
           }
           if (err instanceof AuthRequiredError) throw err;
           await db.markOutboxFailed(entry.id, errorText(err), this.now());
@@ -300,6 +326,7 @@ export class SyncEngine {
     const synced = new Set(base ? documentHashes(JSON.parse(base) as { images?: unknown }) : []);
     let pending = await this.uploadMissing(projectId, documentHashes(doc).filter((h) => !synced.has(h)));
     if (pending > 0) return this.markPending(projectId, `${pending} Bild(er) werden noch hochgeladen`);
+    if (documentHashes(doc).some((h) => this.rejected.has(h))) return this.markPending(projectId, this.info(projectId).message ?? '');
 
     for (let attempt = 0; attempt < MAX_PUT_ATTEMPTS; attempt++) {
       const state = (await db.getSyncState(projectId))!;
@@ -310,6 +337,9 @@ export class SyncEngine {
         case 'missing_blobs':
           pending = await this.uploadMissing(projectId, [], result.missing);
           if (pending > 0) return this.markPending(projectId, `${pending} Bild(er) werden noch hochgeladen`);
+          if (result.missing.some((h) => this.rejected.has(h))) {
+            return this.markPending(projectId, this.info(projectId).message ?? '');
+          }
           continue;
         case 'id_taken':
           throw new Error('Die Projekt-ID ist auf dem Server schon vergeben. Bitte das Projekt duplizieren.');

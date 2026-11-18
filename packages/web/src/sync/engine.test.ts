@@ -7,6 +7,7 @@ import { SyncEngine, type SyncApiDeps, type SyncEngineDeps } from './engine.js';
 import { canonicalJson, copyWithNewIds, documentHashes, toSyncDocument } from './document.js';
 import type { PutRemoteResult, GetRemoteResult } from '../api/sync.js';
 import { AuthRequiredError } from '../api/client.js';
+import { BlobRejectedError } from '../api/sync.js';
 
 // ============================================
 // In-memory sync server (same rules as packages/api)
@@ -318,6 +319,24 @@ describe('SyncEngine', () => {
     // unreachable images are not fetched again in the same session
     await e.sync('p1');
     expect(fetchImage).toHaveBeenCalledTimes(2);
+  });
+
+  it('syncs the project without an original the server refuses', async () => {
+    const server = new FakeServer();
+    const good = await storeImage('p1', 'i1', 'jpeg-ok');
+    const bad = await storeImage('p1', 'i2', 'jpeg-broken');
+    await localDb.saveProject(makeProject('p1', [{ id: 'i1' }, { id: 'i2' }]));
+    const upload = server.api.uploadBlob;
+    server.api.uploadBlob = async (sha256, blob, type) => {
+      if (sha256 === bad) throw new BlobRejectedError(415, 'Die Datei ist kein lesbares Bild.');
+      return upload(sha256, blob, type);
+    };
+    const info = await engine(server).enable('p1');
+    expect(info).toMatchObject({ phase: 'idle', remoteRevision: 1, unavailableImages: 1 });
+    expect(info.message).toBeUndefined();
+    const remote = server.docs.get('p1')!.document as unknown as BookProject;
+    expect(remote.images.map((i) => i.metadata.sha256)).toEqual([good, undefined]);
+    expect(await localDb.listOutbox('p1')).toEqual([]);
   });
 
   it('reports a missing login and does not touch the base', async () => {
