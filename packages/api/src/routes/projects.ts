@@ -1,12 +1,12 @@
 import { FastifyInstance } from 'fastify';
 import * as projectService from '../services/project-service.js';
-import type { Page, Size } from '@memoryink/core';
+import { isPageColor, type Page, type Size } from '@memoryink/core';
 import { currentUser } from '../plugins/auth.js';
 import { parsePageContent } from '../services/page-content.js';
 
 export { parsePageContent };
 
-/** Validate `{ templateId?, content? }`; returns an error message or the parsed update */
+/** Validate `{ templateId?, content?, background? }`; returns an error message or the parsed update */
 export function parseCoverUpdate(body: unknown): projectService.CoverUpdate | string {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   const update: projectService.CoverUpdate = {};
@@ -18,6 +18,12 @@ export function parseCoverUpdate(body: unknown): projectService.CoverUpdate | st
     const content = parsePageContent(b.content);
     if (!content) return 'Invalid content';
     update.content = content;
+  }
+  // page colour: '#rrggbb', null (or '') = template colour again
+  if (b.background !== undefined) {
+    if (b.background === null || b.background === '') update.background = null;
+    else if (isPageColor(b.background)) update.background = b.background;
+    else return 'Invalid background';
   }
   return update;
 }
@@ -138,7 +144,7 @@ export async function projectRoutes(fastify: FastifyInstance) {
   // Update page
   fastify.patch<{
     Params: { id: string; pageId: string };
-    Body: { templateId?: string; content?: unknown[] };
+    Body: { templateId?: string; content?: unknown[]; background?: string | null };
   }>('/projects/:id/pages/:pageId', async (request, reply) => {
     const update = parseCoverUpdate(request.body);
     if (typeof update === 'string') return reply.status(400).send({ error: update });

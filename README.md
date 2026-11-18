@@ -12,12 +12,12 @@ Ein modernes Fotobuch-Erstellungstool mit automatischem Layout, Template-System 
 - **Automatische Sortierung** — Nach Datum, Format, GPS, Kamera
 - **Template-System** — Buch- und Seiten-Templates (JSON-basiert) mit visuellem Editor
 - **Auto-Layout** — chronologisch nach EXIF-Aufnahmedatum, Hoch-/Querformat passend zu den Slots, abwechslungsreiche Layouts, Cover mit Titel
-- **Visueller Editor** — maßstabsgetreu wie im Druck: Cover, Rückseite und Seiten bearbeiten, Zoom/Pan, Text inline mit eingebetteten Schriften, Drag & Drop, effektive Bildauflösung (dpi) pro Bildplatz mit Warnung unter 200 dpi bzw. unter dem Mindestwert des gewählten Druckerei-Presets (z. B. 250 dpi für „Professionelle Druckerei“), einblendbare Hilfslinien für Beschnitt und Sicherheitsabstand (Taste G), Text-Toolbar mit vertikaler Ausrichtung und Zeilenabstand, Doppelseiten-Ansicht (Taste D), Bilder per Drag & Drop zwischen Bildplätzen verschieben bzw. tauschen (auch zwischen den Seiten einer Doppelseite und mit dem Cover), Seite duplizieren, Hintergrundfarbe pro Seite (im PDF bis in den Beschnitt), Bild pro Bildplatz drehen (90°), spiegeln, Schwarzweiß/Sepia (Editor per CSS, Export mit denselben Farbmatrizen per sharp), Blättervorschau des ganzen Buchs (Taste B, Doppelseiten wie gebunden, offline), Textüberlauf rot markiert
+- **Visueller Editor** — maßstabsgetreu wie im Druck: Cover, Rückseite und Seiten bearbeiten, Zoom/Pan, Text inline mit eingebetteten Schriften, Drag & Drop, effektive Bildauflösung (dpi) pro Bildplatz mit Warnung unter 200 dpi bzw. unter dem Mindestwert des gewählten Druckerei-Presets (z. B. 250 dpi für „Professionelle Druckerei“), einblendbare Hilfslinien für Beschnitt und Sicherheitsabstand (Taste G), Text-Toolbar mit vertikaler Ausrichtung und Zeilenabstand, Doppelseiten-Ansicht (Taste D), Bilder per Drag & Drop zwischen Bildplätzen verschieben bzw. tauschen (auch zwischen den Seiten einer Doppelseite und mit dem Cover), Seite duplizieren, Hintergrundfarbe pro Seite (im PDF bis in den Beschnitt), Bild pro Bildplatz drehen (90°), spiegeln, Schwarzweiß/Sepia (Editor per CSS, Export mit denselben Farbmatrizen per sharp), Blättervorschau des ganzen Buchs (Taste B, Doppelseiten wie gebunden, offline), Textüberlauf rot markiert, Einpassung pro Bildplatz („Füllen“/„Ganz zeigen“) und Zoom-Regler in der Bildleiste, mehrere Bilder einer Seite per Shift-/Strg-Klick wählen und gemeinsam drehen, spiegeln, tönen oder einpassen (ein Rückgängig-Schritt)
 - **Druckfertiger PDF-Export** — Innenteil + Umschlag (mit Buchrücken), Beschnitt, TrimBox/BleedBox, Schnittmarken, CMYK & PDF/X-1a/X-3/X-4 via Ghostscript (X-4 ab Ghostscript 10.05), Preflight-Prüfbericht
 - **Druckerei-Presets** — Pixum, CEWE, dm, Professionelle Druckereien (Fogra39)
 - **PWA** — Offline-fähig, installierbar auf Desktop & Mobile
 - **Lokale Speicherung** — Projekte und Originalbilder in IndexedDB, „Zuletzt bearbeitet“ auf der Startseite, kein Cloud-Konto erforderlich
-- **Schriften** — Playfair Display, Lato, Open Sans, Montserrat, Roboto (selbst gehostet, im PDF eingebettet)
+- **Schriften** — Playfair Display, Lato, Open Sans, Montserrat, Roboto (selbst gehostet, im PDF als TrueType eingebettet — keine Type3-Schriften)
 
 ---
 
@@ -266,7 +266,7 @@ Buch-Templates definieren Größe, Beschnitt, Seitenfolge und Farbschema:
 
 ### Visueller Template-Editor
 
-Der eingebaute Konva-Canvas-Editor erlaubt das Erstellen eigener Seiten-Templates per Drag & Drop und JSON-Export.
+Der eingebaute Konva-Canvas-Editor erlaubt das Erstellen eigener Seiten-Templates per Drag & Drop und JSON-Export. Mehrere Plätze lassen sich per Shift-/Strg-Klick, Shift-Ziehen (Auswahlrahmen) oder Strg+A wählen und gemeinsam verschieben (Maus, Pfeiltasten: 1 %, mit Shift ein Rasterschritt), ausrichten (links/mittig/rechts/oben/mittig/unten — ein einzelner Platz an der Seite), gleichmäßig verteilen (ab 3 Plätzen) und auf die Breite/Höhe des zuerst gewählten Platzes bringen (`alignSlots`, `distributeSlots`, `matchSlotSize`, `moveSlots` in core).
 
 ---
 
@@ -291,17 +291,17 @@ POST   /projects           — Projekt erstellen { name, bookTemplateId, size, b
 GET    /projects/:id       — Projekt laden
 PATCH  /projects/:id       — Projekt aktualisieren
 DELETE /projects/:id       — Projekt löschen
-PATCH  /projects/:id/cover       — Cover: Template und/oder Inhalt ändern { templateId?, content? }
-PUT    /projects/:id/back-cover  — Rückseite anlegen bzw. ändern { templateId?, content? }
+PATCH  /projects/:id/cover       — Cover: Template, Inhalt und/oder Seitenfarbe ändern { templateId?, content?, background? }
+PUT    /projects/:id/back-cover  — Rückseite anlegen bzw. ändern { templateId?, content?, background? }
 DELETE /projects/:id/back-cover  — Rückseite entfernen
 POST   /projects/:id/pages       — Seite hinzufügen { templateId, position }
-PATCH  /projects/:id/pages/:pageId — Seite ändern { templateId?, content? }
+PATCH  /projects/:id/pages/:pageId — Seite ändern { templateId?, content?, background? }
 POST   /projects/:id/upload  — Bilder hochladen
 GET    /uploads/:filename    — Hochgeladenes Bild (nur für den Besitzer des Projekts)
 POST   /projects/:id/export  — PDF exportieren
 ```
 
-Die schreibenden Routen sind **veraltet** (Header `Deprecation: true`) und für Projekte, die über `/sync/projects` synchronisiert werden, gesperrt (409). Für solche Projekte liefert `GET /projects/:id` das gespeicherte Dokument.
+`background` ist die Seitenfarbe (`#rrggbb`, `null` = Farbe der Vorlage); sie liegt in der Spalte `pages.background` und kommt mit `GET /projects/:id` zurück. Die schreibenden Routen sind **veraltet** (Header `Deprecation: true`) und für Projekte, die über `/sync/projects` synchronisiert werden, gesperrt (409). Für solche Projekte liefert `GET /projects/:id` das gespeicherte Dokument.
 
 `GET /projects/:id` liefert `cover`, optional `backCover` und `pages` (nur Innenseiten; `pageCount` in der Liste zählt ebenfalls nur Innenseiten). Beim Template-Wechsel bleibt der Inhalt erhalten (wie im Editor). Template-IDs (`[A-Za-z0-9_-]`, max. 80) und Slot-Inhalte werden geprüft, ungültige Eingaben ergeben HTTP 400.
 
@@ -370,7 +370,7 @@ Der Export (`packages/pdf-exporter`) erzeugt pro Buch bis zu drei Dateien:
 
 1. **Layout:** Slots werden in mm umgerechnet. Bilder, die an den Seitenrand stoßen, werden automatisch in den Beschnitt verlängert. Texte bleiben immer im Endformat.
 2. **Bilder:** EXIF-Drehung, Drehung/Spiegelung des Bildplatzes, Zuschnitt exakt wie im Editor (Zoom/Pan), Schwarzweiß/Sepia mit den Matrizen von CSS `grayscale(1)`/`sepia(1)`, Umrechnung nach sRGB (z. B. Display-P3 vom iPhone) und Verkleinerung auf die Ziel-Auflösung, ohne Hochrechnen (sharp).
-3. **Rendering:** Chromium (Puppeteer) erzeugt das PDF, danach werden auf jeder Seite **TrimBox** und **BleedBox** gesetzt (pdf-lib).
+3. **Rendering:** Chromium (Puppeteer) erzeugt das PDF, danach werden auf jeder Seite **TrimBox** und **BleedBox** gesetzt (pdf-lib). **Schriften:** Chromium bettet Webfonts als Type3-Schriften ein (manche Preflights warnen), über fontconfig gefundene Schriften dagegen als TrueType (CIDFontType2 mit `FontFile2`). Deshalb werden die @fontsource-Dateien beim Start des Browsers als TTF mit eindeutigem Namen in ein eigenes Verzeichnis geschrieben (`memoryink-fonts-<hash>` im Temp-Verzeichnis, Chromium bekommt `FONTCONFIG_FILE`) und im CSS zuerst per `local()` geladen; die eingebettete woff2-Datei bleibt Ersatz (z. B. ohne fontconfig unter macOS). Im PDF heißen die Schriften z. B. `Lato-Regular-latin` bzw. `Lato-Regular-latin-ext` (eine Schrift je Zeichensatz-Teil).
 4. **Farbe (optional):** Neutrale Text- und Vektorfarben (Schwarz, Grau) werden vorher in Graustufen umgeschrieben, damit sie nur mit Schwarz (K) gedruckt werden statt als Vierfarbschwarz (`neutral-gray.ts`). Ghostscript wandelt alles nach CMYK um, mit dem Ausgabeprofil als OutputIntent → **PDF/X-1a:2001/2003** oder **PDF/X-3:2002** (PDF 1.3, Transparenzen reduziert, Schriften eingebettet) oder **PDF/X-4** (PDF 1.6, Transparenz bleibt erhalten; nur mit Ghostscript ≥ 10.05, sonst Fallback auf PDF/X-3 mit Hinweis im Bericht).
 5. **Preflight:** effektive Bildauflösung, leere Bildplätze, Text zu nah am Rand bzw. am Bund (Werte siehe „Druckerei-Presets“), leere Textplätze (Hinweis), Schrift unter 6 pt, mehrfach verwendete Bilder (auch dieselbe Datei zweimal importiert, per SHA-256), ungerade Seitenzahl bzw. Seitenzahl gemäß Druckerei, fehlende Vorlagen, Rückentext. Die Prüfungen ohne Rendern stehen in `preflightProject` (core) und laufen auch live im Export-Schritt (Klick auf einen Eintrag öffnet die Seite im Editor). **Textüberlauf** wird beim Rendern in Chromium gemessen (`TEXT_OVERFLOW`) und im Editor live rot umrandet.
 

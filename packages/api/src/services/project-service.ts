@@ -241,10 +241,10 @@ export function addPage(projectId: string, templateId: string, position: number)
   return { id, templateId, content: [] };
 }
 
-export function updatePage(projectId: string, pageId: string, updates: { templateId?: string; content?: Page['content'] }): Page | null {
+/** SET clauses for template, content and page colour (null removes the colour) */
+function pageUpdateFields(updates: CoverUpdate): { fields: string[]; values: unknown[] } {
   const fields: string[] = [];
   const values: unknown[] = [];
-
   if (updates.templateId !== undefined) {
     fields.push('template_id = ?');
     values.push(updates.templateId);
@@ -253,6 +253,15 @@ export function updatePage(projectId: string, pageId: string, updates: { templat
     fields.push('content = ?');
     values.push(JSON.stringify(updates.content));
   }
+  if (updates.background !== undefined) {
+    fields.push('background = ?');
+    values.push(updates.background);
+  }
+  return { fields, values };
+}
+
+export function updatePage(projectId: string, pageId: string, updates: CoverUpdate): Page | null {
+  const { fields, values } = pageUpdateFields(updates);
 
   if (fields.length === 0) return null;
 
@@ -275,13 +284,15 @@ export type CoverSide = 'cover' | 'backCover';
 export interface CoverUpdate {
   templateId?: string;
   content?: Page['content'];
+  /** Page colour `#rrggbb`; null removes it (template colour again) */
+  background?: string | null;
 }
 
-function insertCoverPage(projectId: string, kind: number, templateId: string, content: Page['content']): void {
+function insertCoverPage(projectId: string, kind: number, templateId: string, content: Page['content'], background: string | null = null): void {
   db.prepare(`
-    INSERT INTO pages (id, project_id, template_id, position, is_cover, content)
-    VALUES (?, ?, ?, 0, ?, ?)
-  `).run(nanoid(), projectId, templateId, kind, JSON.stringify(content));
+    INSERT INTO pages (id, project_id, template_id, position, is_cover, content, background)
+    VALUES (?, ?, ?, 0, ?, ?, ?)
+  `).run(nanoid(), projectId, templateId, kind, JSON.stringify(content), background);
 }
 
 function getCoverRow(projectId: string, kind: number): PageRow | undefined {
@@ -308,18 +319,9 @@ const updateCoverTx = db.transaction((projectId: string, side: CoverSide, update
   const existing = getCoverRow(projectId, kind);
   if (!existing) {
     const fallback = side === 'cover' ? DEFAULT_COVER_TEMPLATE : DEFAULT_BACK_COVER_TEMPLATE;
-    insertCoverPage(projectId, kind, updates.templateId ?? fallback, updates.content ?? []);
+    insertCoverPage(projectId, kind, updates.templateId ?? fallback, updates.content ?? [], updates.background ?? null);
   } else {
-    const fields: string[] = [];
-    const values: unknown[] = [];
-    if (updates.templateId !== undefined) {
-      fields.push('template_id = ?');
-      values.push(updates.templateId);
-    }
-    if (updates.content !== undefined) {
-      fields.push('content = ?');
-      values.push(JSON.stringify(updates.content));
-    }
+    const { fields, values } = pageUpdateFields(updates);
     if (fields.length > 0) {
       db.prepare(`UPDATE pages SET ${fields.join(', ')} WHERE id = ?`).run(...values, existing.id);
     }
@@ -468,6 +470,8 @@ interface PageRow {
   position: number;
   is_cover: number;
   content: string;
+  /** Column added later (NULL: template colour) */
+  background?: string | null;
 }
 
 interface ImageRow {
@@ -492,6 +496,7 @@ function mapPage(row: PageRow): Page {
     id: row.id,
     templateId: row.template_id,
     content: JSON.parse(row.content),
+    ...(row.background ? { background: row.background } : {}),
   };
 }
 

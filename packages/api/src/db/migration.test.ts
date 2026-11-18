@@ -17,6 +17,11 @@ legacy.exec(`
   INSERT INTO projects (id, name, book_template_id, size_width, size_height, created_at, updated_at)
   VALUES ('old1', 'Altes Projekt', 'classic', 210, 210, '2025-01-01', '2025-01-01'),
          ('old2', 'Noch eins', 'classic', 210, 210, '2025-01-02', '2025-01-02');
+  CREATE TABLE pages (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, template_id TEXT NOT NULL, position INTEGER NOT NULL,
+    is_cover INTEGER NOT NULL DEFAULT 0, content TEXT NOT NULL DEFAULT '[]'
+  );
+  INSERT INTO pages (id, project_id, template_id, position, is_cover) VALUES ('pg1', 'old1', 'full-bleed', 0, 0);
 `);
 legacy.close();
 
@@ -44,6 +49,14 @@ describe('migration of pre-auth databases', () => {
     expect(addColumnIfMissing('projects', 'owner_id', 'TEXT')).toBe(false);
     expect(owners()).toEqual({ old1: null, old2: null });
     expect(projectService.getProject('old1')?.name).toBe('Altes Projekt');
+  });
+
+  it('adds pages.background (page colour) without touching existing pages', () => {
+    const cols = (db.prepare('PRAGMA table_info(pages)').all() as Array<{ name: string }>).map((c) => c.name);
+    expect(cols).toContain('background');
+    const page = projectService.getProject('old1')!.pages[0]!;
+    expect(page).toEqual({ id: 'pg1', templateId: 'full-bleed', content: [] });
+    expect(projectService.updatePage('old1', 'pg1', { background: '#abcdef' })?.background).toBe('#abcdef');
   });
 
   it('adds revision, deleted_at and project_documents for the document sync (stage 3)', () => {

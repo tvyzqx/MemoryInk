@@ -96,6 +96,8 @@ export function addColumnIfMissing(table: string, column: string, definition: st
 
 // Projects created before stage 1 have no owner (NULL) — see claimLegacyProjects()
 addColumnIfMissing('projects', 'owner_id', 'TEXT REFERENCES users(id)');
+// Page colour (`Page.background`, #rrggbb) of projects edited through the fine-grained page API
+addColumnIfMissing('pages', 'background', 'TEXT');
 db.exec('CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(owner_id)');
 
 // ============================================

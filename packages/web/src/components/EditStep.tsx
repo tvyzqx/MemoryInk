@@ -29,6 +29,7 @@ export function EditStep() {
   const setShowSpreads = useAppStore((s) => s.setShowSpreads);
   const setPageBackground = useAppStore((s) => s.setPageBackground);
   const bookPreviewOpen = useAppStore((s) => s.bookPreviewOpen);
+  const extraSlotIds = useAppStore((s) => s.extraSlotIds);
   const setBookPreviewOpen = useAppStore((s) => s.setBookPreviewOpen);
 
   if (!project) return null;
@@ -48,6 +49,12 @@ export function EditStep() {
   const activeImageContent = activeSlotId
     ? (currentPage.content.find((c) => c.slotId === activeSlotId && c.type === 'image') as ImageSlotContent | undefined)
     : undefined;
+  // further image slots of a multiple selection (Shift/Ctrl-click) — edited together
+  const otherImages = extraSlotIds.flatMap((id) => {
+    const slot = template.slots.find((s) => s.id === id && s.type === 'image');
+    const content = currentPage.content.find((c) => c.slotId === id && c.type === 'image') as ImageSlotContent | undefined;
+    return slot && content?.imageId ? [{ slotId: id, content, slotFit: slot.imageFit }] : [];
+  });
 
   const spread = showSpreads ? spreadFor(selectedPageIndex, project.pages.length) : null;
   const portrait = project.size.height > project.size.width;
@@ -166,7 +173,13 @@ export function EditStep() {
           />
         )}
         {activeSlot?.type === 'image' && activeImageContent?.imageId && (
-          <ImageToolbar pageIndex={pageIndex} slotId={activeSlot.id} content={activeImageContent} />
+          <ImageToolbar
+            pageIndex={pageIndex}
+            slotId={activeSlot.id}
+            content={activeImageContent}
+            slotFit={activeSlot.imageFit}
+            others={otherImages}
+          />
         )}
       </div>
 

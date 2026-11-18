@@ -75,9 +75,10 @@ export function useKeyboardShortcuts() {
           e.preventDefault();
           const pageIndex = selectionToPageIndex(state.selectedPageIndex);
           const page = getPageAt(state.project, pageIndex);
-          const content = page?.content.find((c) => c.slotId === state.activeSlotId);
-          if (content?.type === 'image') {
-            state.setSlotImage(pageIndex, state.activeSlotId, '');
+          // the active slot and a multiple selection (Shift/Ctrl-click)
+          for (const slotId of [state.activeSlotId, ...state.extraSlotIds]) {
+            const content = page?.content.find((c) => c.slotId === slotId);
+            if (content?.type === 'image') state.setSlotImage(pageIndex, slotId, '');
           }
           state.setActiveSlotId(null);
           return;

@@ -72,6 +72,7 @@ export function TemplateStep() {
         : null,
       selectedPageIndex: 0,
       activeSlotId: null,
+      extraSlotIds: [],
     }));
 
     setStep('edit');

@@ -106,4 +106,132 @@ test.describe('Editor-Ausbau', () => {
     await page.getByTestId('image-edits-reset').click();
     await expect(reopened).not.toHaveAttribute('style', /rotate/);
   });
+
+  test('Einpassung per Auswahl und Zoom-Regler', async ({ page }) => {
+    const { slots } = await pageWithTwoImages(page, tmpDir);
+    await slots.nth(0).click();
+    const toolbar = page.getByTestId('image-toolbar');
+    const img = slots.nth(0).getByTestId('slot-image');
+    await expect(toolbar.getByTestId('image-fit')).toHaveValue('cover');
+
+    // zoom slider = mouse wheel: scales the image box, the dpi badge follows
+    const zoom = toolbar.getByTestId('image-zoom');
+    await zoom.fill('200');
+    await expect(toolbar.getByTestId('image-zoom-value')).toHaveText('200 %');
+    await expect(img.locator('..')).toHaveAttribute('style', /scale\(2\)/);
+    await expect(slots.nth(0).locator('.slot-zoom-level')).toHaveText('200%');
+
+    // "Ganz zeigen": contain, zoom has no effect (like the export)
+    await toolbar.getByTestId('image-fit').selectOption('contain');
+    await expect(img).toHaveCSS('object-fit', 'contain');
+    await expect(zoom).toBeDisabled();
+    await expect(img.locator('..')).not.toHaveAttribute('style', /scale\(/);
+
+    await page.keyboard.press('Control+z');
+    await expect(img).toHaveCSS('object-fit', 'cover');
+  });
+
+  test('Mehrere Bilder mit Shift-Klick wählen und gemeinsam bearbeiten', async ({ page }) => {
+    const { slots } = await pageWithTwoImages(page, tmpDir);
+    const toolbar = page.getByTestId('image-toolbar');
+    await slots.nth(0).click();
+    const height = (await page.locator('.text-toolbar-slot').boundingBox())!.height;
+    await slots.nth(1).click({ modifiers: ['Shift'] });
+    await expect(page.getByTestId('image-toolbar-count')).toHaveText('2 Bilder');
+    await expect(slots.nth(1)).toHaveClass(/slot-multi/);
+    // the toolbar keeps its height (no shifting page)
+    expect((await page.locator('.text-toolbar-slot').boundingBox())!.height).toBe(height);
+    await expect(toolbar.getByTestId('image-zoom')).toBeDisabled();
+
+    await toolbar.getByTestId('image-filter').selectOption('grayscale');
+    await toolbar.getByTestId('image-rotate-right').click();
+    for (const i of [0, 1]) {
+      const img = slots.nth(i).getByTestId('slot-image');
+      await expect(img.locator('..')).toHaveAttribute('style', /filter: grayscale\(1\)/);
+      await expect(img).toHaveAttribute('style', /rotate\(90deg\)/);
+    }
+
+    // one undo step per action for both images
+    await page.keyboard.press('Control+z');
+    for (const i of [0, 1]) await expect(slots.nth(i).getByTestId('slot-image')).not.toHaveAttribute('style', /rotate/);
+    await expect(slots.nth(1).getByTestId('slot-image').locator('..')).toHaveAttribute('style', /grayscale/);
+
+    // plain click: single selection again
+    await slots.nth(1).click();
+    await expect(page.getByTestId('image-toolbar-count')).toHaveCount(0);
+    await expect(slots.nth(0)).not.toHaveClass(/slot-multi|slot-active/);
+  });
+
+  test('Vorlagen-Editor: mehrere Plätze wählen, ausrichten, verteilen, gleich groß', async ({ page }) => {
+    await goToEditStep(page, tmpDir, 1);
+    await page.getByRole('button', { name: '← Template ändern' }).click();
+    await page.getByRole('button', { name: '+ Eigenes Template' }).click();
+    await expect(page.getByRole('heading', { name: 'Template-Editor' })).toBeVisible();
+
+    const canvas = page.locator('.konvajs-content canvas').first();
+    const box = (await canvas.boundingBox())!;
+    // canvas 560 × 420 px = 100 × 100 %
+    const at = (xPct: number, yPct: number) => ({ x: box.x + (xPct / 100) * box.width, y: box.y + (yPct / 100) * box.height });
+    const draw = async (x1: number, y1: number, x2: number, y2: number) => {
+      const a = at(x1, y1);
+      const b = at(x2, y2);
+      await page.mouse.move(a.x, a.y);
+      await page.mouse.down();
+      await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 3 });
+      await page.mouse.move(b.x, b.y, { steps: 3 });
+      await page.mouse.up();
+    };
+    await draw(5, 10, 25, 30); // 5/10, 20 × 20
+    await draw(35, 20, 50, 50); // 35/20, 15 × 30
+    await draw(70, 40, 90, 60); // 70/40, 20 × 20
+    await expect(page.getByText('3 Slots')).toBeVisible();
+
+    const slotsJson = async () => {
+      await page.getByRole('button', { name: 'Als JSON exportieren' }).click();
+      const json = JSON.parse((await page.locator('pre').textContent())!);
+      await page.getByRole('button', { name: 'Schließen' }).click();
+      return json.slots as { x: number; y: number; width: number; height: number }[];
+    };
+
+    // Ctrl+A selects all (focus on the editor, not in a text field)
+    await canvas.click({ position: { x: 5, y: box.height - 5 } });
+    await page.keyboard.press('Control+a');
+    const panel = page.getByTestId('template-align-panel');
+    await expect(panel).toContainText('3 Plätze');
+
+    await panel.getByTestId('align-top').click();
+    expect((await slotsJson()).map((s) => s.y)).toEqual([10, 10, 10]);
+
+    await panel.getByTestId('distribute-horizontal').click();
+    // span 5–90, widths 55 → gap 15: 5, 40, 70 (outer slots stay)
+    expect((await slotsJson()).map((s) => s.x)).toEqual([5, 40, 70]);
+
+    // same size as the first selected (Ctrl+A: drawing order)
+    await panel.getByTestId('match-both').click();
+    expect((await slotsJson()).map((s) => [s.width, s.height])).toEqual([[20, 20], [20, 20], [20, 20]]);
+
+    // arrow keys move the selection together (1 %), Shift: one grid step
+    // (the closed JSON dialog took the focus with it — click into the editor again)
+    await panel.locator('.section-title').first().click();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Shift+ArrowRight');
+    const moved = await slotsJson();
+    expect(moved.map((s) => [s.x, s.y])).toEqual([[10, 11], [45, 11], [75, 11]]);
+
+    // Shift-drag on the background: rubber band selection
+    await panel.locator('.section-title').first().click();
+    await page.keyboard.press('Escape');
+    await expect(panel).toHaveCount(0);
+    const a = at(1, 1);
+    const b = at(50, 50);
+    await page.keyboard.down('Shift');
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.up('Shift');
+    await expect(panel).toContainText('2 Plätze');
+    await page.getByRole('button', { name: '2 Ausgewählte löschen' }).click();
+    await expect(page.getByText('1 Slot', { exact: true })).toBeVisible();
+  });
 });

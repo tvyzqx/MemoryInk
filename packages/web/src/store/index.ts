@@ -14,7 +14,7 @@ import type {
   ImageSlotContent,
 } from '@memoryink/core';
 
-export type ImageEdits = Partial<Pick<ImageSlotContent, 'rotation' | 'flipX' | 'filter'>>;
+export type ImageEdits = Partial<Pick<ImageSlotContent, 'rotation' | 'flipX' | 'filter' | 'fit'>>;
 import {
   generateId,
   DEFAULT_EXPORT_SETTINGS,
@@ -22,6 +22,7 @@ import {
   allPages,
   getPageAt,
   IMAGE_FILTERS,
+  IMAGE_FITS,
   IMAGE_ROTATIONS,
   isPageColor,
   setPageAt,
@@ -184,11 +185,18 @@ export interface AppState {
   setSlotZoomPan: (pageIndex: number, slotId: string, zoom: number, panX: number, panY: number) => void;
   /** Rotation, mirroring and colour filter of an image slot (0 / false / undefined remove the field) */
   setSlotImageEdits: (pageIndex: number, slotId: string, edits: ImageEdits) => void;
+  /** Image edits for several slots of one page at once (one undo step) */
+  setSlotsImageEdits: (pageIndex: number, changes: { slotId: string; edits: ImageEdits }[]) => void;
   setSlotTextStyle: (pageIndex: number, slotId: string, style: Partial<TextStyle>) => void;
 
   // Active slot (for zoom/pan and text editing)
   activeSlotId: string | null;
+  /** Selects one slot (or none) and ends a multiple selection */
   setActiveSlotId: (slotId: string | null) => void;
+  /** Further selected slots of the current page (Shift/Ctrl-click), besides activeSlotId */
+  extraSlotIds: string[];
+  /** Shift/Ctrl-click: add a slot to the selection or remove it */
+  toggleSlotSelection: (slotId: string) => void;
 
   // Editor view options (persisted in localStorage, not part of the project)
   /** Show safety margin and bleed guides */
@@ -259,6 +267,29 @@ function writeViewOption(key: string, value: unknown): void {
 // ============================================
 // Store Implementation
 // ============================================
+
+/** Apply rotation/mirror/filter/fit changes (0, false and undefined remove the field) */
+function applyImageEdits(current: ImageSlotContent, edits: ImageEdits): ImageSlotContent {
+  const next: ImageSlotContent = { ...current };
+  if ('rotation' in edits) {
+    if (edits.rotation && IMAGE_ROTATIONS.includes(edits.rotation)) next.rotation = edits.rotation;
+    else delete next.rotation;
+  }
+  if ('flipX' in edits) {
+    if (edits.flipX) next.flipX = true;
+    else delete next.flipX;
+  }
+  if ('filter' in edits) {
+    if (edits.filter && IMAGE_FILTERS.includes(edits.filter)) next.filter = edits.filter;
+    else delete next.filter;
+  }
+  if ('fit' in edits) {
+    // undefined = fit of the template slot
+    if (edits.fit && IMAGE_FITS.includes(edits.fit)) next.fit = edits.fit;
+    else delete next.fit;
+  }
+  return next;
+}
 
 export const useAppStore = create<AppState>()(
   subscribeWithSelector((set, get) => ({
@@ -461,7 +492,9 @@ export const useAppStore = create<AppState>()(
 
     // Page editing
     selectedPageIndex: 0,
-    setSelectedPageIndex: (index) => set({ selectedPageIndex: index }),
+    // a multiple selection belongs to one page
+    setSelectedPageIndex: (index) =>
+      set((state) => (state.selectedPageIndex === index ? { selectedPageIndex: index } : { selectedPageIndex: index, extraSlotIds: [] })),
 
     changePageTemplate: (pageIndex, templateId) =>
       set((state) => {
@@ -542,6 +575,7 @@ export const useAppStore = create<AppState>()(
           // selection values are 1-based for content pages
           selectedPageIndex: index + 2,
           activeSlotId: null,
+          extraSlotIds: [],
         };
       }),
 
@@ -661,7 +695,20 @@ export const useAppStore = create<AppState>()(
 
     // Active slot
     activeSlotId: null,
-    setActiveSlotId: (slotId) => set({ activeSlotId: slotId }),
+    extraSlotIds: [],
+    setActiveSlotId: (slotId) => set({ activeSlotId: slotId, extraSlotIds: [] }),
+    toggleSlotSelection: (slotId) =>
+      set((state) => {
+        if (!state.activeSlotId) return { activeSlotId: slotId, extraSlotIds: [] };
+        if (state.activeSlotId === slotId) {
+          // the next selected slot becomes the active one
+          const [next = null, ...rest] = state.extraSlotIds;
+          return { activeSlotId: next, extraSlotIds: rest };
+        }
+        return state.extraSlotIds.includes(slotId)
+          ? { extraSlotIds: state.extraSlotIds.filter((id) => id !== slotId) }
+          : { extraSlotIds: [...state.extraSlotIds, slotId] };
+      }),
 
     showGuides: readViewOption('showGuides', false),
     setShowGuides: (show) => {
@@ -690,28 +737,25 @@ export const useAppStore = create<AppState>()(
         };
       }),
 
-    setSlotImageEdits: (pageIndex, slotId, edits) =>
+    setSlotImageEdits: (pageIndex, slotId, edits) => get().setSlotsImageEdits(pageIndex, [{ slotId, edits }]),
+
+    setSlotsImageEdits: (pageIndex, changes) =>
       set((state) => {
         if (!state.project) return state;
         const page = getPageAt(state.project, pageIndex);
-        const current = page?.content.find((c) => c.slotId === slotId);
-        if (!page || current?.type !== 'image') return state;
-        const next: ImageSlotContent = { ...current };
-        if ('rotation' in edits) {
-          if (edits.rotation && IMAGE_ROTATIONS.includes(edits.rotation)) next.rotation = edits.rotation;
-          else delete next.rotation;
-        }
-        if ('flipX' in edits) {
-          if (edits.flipX) next.flipX = true;
-          else delete next.flipX;
-        }
-        if ('filter' in edits) {
-          if (edits.filter && IMAGE_FILTERS.includes(edits.filter)) next.filter = edits.filter;
-          else delete next.filter;
-        }
-        if (JSON.stringify(next) === JSON.stringify(current)) return state;
+        if (!page) return state;
+        let changed = false;
+        const content = page.content.map((c) => {
+          const change = changes.find((ch) => ch.slotId === c.slotId);
+          if (!change || c.type !== 'image') return c;
+          const next = applyImageEdits(c, change.edits);
+          if (JSON.stringify(next) === JSON.stringify(c)) return c;
+          changed = true;
+          return next;
+        });
+        if (!changed) return state;
+        // one undo step for all slots
         pushHistory(state.project);
-        const content = page.content.map((c) => (c === current ? next : c));
         return { project: { ...setPageAt(state.project, pageIndex, { ...page, content }), updatedAt: new Date() } };
       }),
 

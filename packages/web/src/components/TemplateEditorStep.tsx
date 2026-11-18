@@ -2,8 +2,8 @@ import { useState, useRef, useCallback } from 'react';
 import { Stage, Layer, Rect, Transformer, Text as KonvaText } from 'react-konva';
 import type Konva from 'konva';
 import { useAppStore } from '../store';
-import type { PageTemplate, SlotDefinition, SlotType, ImageFit } from '@memoryink/core';
-import { generateId } from '@memoryink/core';
+import type { PageTemplate, SlotDefinition, SlotType, ImageFit, SlotAlignment, SlotSizeMatch } from '@memoryink/core';
+import { alignSlots, distributeSlots, generateId, matchSlotSize, moveSlots, slotsInRect } from '@memoryink/core';
 import { TemplateShare } from './TemplateShare';
 
 // ============================================
@@ -18,7 +18,8 @@ interface EditorState {
   name: string;
   category: string;
   slots: EditorSlot[];
-  selectedId: string | null;
+  /** Selected slots in selection order — the first one is the reference for "same size" */
+  selectedIds: string[];
   gridSize: number;
   snapToGrid: boolean;
   showGrid: boolean;
@@ -60,6 +61,25 @@ const SLOT_STROKE: Record<SlotType, string> = {
 };
 
 // ============================================
+// Alignment buttons
+// ============================================
+
+const icon = (d: string) => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <path d={d} stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+  </svg>
+);
+
+const ALIGN_BUTTONS: { value: SlotAlignment; title: string; icon: React.ReactElement }[] = [
+  { value: 'left', title: 'Links ausrichten', icon: icon('M2 1v14M4 4h9M4 11h5') },
+  { value: 'hcenter', title: 'Waagerecht zentrieren', icon: icon('M8 1v14M3 4h10M5 11h6') },
+  { value: 'right', title: 'Rechts ausrichten', icon: icon('M14 1v14M3 4h9M7 11h5') },
+  { value: 'top', title: 'Oben ausrichten', icon: icon('M1 2h14M4 4v9M11 4v5') },
+  { value: 'vcenter', title: 'Senkrecht zentrieren', icon: icon('M1 8h14M4 3v10M11 5v6') },
+  { value: 'bottom', title: 'Unten ausrichten', icon: icon('M1 14h14M4 3v9M11 7v5') },
+];
+
+// ============================================
 // Component
 // ============================================
 
@@ -70,7 +90,7 @@ export function TemplateEditorStep() {
     name: 'Mein Template',
     category: 'custom',
     slots: [],
-    selectedId: null,
+    selectedIds: [],
     gridSize: 5,
     snapToGrid: true,
     showGrid: true,
@@ -80,6 +100,8 @@ export function TemplateEditorStep() {
   const [isDrawing, setIsDrawing] = useState(false);
   const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null);
   const [drawRect, setDrawRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  /** Shift-drag on the background: rubber band selection instead of a new slot */
+  const [selecting, setSelecting] = useState<{ additive: boolean } | null>(null);
   const [exportJson, setExportJson] = useState<string | null>(null);
 
   const transformerRef = useRef<Konva.Transformer>(null);
@@ -87,9 +109,25 @@ export function TemplateEditorStep() {
 
   // ── Selected slot ───────────────────────────────────────────────────────
 
-  const selectedSlot = state.selectedId
-    ? state.slots.find((s) => s.id === state.selectedId) ?? null
+  const selectedSlot = state.selectedIds.length === 1
+    ? state.slots.find((s) => s.id === state.selectedIds[0]) ?? null
     : null;
+  const selectionCount = state.selectedIds.length;
+
+  /** Click on a slot: select it alone, or toggle it with Shift/Ctrl/Cmd */
+  const selectSlot = useCallback((id: string, additive: boolean) => {
+    setState((s) => {
+      if (!additive) return s.selectedIds.length === 1 && s.selectedIds[0] === id ? s : { ...s, selectedIds: [id] };
+      return s.selectedIds.includes(id)
+        ? { ...s, selectedIds: s.selectedIds.filter((x) => x !== id) }
+        : { ...s, selectedIds: [...s.selectedIds, id] };
+    });
+  }, []);
+
+  const updateSelected = useCallback(
+    (fn: (slots: EditorSlot[], ids: string[]) => EditorSlot[]) => setState((s) => ({ ...s, slots: fn(s.slots, s.selectedIds) })),
+    [],
+  );
 
   // ── Drawing new slot ────────────────────────────────────────────────────
 
@@ -98,8 +136,18 @@ export function TemplateEditorStep() {
       // Only start drawing if clicking on the background
       if (e.target !== e.target.getStage() && e.target.name() !== 'background') return;
 
-      setState((s) => ({ ...s, selectedId: null }));
       const pos = e.target.getStage()!.getPointerPosition()!;
+      const additive = e.evt.shiftKey || e.evt.ctrlKey || e.evt.metaKey;
+      if (additive) {
+        // rubber band selection (the rectangle is not snapped)
+        const x = canvasToPct(pos.x, CANVAS_W);
+        const y = canvasToPct(pos.y, CANVAS_H);
+        setDrawStart({ x, y });
+        setDrawRect({ x, y, w: 0, h: 0 });
+        setSelecting({ additive: true });
+        return;
+      }
+      setState((s) => (s.selectedIds.length === 0 ? s : { ...s, selectedIds: [] }));
       const x = state.snapToGrid ? snap(canvasToPct(pos.x, CANVAS_W), state.gridSize) : canvasToPct(pos.x, CANVAS_W);
       const y = state.snapToGrid ? snap(canvasToPct(pos.y, CANVAS_H), state.gridSize) : canvasToPct(pos.y, CANVAS_H);
       setDrawStart({ x, y });
@@ -110,7 +158,7 @@ export function TemplateEditorStep() {
 
   const handleStageMouseMove = useCallback(
     (e: Konva.KonvaEventObject<MouseEvent>) => {
-      if (!isDrawing || !drawStart) return;
+      if ((!isDrawing && !selecting) || !drawStart) return;
       const pos = e.target.getStage()!.getPointerPosition()!;
       const curX = canvasToPct(pos.x, CANVAS_W);
       const curY = canvasToPct(pos.y, CANVAS_H);
@@ -121,10 +169,22 @@ export function TemplateEditorStep() {
         h: Math.abs(curY - drawStart.y),
       });
     },
-    [isDrawing, drawStart]
+    [isDrawing, selecting, drawStart]
   );
 
   const handleStageMouseUp = useCallback(() => {
+    if (selecting) {
+      const rect = drawRect;
+      setSelecting(null);
+      setDrawStart(null);
+      setDrawRect(null);
+      if (!rect) return;
+      setState((s) => {
+        const hit = slotsInRect(s.slots, { x: rect.x, y: rect.y, width: rect.w, height: rect.h });
+        return { ...s, selectedIds: [...s.selectedIds, ...hit.filter((id) => !s.selectedIds.includes(id))] };
+      });
+      return;
+    }
     if (!isDrawing || !drawRect || drawRect.w < 2 || drawRect.h < 2) {
       setIsDrawing(false);
       setDrawStart(null);
@@ -146,14 +206,21 @@ export function TemplateEditorStep() {
     setState((s) => ({
       ...s,
       slots: [...s.slots, newSlot],
-      selectedId: newSlot.id,
+      selectedIds: [newSlot.id],
     }));
     setIsDrawing(false);
     setDrawStart(null);
     setDrawRect(null);
-  }, [isDrawing, drawRect, newSlotType, state.gridSize, state.snapToGrid]);
+  }, [isDrawing, selecting, drawRect, newSlotType, state.gridSize, state.snapToGrid]);
 
-  // ── Slot drag end ────────────────────────────────────────────────────────
+  // ── Slot drag ──────────────────────────────────────────────────────────
+  // Dragging a selected slot moves the whole selection: the Konva Transformer
+  // moves its other nodes along and each of them gets its own dragend.
+
+  const handleSlotDragStart = useCallback((id: string) => {
+    // a slot outside the selection is dragged alone
+    setState((s) => (s.selectedIds.includes(id) ? s : { ...s, selectedIds: [id] }));
+  }, []);
 
   const handleSlotDragEnd = useCallback(
     (id: string, e: Konva.KonvaEventObject<DragEvent>) => {
@@ -209,13 +276,13 @@ export function TemplateEditorStep() {
   // ── Delete selected slot ─────────────────────────────────────────────────
 
   const deleteSelected = useCallback(() => {
-    if (!state.selectedId) return;
+    if (state.selectedIds.length === 0) return;
     setState((s) => ({
       ...s,
-      slots: s.slots.filter((sl) => sl.id !== s.selectedId),
-      selectedId: null,
+      slots: s.slots.filter((sl) => !s.selectedIds.includes(sl.id)),
+      selectedIds: [],
     }));
-  }, [state.selectedId]);
+  }, [state.selectedIds]);
 
   // ── Export as JSON ──────────────────────────────────────────────────────
 
@@ -242,14 +309,35 @@ export function TemplateEditorStep() {
     URL.revokeObjectURL(url);
   }, [exportJson, state.name]);
 
-  // ── Keyboard shortcut (Delete) ────────────────────────────────────────────
+  // ── Keyboard: Delete, Ctrl+A, Escape, arrow keys ─────────────────────────
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if (e.key === 'Delete' || e.key === 'Backspace') deleteSelected();
+      // typing in the name, category or property fields must not touch the slots
+      const target = e.target as HTMLElement;
+      if (target.closest('input, select, textarea')) return;
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        deleteSelected();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setState((s) => ({ ...s, selectedIds: s.slots.map((sl) => sl.id) }));
+      } else if (e.key === 'Escape') {
+        setState((s) => ({ ...s, selectedIds: [] }));
+      } else if (e.key.startsWith('Arrow') && state.selectedIds.length > 0) {
+        e.preventDefault();
+        // 1 % per key, with Shift one grid step
+        const step = e.shiftKey ? state.gridSize : 1;
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        updateSelected((slots, ids) => moveSlots(slots, ids, dx, dy));
+      }
     },
-    [deleteSelected]
+    [deleteSelected, updateSelected, state.selectedIds.length, state.gridSize]
   );
+
+  const align = (alignment: SlotAlignment) => updateSelected((slots, ids) => alignSlots(slots, ids, alignment));
+  const matchSize = (match: SlotSizeMatch) => updateSelected((slots, ids) => matchSlotSize(slots, ids, match));
 
   // ── Grid lines ───────────────────────────────────────────────────────────
 
@@ -310,7 +398,7 @@ export function TemplateEditorStep() {
         <h2 style={{ margin: 0 }}>Template-Editor</h2>
         <div style={{ flex: 1 }} />
         <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
-          Auf Canvas ziehen um neuen Slot zu erstellen · Entf zum Löschen
+          Auf Canvas ziehen: neuer Slot · Shift-Klick/Shift-Ziehen: mehrere wählen · Pfeiltasten: verschieben · Entf: löschen
         </span>
       </div>
 
@@ -408,15 +496,15 @@ export function TemplateEditorStep() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-xs)', marginTop: 'auto' }}>
             <button
               className="btn btn-secondary"
-              disabled={!state.selectedId}
+              disabled={selectionCount === 0}
               onClick={deleteSelected}
             >
-              Ausgewählten löschen
+              {selectionCount > 1 ? `${selectionCount} Ausgewählte löschen` : 'Ausgewählten löschen'}
             </button>
             <button
               className="btn btn-secondary"
               disabled={state.slots.length === 0}
-              onClick={() => setState((s) => ({ ...s, slots: [], selectedId: null }))}
+              onClick={() => setState((s) => ({ ...s, slots: [], selectedIds: [] }))}
             >
               Alle löschen
             </button>
@@ -437,7 +525,7 @@ export function TemplateEditorStep() {
                 name: template.name,
                 category: template.category ?? '',
                 slots: template.slots.map((s) => ({ ...s, selected: false })),
-                selectedId: null,
+                selectedIds: [],
                 showGrid: state.showGrid,
                 gridSize: state.gridSize,
                 snapToGrid: state.snapToGrid,
@@ -489,7 +577,7 @@ export function TemplateEditorStep() {
                   const y = pctToCanvas(slot.y, CANVAS_H);
                   const w = pctToCanvas(slot.width, CANVAS_W);
                   const h = pctToCanvas(slot.height, CANVAS_H);
-                  const isSelected = state.selectedId === slot.id;
+                  const isSelected = state.selectedIds.includes(slot.id);
 
                   return (
                     <Rect
@@ -503,8 +591,9 @@ export function TemplateEditorStep() {
                       stroke={isSelected ? '#ef4444' : SLOT_STROKE[slot.type]}
                       strokeWidth={isSelected ? 2 : 1}
                       draggable
-                      onClick={() => setState((s) => ({ ...s, selectedId: slot.id }))}
-                      onTap={() => setState((s) => ({ ...s, selectedId: slot.id }))}
+                      onClick={(e) => selectSlot(slot.id, e.evt.shiftKey || e.evt.ctrlKey || e.evt.metaKey)}
+                      onTap={() => selectSlot(slot.id, false)}
+                      onDragStart={() => handleSlotDragStart(slot.id)}
                       onDragEnd={(e) => handleSlotDragEnd(slot.id, e)}
                       onTransformEnd={(e) => handleTransformEnd(slot.id, e)}
                     />
@@ -528,6 +617,21 @@ export function TemplateEditorStep() {
                 })}
 
                 {/* Draw preview rect */}
+                {/* Rubber band selection */}
+                {selecting && drawRect && (
+                  <Rect
+                    x={pctToCanvas(drawRect.x, CANVAS_W)}
+                    y={pctToCanvas(drawRect.y, CANVAS_H)}
+                    width={pctToCanvas(drawRect.w, CANVAS_W)}
+                    height={pctToCanvas(drawRect.h, CANVAS_H)}
+                    fill="rgba(59,130,246,0.08)"
+                    stroke="#3b82f6"
+                    strokeWidth={1}
+                    dash={[3, 3]}
+                    listening={false}
+                  />
+                )}
+
                 {isDrawing && drawRect && drawRect.w > 1 && drawRect.h > 1 && (
                   <Rect
                     x={pctToCanvas(drawRect.x, CANVAS_W)}
@@ -546,8 +650,8 @@ export function TemplateEditorStep() {
                 <Transformer
                   ref={transformerRef}
                   nodes={
-                    state.selectedId && stageRef.current
-                      ? [stageRef.current.findOne(`#${state.selectedId}`) as Konva.Node].filter(Boolean)
+                    stageRef.current
+                      ? state.selectedIds.map((id) => stageRef.current!.findOne(`#${id}`) as Konva.Node).filter(Boolean)
                       : []
                   }
                   keepRatio={false}
@@ -572,6 +676,66 @@ export function TemplateEditorStep() {
             overflowY: 'auto',
           }}
         >
+          {selectionCount > 0 && (
+            <div className="template-align-panel" data-testid="template-align-panel" style={{ marginBottom: 'var(--spacing-md)' }}>
+              <div className="section-title">
+                Ausrichten {selectionCount === 1 ? '(an der Seite)' : `(${selectionCount} Plätze)`}
+              </div>
+              <div className="template-align-grid">
+                {ALIGN_BUTTONS.map((b) => (
+                  <button
+                    key={b.value}
+                    className="btn btn-secondary btn-icon"
+                    data-testid={`align-${b.value}`}
+                    title={b.title}
+                    onClick={() => align(b.value)}
+                  >
+                    {b.icon}
+                  </button>
+                ))}
+              </div>
+              {selectionCount >= 2 && (
+                <>
+                  <div className="section-title" style={{ marginTop: 'var(--spacing-sm)' }}>Verteilen</div>
+                  <div className="template-align-grid">
+                    <button
+                      className="btn btn-secondary"
+                      data-testid="distribute-horizontal"
+                      disabled={selectionCount < 3}
+                      title="Gleiche Abstände nebeneinander (ab 3 Plätzen)"
+                      onClick={() => updateSelected((slots, ids) => distributeSlots(slots, ids, 'horizontal'))}
+                    >
+                      ↔ waagerecht
+                    </button>
+                    <button
+                      className="btn btn-secondary"
+                      data-testid="distribute-vertical"
+                      disabled={selectionCount < 3}
+                      title="Gleiche Abstände untereinander (ab 3 Plätzen)"
+                      onClick={() => updateSelected((slots, ids) => distributeSlots(slots, ids, 'vertical'))}
+                    >
+                      ↕ senkrecht
+                    </button>
+                  </div>
+                  <div className="section-title" style={{ marginTop: 'var(--spacing-sm)' }}>Gleiche Größe</div>
+                  <div className="template-align-grid">
+                    <button className="btn btn-secondary" data-testid="match-width" title="Breite des zuerst gewählten Platzes" onClick={() => matchSize('width')}>
+                      Breite
+                    </button>
+                    <button className="btn btn-secondary" data-testid="match-height" title="Höhe des zuerst gewählten Platzes" onClick={() => matchSize('height')}>
+                      Höhe
+                    </button>
+                    <button className="btn btn-secondary" data-testid="match-both" title="Breite und Höhe des zuerst gewählten Platzes" onClick={() => matchSize('both')}>
+                      Beides
+                    </button>
+                  </div>
+                  <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', margin: 'var(--spacing-xs) 0 0' }}>
+                    Bezug für die Größe ist der zuerst gewählte Platz.
+                  </p>
+                </>
+              )}
+            </div>
+          )}
           {selectedSlot ? (
             <>
               <div className="section-title">Slot-Eigenschaften</div>
@@ -644,11 +808,11 @@ export function TemplateEditorStep() {
                 )}
               </div>
             </>
-          ) : (
+          ) : selectionCount === 0 ? (
             <div style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem', textAlign: 'center', marginTop: 'var(--spacing-xl)' }}>
               Slot auswählen um Eigenschaften zu bearbeiten
             </div>
-          )}
+          ) : null}
         </aside>
       </div>
 

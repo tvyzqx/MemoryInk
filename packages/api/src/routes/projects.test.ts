@@ -193,6 +193,31 @@ describe('routes: /projects/:id/cover and /projects/:id/back-cover', () => {
     const ok = await app.inject({ method: 'PATCH', url: `/projects/${p.id}/pages/${page.id}`, payload: { templateId: 'grid-4' } });
     expect(ok.json().templateId).toBe('grid-4');
   });
+
+  it('keeps the page colour (background) of pages and covers', async () => {
+    const p = await create();
+    const page = (await app.inject({ method: 'POST', url: `/projects/${p.id}/pages`, payload: { templateId: 'full-bleed', position: 0 } })).json();
+    const url = `/projects/${p.id}/pages/${page.id}`;
+    expect((await app.inject({ method: 'PATCH', url, payload: { background: 'red' } })).statusCode).toBe(400);
+    const set = await app.inject({ method: 'PATCH', url, payload: { background: '#336699' } });
+    expect(set.json().background).toBe('#336699');
+    // a later content change does not lose the colour
+    await app.inject({ method: 'PATCH', url, payload: { content: [{ slotId: 'main', type: 'image', imageId: 'i' }] } });
+    const cover = await app.inject({ method: 'PATCH', url: `/projects/${p.id}/cover`, payload: { background: '#f0e0d0' } });
+    expect(cover.json().background).toBe('#f0e0d0');
+    const back = await app.inject({ method: 'PUT', url: `/projects/${p.id}/back-cover`, payload: { background: '#101010' } });
+    expect(back.json().background).toBe('#101010');
+
+    const loaded = (await app.inject({ method: 'GET', url: `/projects/${p.id}` })).json();
+    expect(loaded.pages[0].background).toBe('#336699');
+    expect(loaded.cover.background).toBe('#f0e0d0');
+    expect(loaded.backCover.background).toBe('#101010');
+
+    // null removes it again (template colour), the field disappears
+    const cleared = await app.inject({ method: 'PATCH', url, payload: { background: null } });
+    expect(cleared.json()).not.toHaveProperty('background');
+    expect((await app.inject({ method: 'GET', url: `/projects/${p.id}` })).json().pages[0]).not.toHaveProperty('background');
+  });
 });
 
 describe('parsePageContent', () => {
@@ -213,5 +238,7 @@ describe('parsePageContent', () => {
     expect(parsePageContent(img({ rotation: 45 }))).toBeNull();
     expect(parsePageContent(img({ flipX: 'yes' }))).toBeNull();
     expect(parsePageContent(img({ filter: 'blur(5px)' }))).toBeNull();
+    expect(parsePageContent(img({ fit: 'contain' }))).toHaveLength(1);
+    expect(parsePageContent(img({ fit: 'stretch' }))).toBeNull();
   });
 });

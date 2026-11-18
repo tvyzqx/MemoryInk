@@ -481,6 +481,70 @@ body {
   font-style: italic;
 }
 
+.template-align-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.template-align-grid .btn {
+  padding: 0.25rem 0.5rem;
+  font-size: 0.75rem;
+}
+
+/* all six alignment buttons in one row of the 220 px panel */
+.template-align-grid .btn-icon {
+  padding: 0.25rem;
+}
+
+.image-toolbar {
+  position: relative;
+}
+
+.image-toolbar-count {
+  position: absolute;
+  top: -0.6rem;
+  right: -0.4rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  background: var(--color-primary);
+  color: white;
+  font-size: 0.65rem;
+  line-height: 1.1rem;
+  pointer-events: auto;
+  white-space: nowrap;
+}
+
+.slot-container.slot-multi {
+  outline: 2px dashed var(--color-primary, #3b82f6) !important;
+  outline-offset: -2px !important;
+}
+
+.image-zoom-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+}
+
+.image-zoom-control input[type='range'] {
+  width: 90px;
+  accent-color: var(--color-primary);
+}
+
+.image-zoom-control input[type='range']:disabled {
+  opacity: 0.4;
+}
+
+.image-zoom-value {
+  /* fixed width: the toolbar must not change its size while zooming */
+  display: inline-block;
+  min-width: 3.2em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .text-toolbar-separator {
   width: 1px;
   height: 18px;

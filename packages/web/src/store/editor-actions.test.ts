@@ -140,6 +140,51 @@ describe('setSlotImageEdits', () => {
   });
 });
 
+describe('fit and multiple selection', () => {
+  it('sets and removes the fit override', () => {
+    state().setSlotImageEdits(0, 'b', { fit: 'contain' });
+    expect(slot(0, 'b')!.fit).toBe('contain');
+    state().setSlotImageEdits(0, 'b', { fit: undefined });
+    expect(slot(0, 'b')).not.toHaveProperty('fit');
+    state().setSlotImageEdits(0, 'b', { fit: 'stretch' as never });
+    expect(slot(0, 'b')).not.toHaveProperty('fit');
+  });
+
+  it('edits several slots in one undo step', () => {
+    state().setSlotsImageEdits(0, [
+      { slotId: 'a', edits: { filter: 'sepia', rotation: 90 } },
+      { slotId: 'b', edits: { filter: 'sepia', rotation: 180 } },
+      { slotId: 'text', edits: { filter: 'sepia' } },
+    ]);
+    expect(slot(0, 'a')).toMatchObject({ filter: 'sepia', rotation: 90 });
+    expect(slot(0, 'b')).toMatchObject({ filter: 'sepia', rotation: 180 });
+    expect(state().project!.pages[0]!.content[2]).toEqual({ slotId: 'text', type: 'text', text: 'Hallo' });
+    state().undo();
+    expect(slot(0, 'a')).not.toHaveProperty('filter');
+    expect(slot(0, 'b')).not.toHaveProperty('filter');
+  });
+
+  it('toggles slots in and out of the selection; a single selection or page change ends it', () => {
+    useAppStore.setState({ activeSlotId: null, extraSlotIds: [] });
+    state().toggleSlotSelection('a');
+    expect([state().activeSlotId, state().extraSlotIds]).toEqual(['a', []]);
+    state().toggleSlotSelection('b');
+    state().toggleSlotSelection('c');
+    expect([state().activeSlotId, state().extraSlotIds]).toEqual(['a', ['b', 'c']]);
+    state().toggleSlotSelection('b');
+    expect(state().extraSlotIds).toEqual(['c']);
+    // removing the active slot hands over to the next one
+    state().toggleSlotSelection('a');
+    expect([state().activeSlotId, state().extraSlotIds]).toEqual(['c', []]);
+    state().toggleSlotSelection('a');
+    state().setActiveSlotId('b');
+    expect([state().activeSlotId, state().extraSlotIds]).toEqual(['b', []]);
+    state().toggleSlotSelection('a');
+    state().setSelectedPageIndex(2);
+    expect(state().extraSlotIds).toEqual([]);
+  });
+});
+
 describe('setProjectBleed', () => {
   it('clamps to 0–10 mm, ignores invalid input and coalesces typing into one undo step', () => {
     state().setProjectBleed(2);

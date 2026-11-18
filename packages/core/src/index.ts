@@ -89,6 +89,7 @@ export function getImageOrientation(width: number, height: number): ImageOrienta
 
 export type SlotType = 'image' | 'text';
 export type ImageFit = 'cover' | 'contain' | 'fill';
+export const IMAGE_FITS: readonly ImageFit[] = ['cover', 'contain', 'fill'];
 export type TextAlign = 'left' | 'center' | 'right';
 export type VerticalAlign = 'top' | 'middle' | 'bottom';
 
@@ -763,3 +764,4 @@ export * from './print.js';
 export * from './pages.js';
 export * from './merge.js';
 export * from './preflight.js';
+export * from './slot-align.js';

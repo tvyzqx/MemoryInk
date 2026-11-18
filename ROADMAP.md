@@ -49,12 +49,16 @@
 - [x] Seite duplizieren
 - [x] Hintergrundfarbe pro Seite (Editor und PDF; Sync-Einheit `pageBackground`)
 - [x] Bild pro Bildplatz drehen (90°), spiegeln, Schwarzweiß/Sepia (Editor per CSS, Export mit sharp; Felder `rotation`, `flipX`, `filter` am Bildplatz)
+- [x] Einpassung pro Bildplatz („Füllen“/„Ganz zeigen“) und Zoom-Regler in der Bildleiste (Auswahl vom 18. November 2026, Nachtrag)
+- [x] Mehrfachauswahl: im Seiten-Editor mehrere Bilder per Shift-/Strg-Klick gemeinsam bearbeiten; im Vorlagen-Editor mehrere Plätze wählen (Klick, Rahmen, Strg+A), verschieben, ausrichten, verteilen, gleich groß machen
+- [x] Alte Seiten-API (`/projects/:id/pages`, `/cover`, `/back-cover`) speichert die Seitenfarbe (`pages.background`, Migration)
 - [ ] (zurückgestellt) Projekt mit Originalen als Datei sichern/öffnen, ohne Cloud
 
 ### 1.5 Zuverlässiger PDF-Export (Auswahl vom 18. November 2026)
 - [x] PDF-Vergleichstest: exportiertes PDF mit Ghostscript rendern und Positionen/Farben von Bildern, Text und Beschnitt prüfen (`render.integration.test.ts`; Fund: `contain` am Rand saß 0,75 mm versetzt, Editor ignorierte `imageFit`)
 - [x] Korrekturabzug (schnelles Proof-PDF, Vermerk in einer Fußzeile unter der Seite) und Blättervorschau des ganzen Buchs (Taste B)
 - [x] Preflight erweitern: Text nah an Bund/Rand, leere Textplätze, doppelte Bilder, Schrift unter 6 pt, Seitenzahl passend zur Bindung (dazu: Rand/Bund/Beschnitt einstellbar, Live-Prüfung im Export-Schritt, Textüberlauf in Editor und PDF)
+- [x] Schriften als TrueType statt Type3 einbetten (fontconfig + `local()`, auch in allen PDF/X-Varianten; `readFonts` meldet Name, Typ und Einbettung)
 - [x] Externe PDF/X-Prüfung vorbereiten: Testdateien und Checkliste für Acrobat/pdfToolbox bzw. Druckerei ([docs/pdfx-pruefung.md](./docs/pdfx-pruefung.md), Skript `pdfx-samples.mjs`; dabei gefunden und behoben: schwarzer Text war Vierfarbschwarz)
 - [ ] Externe Prüfung tatsächlich durchführen (Acrobat/pdfToolbox oder Datencheck einer Druckerei) und Ergebnis eintragen
 

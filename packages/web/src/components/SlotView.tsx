@@ -52,6 +52,8 @@ interface SlotViewProps {
 
 export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, unsafe, margins, pageSelected = true, onSelectPage }: SlotViewProps) {
   const { activeSlotId, setActiveSlotId, setSlotZoomPan, setSlotText } = useAppStore();
+  const toggleSlotSelection = useAppStore((s) => s.toggleSlotSelection);
+  const inMultiSelection = useAppStore((s) => pageSelected && s.extraSlotIds.includes(slot.id));
   const pageSize = useAppStore((s) => s.project?.size);
   const bleed = useAppStore((s) => s.project?.bleed ?? 0);
   const pageMm = pageSize ? sizeToMm(pageSize) : { width: 210, height: 297 };
@@ -139,13 +141,18 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
 
   const handleClick = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
+    // Shift/Ctrl/Cmd-click: several image slots of the page, edited together
+    if ((e.shiftKey || e.ctrlKey || e.metaKey) && pageSelected && slot.type === 'image' && image) {
+      toggleSlotSelection(slot.id);
+      return;
+    }
     onSelectPage?.();
     if (slot.type === 'image' && image) {
       setActiveSlotId(slot.id);
     } else if (slot.type === 'text') {
       setActiveSlotId(slot.id);
     }
-  }, [slot.id, slot.type, image, setActiveSlotId, onSelectPage]);
+  }, [slot.id, slot.type, image, setActiveSlotId, onSelectPage, pageSelected, toggleSlotSelection]);
 
   const handleDoubleClick = useCallback((e: React.MouseEvent) => {
     if (slot.type !== 'text') return;
@@ -252,8 +259,9 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
   return (
     <div
       ref={containerRef}
-      className={`slot-container${isActive ? ' slot-active' : ''}${isEditing ? ' slot-editing' : ''}${unsafe ? ' slot-unsafe' : ''}${overflow ? ' slot-overflow' : ''}${dropHover ? ' slot-drop-hover' : ''}`}
+      className={`slot-container${isActive ? ' slot-active' : ''}${isEditing ? ' slot-editing' : ''}${unsafe ? ' slot-unsafe' : ''}${overflow ? ' slot-overflow' : ''}${dropHover ? ' slot-drop-hover' : ''}${inMultiSelection ? ' slot-multi' : ''}`}
       data-slot-id={slot.id}
+      data-selected={isActive || inMultiSelection || undefined}
       draggable={canDrag}
       onDragStart={canDrag ? handleDragStart : undefined}
       onDragEnter={slot.type === 'image' ? () => setDropHover(true) : undefined}
