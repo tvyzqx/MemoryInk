@@ -520,6 +520,7 @@ Keine. (Die Vorschläge der ursprünglichen Liste stehen in den Abschnitten oben
 | Seitenfarbe (`background`, optional) | `pageBackground`, Seiten-ID | wie Feld, unabhängig vom Layout. Fehlt das Feld, gilt die Farbe der Vorlage (ältere Projekte bleiben unverändert). |
 | Slot-Inhalt | `slot`, Seiten-ID + Slot-ID | wie Feld; Bild + Zoom/Pan bzw. Text + Stil sind **ein** Wert. Leeren ist eine Änderung. |
 | Bild | `image`, Bild-ID + `metadata`/`group` | Liste = Vereinigung. Ein auf einer Seite gelöschtes Bild bleibt, wenn die andere es geändert hat oder eine Seite des Ergebnisses es verwendet. `used` wird bei Uneinigkeit aus den Seiten neu berechnet (nie ein Konflikt). |
+| Eigene Vorlage (`templates`, optional) | `template`, Vorlagen-ID | wie Feld, pro Vorlage; Liste = Vereinigung. Eine auf einer Seite entfernte, auf der anderen unveränderte Kopie fällt weg, außer eine Seite des Ergebnisses nutzt sie. Die API prüft jede Kopie wie eine beim Export gesendete Vorlage (höchstens 500). |
 | Löschen vs. Ändern (Seite) | Seiten-ID | Die Änderung gewinnt, die Seite bleibt. |
 | `updatedAt` | – | das spätere der beiden |
 

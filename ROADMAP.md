@@ -52,6 +52,8 @@
 - [x] Einpassung pro Bildplatz („Füllen“/„Ganz zeigen“) und Zoom-Regler in der Bildleiste (Auswahl vom 18. November 2026, Nachtrag)
 - [x] Mehrfachauswahl: im Seiten-Editor mehrere Bilder per Shift-/Strg-Klick gemeinsam bearbeiten; im Vorlagen-Editor mehrere Plätze wählen (Klick, Rahmen, Strg+A), verschieben, ausrichten, verteilen, gleich groß machen
 - [x] Alte Seiten-API (`/projects/:id/pages`, `/cover`, `/back-cover`) speichert die Seitenfarbe (`pages.background`, Migration)
+- [x] Vorlagen-Editor: Rückgängig/Wiederholen, Hilfslinien zum Einrasten an Seite und anderen Plätzen, Zeichenfläche im Seitenformat des Projekts (ohne Projekt wählbar)
+- [x] Eigene Vorlagen: Bibliothek im Browser, Kopie im Projekt (`project.templates`, Sync-Einheit `template`, Export nutzt sie), „Layout anpassen…“ und „Speichern & auf Seite anwenden“ aus dem Seiten-Editor
 - [ ] (zurückgestellt) Projekt mit Originalen als Datei sichern/öffnen, ohne Cloud
 
 ### 1.5 Zuverlässiger PDF-Export (Auswahl vom 18. November 2026)

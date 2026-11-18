@@ -59,6 +59,23 @@ export function parseClientTemplates(input: unknown): PageTemplate[] {
   return input.slice(0, 500).map(validatePageTemplate).filter((t): t is PageTemplate => t !== null);
 }
 
+/**
+ * Templates for an export: built-in ones, then the project's own copies (`project.templates`),
+ * then those the client sent. Built-in ids are never replaced; a project copy wins over a
+ * client template with the same id.
+ */
+export function exportTemplates(
+  builtIn: ReadonlyMap<string, PageTemplate>,
+  projectTemplates: unknown,
+  clientTemplates: unknown,
+): Map<string, PageTemplate> {
+  const templates = new Map(builtIn);
+  for (const t of [...parseClientTemplates(projectTemplates), ...parseClientTemplates(clientTemplates)]) {
+    if (!templates.has(t.id)) templates.set(t.id, t);
+  }
+  return templates;
+}
+
 /** Load all built-in page templates from TEMPLATES_DIR/pages */
 export async function loadPageTemplates(dir = path.join(TEMPLATES_DIR, 'pages')): Promise<Map<string, PageTemplate>> {
   const map = new Map<string, PageTemplate>();

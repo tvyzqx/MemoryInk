@@ -128,3 +128,126 @@ export function slotsInRect(slots: SlotBox[], rect: { x: number; y: number; widt
     .filter((s) => s.x < rect.x + rect.width && s.x + s.width > rect.x && s.y < rect.y + rect.height && s.y + s.height > rect.y)
     .map((s) => s.id);
 }
+
+// ============================================
+// Snap guides (template editor)
+// ============================================
+
+/** Guide lines a box snapped to (positions in percent; `x` = vertical lines, `y` = horizontal lines) */
+export interface SnapGuides {
+  x: number[];
+  y: number[];
+}
+
+export interface SnapResult extends SnapGuides {
+  /** Shift to apply to the box (percent) */
+  dx: number;
+  dy: number;
+}
+
+/** Edge / centre lines other slots and the page offer (page: 0, 50, 100) */
+export function snapTargets(others: SlotBox[]): SnapGuides {
+  const x = new Set([0, 50, 100]);
+  const y = new Set([0, 50, 100]);
+  for (const s of others) {
+    x.add(r(s.x)).add(r(s.x + s.width / 2)).add(r(s.x + s.width));
+    y.add(r(s.y)).add(r(s.y + s.height / 2)).add(r(s.y + s.height));
+  }
+  return { x: [...x], y: [...y] };
+}
+
+/** Smallest shift (≤ threshold) that puts one of `lines` on a target; null if none is close enough */
+function nearest(lines: number[], targets: number[], threshold: number): { delta: number; at: number[] } | null {
+  let best: number | null = null;
+  for (const line of lines) {
+    for (const t of targets) {
+      const d = t - line;
+      if (Math.abs(d) <= threshold + 1e-9 && (best === null || Math.abs(d) < Math.abs(best) - 1e-9)) best = d;
+    }
+  }
+  if (best === null) return null;
+  const delta = best;
+  // all target lines the shifted box touches (to draw them)
+  const at = targets.filter((t) => lines.some((line) => Math.abs(line + delta - t) < 1e-6));
+  return { delta: r(delta), at: [...new Set(at)].sort((a, b) => a - b) };
+}
+
+/** Shift that puts `value` on the grid (0 without grid) */
+const toGrid = (value: number, grid: number) => (grid > 0 ? r(Math.round(value / grid) * grid - value) : 0);
+
+/**
+ * Snap a moved box (or the bounding box of a moved selection) to the page and to the other
+ * slots: its left/centre/right edge to their left/centre/right edges, the same vertically.
+ * Each axis snaps on its own; on an axis without a target within `threshold` the box's left/top
+ * edge snaps to `grid` (if given), otherwise `dx`/`dy` is 0.
+ */
+export function snapMove(box: Omit<SlotBox, 'id'>, others: SlotBox[], threshold: number, grid = 0): SnapResult {
+  const targets = snapTargets(others);
+  const sx = threshold > 0 ? nearest([box.x, box.x + box.width / 2, box.x + box.width], targets.x, threshold) : null;
+  const sy = threshold > 0 ? nearest([box.y, box.y + box.height / 2, box.y + box.height], targets.y, threshold) : null;
+  return {
+    dx: sx ? sx.delta : toGrid(box.x, grid),
+    dy: sy ? sy.delta : toGrid(box.y, grid),
+    x: sx?.at ?? [],
+    y: sy?.at ?? [],
+  };
+}
+
+/** Edges of a box changed by a resize */
+export interface ResizedEdges {
+  left?: boolean;
+  right?: boolean;
+  top?: boolean;
+  bottom?: boolean;
+}
+
+/**
+ * Snap the edges a resize moved to the page and to the other slots' edges and centres (an edge
+ * without a target within `threshold` snaps to `grid`, if given). The opposite edges stay where
+ * they are; a box never gets smaller than `minSize`.
+ */
+export function snapResize<T extends Omit<SlotBox, 'id'>>(
+  box: T,
+  edges: ResizedEdges,
+  others: SlotBox[],
+  threshold: number,
+  minSize = 1,
+  grid = 0,
+): T & { guides: SnapGuides } {
+  const targets = snapTargets(others);
+  let { x, y, width, height } = box;
+  const guides: SnapGuides = { x: [], y: [] };
+  const edge = (value: number, list: number[]) =>
+    (threshold > 0 ? nearest([value], list, threshold) : null) ?? (grid > 0 ? { delta: toGrid(value, grid), at: [] } : null);
+  if (edges.left) {
+    const s = edge(x, targets.x);
+    if (s && width - s.delta >= minSize) {
+      x = r(x + s.delta);
+      width = r(width - s.delta);
+      guides.x.push(...s.at);
+    }
+  }
+  if (edges.right) {
+    const s = edge(x + width, targets.x);
+    if (s && width + s.delta >= minSize) {
+      width = r(width + s.delta);
+      guides.x.push(...s.at);
+    }
+  }
+  if (edges.top) {
+    const s = edge(y, targets.y);
+    if (s && height - s.delta >= minSize) {
+      y = r(y + s.delta);
+      height = r(height - s.delta);
+      guides.y.push(...s.at);
+    }
+  }
+  if (edges.bottom) {
+    const s = edge(y + height, targets.y);
+    if (s && height + s.delta >= minSize) {
+      height = r(height + s.delta);
+      guides.y.push(...s.at);
+    }
+  }
+  return { ...box, x, y, width, height, guides };
+}

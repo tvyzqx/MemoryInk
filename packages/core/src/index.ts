@@ -289,6 +289,11 @@ export interface BookProject {
   fonts: string[];
   /** Last used export settings (print service preset, format, …) — restored when the project is opened */
   exportSettings?: Partial<ExportSettings>;
+  /**
+   * Copies of the user's own page templates that pages of this project use (template editor).
+   * They travel with the project (sync, export); built-in templates are not stored here.
+   */
+  templates?: PageTemplate[];
 }
 
 export interface ProjectImage {
@@ -765,3 +770,4 @@ export * from './pages.js';
 export * from './merge.js';
 export * from './preflight.js';
 export * from './slot-align.js';
+export * from './custom-templates.js';

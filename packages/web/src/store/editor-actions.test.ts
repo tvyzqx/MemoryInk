@@ -198,3 +198,62 @@ describe('setProjectBleed', () => {
     expect(state().project!.bleed).toBe(3);
   });
 });
+
+describe('own templates', () => {
+  const own = (id: string, x = 10) => ({
+    id,
+    name: `Eigen ${id}`,
+    category: 'custom',
+    slots: [{ id: 'a', type: 'image' as const, x, y: 10, width: 50, height: 50 }],
+  });
+
+  const stored = new Map<string, string>();
+  beforeEach(() => {
+    stored.clear();
+    // the test environment has no localStorage
+    globalThis.localStorage ??= {
+      getItem: (k: string) => stored.get(k) ?? null,
+      setItem: (k: string, v: string) => void stored.set(k, v),
+    } as Storage;
+    useAppStore.setState({ customTemplates: [], builtInPageTemplates: [{ id: 't', name: 'T', category: 'x', slots: [] }] });
+  });
+
+  it('lists library templates, copies them into the project when a page uses them and persists the library', () => {
+    state().saveCustomTemplate(own('custom-1'));
+    expect(state().pageTemplates.map((t) => t.id)).toEqual(['t', 'custom-1']);
+    expect(JSON.parse(globalThis.localStorage.getItem('memoryink:templates')!)).toHaveLength(1);
+    expect(state().project!.templates).toBeUndefined();
+
+    state().changePageTemplate(1, 'custom-1');
+    expect(state().project!.templates!.map((t) => t.id)).toEqual(['custom-1']);
+    state().changePageTemplate(1, 't');
+    expect(state().project!.templates).toBeUndefined();
+    state().undo();
+    expect(state().project!.templates!.map((t) => t.id)).toEqual(['custom-1']);
+  });
+
+  it('updates the project copy when the template is saved again, and applies it to a page on request', () => {
+    state().saveCustomTemplate(own('custom-2'), { applyToPageIndex: 0 });
+    expect(state().project!.pages[0]!.templateId).toBe('custom-2');
+    state().saveCustomTemplate(own('custom-2', 30));
+    expect(state().project!.templates![0]!.slots[0]!.x).toBe(30);
+    expect(state().pageTemplates.find((t) => t.id === 'custom-2')!.slots[0]!.x).toBe(30);
+    state().undo();
+    expect(state().project!.templates![0]!.slots[0]!.x).toBe(10);
+  });
+
+  it('keeps the project copy when the template leaves the library', () => {
+    state().saveCustomTemplate(own('custom-3'), { applyToPageIndex: 1 });
+    state().deleteCustomTemplate('custom-3');
+    expect(state().customTemplates).toEqual([]);
+    expect(state().pageTemplates.map((t) => t.id)).toEqual(['t', 'custom-3']);
+  });
+
+  it('opens the template editor and returns to the previous step', () => {
+    useAppStore.setState({ step: 'edit' });
+    state().openTemplateEditor('custom-3');
+    expect(state()).toMatchObject({ step: 'template-editor', templateEditor: { templateId: 'custom-3', returnStep: 'edit' } });
+    state().closeTemplateEditor();
+    expect(state()).toMatchObject({ step: 'edit', templateEditor: null });
+  });
+});

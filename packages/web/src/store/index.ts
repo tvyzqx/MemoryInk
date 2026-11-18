@@ -26,6 +26,9 @@ import {
   IMAGE_ROTATIONS,
   isPageColor,
   setPageAt,
+  availablePageTemplates,
+  putProjectTemplate,
+  syncProjectTemplates,
 } from '@memoryink/core';
 import {
   saveProject as saveProjectLocal,
@@ -131,8 +134,24 @@ export interface AppState {
 
   // Templates
   bookTemplates: BookTemplate[];
+  /** Built-in page templates */
+  builtInPageTemplates: PageTemplate[];
+  /** Templates to offer and render: built-in, the project's own copies, the library (derived) */
   pageTemplates: PageTemplate[];
   loadTemplates: (books: BookTemplate[], pages: PageTemplate[]) => void;
+  /** Own page templates on this device (template editor; persisted in localStorage) */
+  customTemplates: PageTemplate[];
+  /**
+   * Save an own template to the library. If the open project has a copy, the copy is updated
+   * too (pages using it change; one undo step). With `applyToPageIndex` the page gets the template.
+   */
+  saveCustomTemplate: (template: PageTemplate, options?: { applyToPageIndex?: number }) => void;
+  /** Remove an own template from the library (projects keep their copies) */
+  deleteCustomTemplate: (templateId: string) => void;
+  /** Open template editor: template to edit (null = new) and the step to return to */
+  templateEditor: { templateId: string | null; returnStep: AppStep } | null;
+  openTemplateEditor: (templateId?: string | null) => void;
+  closeTemplateEditor: () => void;
 
   // Current project
   project: BookProject | null;
@@ -265,6 +284,36 @@ function writeViewOption(key: string, value: unknown): void {
 }
 
 // ============================================
+// Own templates (library)
+// ============================================
+
+const CUSTOM_TEMPLATES_KEY = 'memoryink:templates';
+
+function readCustomTemplates(): PageTemplate[] {
+  try {
+    const stored = JSON.parse(globalThis.localStorage?.getItem(CUSTOM_TEMPLATES_KEY) ?? '[]');
+    return Array.isArray(stored)
+      ? stored.filter((t): t is PageTemplate => !!t && typeof t.id === 'string' && Array.isArray(t.slots))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCustomTemplates(templates: PageTemplate[]): void {
+  try {
+    globalThis.localStorage?.setItem(CUSTOM_TEMPLATES_KEY, JSON.stringify(templates));
+  } catch {
+    /* private mode / quota */
+  }
+}
+
+/** Copy own templates the pages use into the project (and drop unused copies) */
+function withTemplates(project: BookProject, state: Pick<AppState, 'customTemplates' | 'builtInPageTemplates'>): BookProject {
+  return syncProjectTemplates(project, state.customTemplates, new Set(state.builtInPageTemplates.map((t) => t.id)));
+}
+
+// ============================================
 // Store Implementation
 // ============================================
 
@@ -299,9 +348,44 @@ export const useAppStore = create<AppState>()(
 
     // Templates
     bookTemplates: [],
+    builtInPageTemplates: [],
     pageTemplates: [],
     loadTemplates: (books, pages) =>
-      set({ bookTemplates: books, pageTemplates: pages }),
+      set({ bookTemplates: books, builtInPageTemplates: pages }),
+
+    customTemplates: readCustomTemplates(),
+    saveCustomTemplate: (template, options = {}) =>
+      set((state) => {
+        const at = state.customTemplates.findIndex((t) => t.id === template.id);
+        const customTemplates =
+          at >= 0 ? state.customTemplates.map((t, i) => (i === at ? template : t)) : [...state.customTemplates, template];
+        writeCustomTemplates(customTemplates);
+        let project = state.project;
+        if (project) {
+          const hasCopy = project.templates?.some((t) => t.id === template.id) ?? false;
+          const pageIndex = options.applyToPageIndex;
+          const page = pageIndex === undefined ? undefined : getPageAt(project, pageIndex);
+          if (hasCopy || page) {
+            pushHistory(project);
+            if (hasCopy) project = putProjectTemplate(project, template);
+            if (page && pageIndex !== undefined) project = setPageAt(project, pageIndex, { ...page, templateId: template.id });
+            project = { ...withTemplates(project, { ...state, customTemplates }), updatedAt: new Date() };
+          }
+        }
+        return { customTemplates, project };
+      }),
+    deleteCustomTemplate: (templateId) =>
+      set((state) => {
+        const customTemplates = state.customTemplates.filter((t) => t.id !== templateId);
+        writeCustomTemplates(customTemplates);
+        return { customTemplates };
+      }),
+
+    templateEditor: null,
+    openTemplateEditor: (templateId = null) =>
+      set((state) => ({ templateEditor: { templateId, returnStep: state.step }, step: 'template-editor' })),
+    closeTemplateEditor: () =>
+      set((state) => ({ step: state.templateEditor?.returnStep ?? 'template', templateEditor: null })),
 
     // Project
     project: null,
@@ -503,7 +587,7 @@ export const useAppStore = create<AppState>()(
         if (!page || page.templateId === templateId) return state;
         pushHistory(state.project);
         return {
-          project: { ...setPageAt(state.project, pageIndex, { ...page, templateId }), updatedAt: new Date() },
+          project: { ...withTemplates(setPageAt(state.project, pageIndex, { ...page, templateId }), state), updatedAt: new Date() },
         };
       }),
 
@@ -532,7 +616,7 @@ export const useAppStore = create<AppState>()(
         const pages = [...state.project.pages];
         pages.splice(position, 0, newPage);
         return {
-          project: { ...state.project, pages, updatedAt: new Date() },
+          project: { ...withTemplates({ ...state.project, pages }, state), updatedAt: new Date() },
         };
       }),
 
@@ -542,7 +626,7 @@ export const useAppStore = create<AppState>()(
         pushHistory(state.project);
         const pages = state.project.pages.filter((_, i) => i !== index);
         return {
-          project: { ...state.project, pages, updatedAt: new Date() },
+          project: { ...withTemplates({ ...state.project, pages }, state), updatedAt: new Date() },
           selectedPageIndex: Math.min(index, pages.length - 1),
         };
       }),
@@ -828,6 +912,28 @@ export function replaceProjectFromSync(project: BookProject, options: { keepHist
     exportSettings: { ...DEFAULT_EXPORT_SETTINGS, ...project.exportSettings },
   }));
 }
+
+/** Copy own templates the pages use into the project (after a change outside the store actions) */
+export function syncOwnTemplates(project: BookProject): BookProject {
+  return withTemplates(project, useAppStore.getState());
+}
+
+// ============================================
+// Derived page templates
+// ============================================
+
+function updatePageTemplates() {
+  const state = useAppStore.getState();
+  const pageTemplates = availablePageTemplates(state.builtInPageTemplates, state.project, state.customTemplates);
+  const prev = state.pageTemplates;
+  if (pageTemplates.length === prev.length && pageTemplates.every((t, i) => t === prev[i])) return;
+  useAppStore.setState({ pageTemplates });
+}
+
+useAppStore.subscribe((state) => state.builtInPageTemplates, updatePageTemplates);
+useAppStore.subscribe((state) => state.customTemplates, updatePageTemplates);
+useAppStore.subscribe((state) => state.project?.templates, updatePageTemplates);
+updatePageTemplates();
 
 // ============================================
 // Auto-save subscription

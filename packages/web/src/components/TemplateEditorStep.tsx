@@ -1,20 +1,34 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useLayoutEffect, useMemo } from 'react';
 import { Stage, Layer, Rect, Transformer, Text as KonvaText } from 'react-konva';
 import type Konva from 'konva';
 import { useAppStore } from '../store';
-import type { PageTemplate, SlotDefinition, SlotType, ImageFit, SlotAlignment, SlotSizeMatch } from '@memoryink/core';
-import { alignSlots, distributeSlots, generateId, matchSlotSize, moveSlots, slotsInRect } from '@memoryink/core';
+import type { PageTemplate, SlotDefinition, SlotType, ImageFit, SlotAlignment, SlotSizeMatch, SnapGuides } from '@memoryink/core';
+import {
+  CUSTOM_TEMPLATE_CATEGORY,
+  generateId,
+  alignSlots,
+  distributeSlots,
+  matchSlotSize,
+  moveSlots,
+  newCustomTemplateId,
+  selectionToPageIndex,
+  slotBounds,
+  slotsInRect,
+  snapMove,
+  snapResize,
+} from '@memoryink/core';
 import { TemplateShare } from './TemplateShare';
+import { PageTemplatePreview } from './PageTemplatePreview';
 
 // ============================================
 // Types
 // ============================================
 
-interface EditorSlot extends SlotDefinition {
-  selected?: boolean;
-}
+type EditorSlot = SlotDefinition;
 
 interface EditorState {
+  /** Id the template is saved under (`custom-…`) */
+  id: string;
   name: string;
   category: string;
   slots: EditorSlot[];
@@ -22,13 +36,40 @@ interface EditorState {
   selectedIds: string[];
   gridSize: number;
   snapToGrid: boolean;
+  /** Snap to edges and centres of the page and the other slots (guide lines) */
+  snapToSlots: boolean;
   showGrid: boolean;
 }
 
-// Canvas size in pixels (100×100 page units mapped to pixels)
-const CANVAS_W = 560;
-const CANVAS_H = 420;
+/** Page formats to design for when no project is open (width : height) */
+const FORMATS = [
+  { id: 'landscape-4-3', label: '4:3 quer', width: 4, height: 3 },
+  { id: 'square', label: 'Quadratisch', width: 1, height: 1 },
+  { id: 'a4-portrait', label: 'A4 hoch', width: 210, height: 297 },
+  { id: 'a4-landscape', label: 'A4 quer', width: 297, height: 210 },
+] as const;
+
 const PAGE_BG = '#ffffff';
+/** Distance (percent of the page) within which a slot snaps to a guide */
+const SNAP_THRESHOLD = 1;
+const HISTORY_LIMIT = 100;
+/** Space around the page in the canvas area (px; padding of the area, the canvas fits inside) */
+const CANVAS_PADDING = 32;
+
+/** Template as stored (selection and editor options left out) */
+function toTemplate(state: Pick<EditorState, 'id' | 'name' | 'category' | 'slots'>): PageTemplate {
+  return {
+    id: state.id,
+    name: state.name.trim() || 'Eigene Vorlage',
+    category: state.category.trim() || CUSTOM_TEMPLATE_CATEGORY,
+    slots: state.slots,
+  };
+}
+
+/** Comparable content of the editor (to detect unsaved changes) */
+const contentKey = (s: Pick<EditorState, 'id' | 'name' | 'category' | 'slots'>) => JSON.stringify(toTemplate(s));
+
+const round3 = (v: number) => Math.round(v * 1000) / 1000;
 
 // ============================================
 // Utility
@@ -44,6 +85,15 @@ function pctToCanvas(pct: number, dimension: number): number {
 
 function canvasToPct(px: number, dimension: number): number {
   return (px / dimension) * 100;
+}
+
+/** Canvas size for a page of the given aspect ratio in the available area */
+function fitCanvas(aspect: number, area: { width: number; height: number }): { width: number; height: number } {
+  // `area` is the client size of the canvas area including its padding
+  const maxW = Math.max(200, area.width - 2 * CANVAS_PADDING - 1);
+  const maxH = Math.max(150, area.height - 2 * CANVAS_PADDING - 1);
+  const width = Math.floor(Math.min(maxW, maxH * aspect));
+  return { width, height: Math.round(width / aspect) };
 }
 
 // ============================================
@@ -84,17 +134,49 @@ const ALIGN_BUTTONS: { value: SlotAlignment; title: string; icon: React.ReactEle
 // ============================================
 
 export function TemplateEditorStep() {
-  const { setStep, pageTemplates } = useAppStore();
+  const {
+    pageTemplates,
+    builtInPageTemplates,
+    customTemplates,
+    saveCustomTemplate,
+    deleteCustomTemplate,
+    templateEditor,
+    closeTemplateEditor,
+    project,
+    selectedPageIndex,
+  } = useAppStore();
 
-  const [state, setState] = useState<EditorState>({
-    name: 'Mein Template',
-    category: 'custom',
-    slots: [],
-    selectedIds: [],
-    gridSize: 5,
-    snapToGrid: true,
-    showGrid: true,
-  });
+  const builtInIds = useMemo(() => new Set(builtInPageTemplates.map((t) => t.id)), [builtInPageTemplates]);
+
+  /** Editor state for a template: own ones keep their id, built-in ones become a copy */
+  const stateFor = useCallback(
+    (template: PageTemplate | undefined, base?: Partial<EditorState>): EditorState => {
+      const own = template && !builtInIds.has(template.id) && /^[\w-]{1,80}$/.test(template.id);
+      return {
+        gridSize: 5,
+        snapToGrid: true,
+        snapToSlots: true,
+        showGrid: true,
+        ...base,
+        id: own ? template.id : newCustomTemplateId(),
+        name: template ? (own ? template.name : `${template.name} (Kopie)`) : 'Mein Template',
+        category: template?.category && template.category !== CUSTOM_TEMPLATE_CATEGORY ? template.category : CUSTOM_TEMPLATE_CATEGORY,
+        slots: template ? template.slots.map((sl) => ({ ...sl })) : [],
+        selectedIds: [],
+      };
+    },
+    [builtInIds],
+  );
+
+  const [state, setState] = useState<EditorState>(() =>
+    stateFor(templateEditor?.templateId ? pageTemplates.find((t) => t.id === templateEditor.templateId) : undefined),
+  );
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  /** Content as last saved / loaded — leaving or loading another template asks if it differs */
+  const [savedKey, setSavedKey] = useState(() => (templateEditor?.templateId ? contentKey(state) : contentKey({ ...state, slots: [] })));
+  const dirty = contentKey(state) !== savedKey;
+  const [savedNote, setSavedNote] = useState<string | null>(null);
 
   const [newSlotType, setNewSlotType] = useState<SlotType>('image');
   const [isDrawing, setIsDrawing] = useState(false);
@@ -103,9 +185,77 @@ export function TemplateEditorStep() {
   /** Shift-drag on the background: rubber band selection instead of a new slot */
   const [selecting, setSelecting] = useState<{ additive: boolean } | null>(null);
   const [exportJson, setExportJson] = useState<string | null>(null);
+  /** Guide lines shown while a slot snaps */
+  const [guides, setGuides] = useState<SnapGuides>({ x: [], y: [] });
 
   const transformerRef = useRef<Konva.Transformer>(null);
   const stageRef = useRef<Konva.Stage>(null);
+
+  // ── Page format and canvas size ─────────────────────────────────────────
+
+  const [formatId, setFormatId] = useState<string>(FORMATS[0].id);
+  const format = FORMATS.find((f) => f.id === formatId) ?? FORMATS[0];
+  const aspect = project ? project.size.width / project.size.height : format.width / format.height;
+  const areaRef = useRef<HTMLElement>(null);
+  const [area, setArea] = useState({ width: 700, height: 560 });
+  // measured before the first paint, so the canvas does not jump after it appeared
+  useLayoutEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    const update = (width: number, height: number) =>
+      setArea((a) => (Math.abs(a.width - width) < 1 && Math.abs(a.height - height) < 1 ? a : { width, height }));
+    update(el.clientWidth, el.clientHeight);
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => update(el.clientWidth, el.clientHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const { width: CANVAS_W, height: CANVAS_H } = fitCanvas(aspect, area);
+
+  // ── Undo / redo (slots only; selection and options are not undone) ───────
+
+  const history = useRef<{ past: EditorSlot[][]; future: EditorSlot[][]; last?: { key: string; at: number } }>({ past: [], future: [] });
+  const [, setHistoryVersion] = useState(0);
+
+  /** Remember the slots before a change; changes with the same `key` within a second form one step */
+  const record = useCallback((key?: string) => {
+    const h = history.current;
+    const now = Date.now();
+    if (key && h.last?.key === key && now - h.last.at < 1000) {
+      h.last.at = now;
+      return;
+    }
+    h.last = key ? { key, at: now } : undefined;
+    h.past.push(stateRef.current.slots);
+    if (h.past.length > HISTORY_LIMIT) h.past.shift();
+    h.future = [];
+    setHistoryVersion((v) => v + 1);
+  }, []);
+
+  const undo = useCallback(() => {
+    const h = history.current;
+    const previous = h.past.pop();
+    if (!previous) return;
+    h.future.push(stateRef.current.slots);
+    h.last = undefined;
+    setState((s) => ({ ...s, slots: previous, selectedIds: s.selectedIds.filter((id) => previous.some((sl) => sl.id === id)) }));
+    setHistoryVersion((v) => v + 1);
+  }, []);
+
+  const redo = useCallback(() => {
+    const h = history.current;
+    const next = h.future.pop();
+    if (!next) return;
+    h.past.push(stateRef.current.slots);
+    h.last = undefined;
+    setState((s) => ({ ...s, slots: next, selectedIds: s.selectedIds.filter((id) => next.some((sl) => sl.id === id)) }));
+    setHistoryVersion((v) => v + 1);
+  }, []);
+
+  const resetHistory = () => {
+    history.current = { past: [], future: [] };
+    setHistoryVersion((v) => v + 1);
+  };
 
   // ── Selected slot ───────────────────────────────────────────────────────
 
@@ -125,8 +275,22 @@ export function TemplateEditorStep() {
   }, []);
 
   const updateSelected = useCallback(
-    (fn: (slots: EditorSlot[], ids: string[]) => EditorSlot[]) => setState((s) => ({ ...s, slots: fn(s.slots, s.selectedIds) })),
-    [],
+    (fn: (slots: EditorSlot[], ids: string[]) => EditorSlot[], key?: string) => {
+      const next = fn(stateRef.current.slots, stateRef.current.selectedIds);
+      if (next === stateRef.current.slots) return;
+      record(key);
+      setState((s) => ({ ...s, slots: fn(s.slots, s.selectedIds) }));
+    },
+    [record],
+  );
+
+  /** Change one slot (property panel); typing in one field forms one undo step */
+  const updateSlot = useCallback(
+    (id: string, patch: Partial<EditorSlot>, key: string) => {
+      record(`${id}:${key}`);
+      setState((s) => ({ ...s, slots: s.slots.map((sl) => (sl.id === id ? { ...sl, ...patch } : sl)) }));
+    },
+    [record],
   );
 
   // ── Drawing new slot ────────────────────────────────────────────────────
@@ -153,7 +317,7 @@ export function TemplateEditorStep() {
       setDrawStart({ x, y });
       setIsDrawing(true);
     },
-    [state.snapToGrid, state.gridSize]
+    [state.snapToGrid, state.gridSize, CANVAS_W, CANVAS_H]
   );
 
   const handleStageMouseMove = useCallback(
@@ -169,7 +333,7 @@ export function TemplateEditorStep() {
         h: Math.abs(curY - drawStart.y),
       });
     },
-    [isDrawing, selecting, drawStart]
+    [isDrawing, selecting, drawStart, CANVAS_W, CANVAS_H]
   );
 
   const handleStageMouseUp = useCallback(() => {
@@ -196,13 +360,14 @@ export function TemplateEditorStep() {
     const newSlot: EditorSlot = {
       id: generateId(),
       type: newSlotType,
-      x: state.snapToGrid ? snap(drawRect.x, g) : drawRect.x,
-      y: state.snapToGrid ? snap(drawRect.y, g) : drawRect.y,
-      width: state.snapToGrid ? Math.max(g, snap(drawRect.w, g)) : drawRect.w,
-      height: state.snapToGrid ? Math.max(g, snap(drawRect.h, g)) : drawRect.h,
+      x: state.snapToGrid ? snap(drawRect.x, g) : round3(drawRect.x),
+      y: state.snapToGrid ? snap(drawRect.y, g) : round3(drawRect.y),
+      width: state.snapToGrid ? Math.max(g, snap(drawRect.w, g)) : round3(drawRect.w),
+      height: state.snapToGrid ? Math.max(g, snap(drawRect.h, g)) : round3(drawRect.h),
       imageFit: newSlotType === 'image' ? 'cover' : undefined,
     };
 
+    record();
     setState((s) => ({
       ...s,
       slots: [...s.slots, newSlot],
@@ -211,37 +376,116 @@ export function TemplateEditorStep() {
     setIsDrawing(false);
     setDrawStart(null);
     setDrawRect(null);
-  }, [isDrawing, selecting, drawRect, newSlotType, state.gridSize, state.snapToGrid]);
+  }, [isDrawing, selecting, drawRect, newSlotType, state.gridSize, state.snapToGrid, record]);
 
   // ── Slot drag ──────────────────────────────────────────────────────────
-  // Dragging a selected slot moves the whole selection: the Konva Transformer
-  // moves its other nodes along and each of them gets its own dragend.
+  // Dragging a selected slot moves the whole selection (Konva drags the other nodes of the
+  // Transformer along). Each node's dragBoundFunc applies the same snap shift: the bounding box
+  // of the moved slots snaps to guides (page, other slots), otherwise to the grid.
+
+  const dragRef = useRef<{ ids: string[]; start: Map<string, { x: number; y: number }>; box: { x: number; y: number; width: number; height: number } } | null>(null);
+
+  const setGuidesIfChanged = useCallback((next: SnapGuides) => {
+    setGuides((g) => (g.x.join() === next.x.join() && g.y.join() === next.y.join() ? g : next));
+  }, []);
 
   const handleSlotDragStart = useCallback((id: string) => {
+    const s = stateRef.current;
+    const ids = s.selectedIds.includes(id) ? s.selectedIds : [id];
+    const moving = s.slots.filter((sl) => ids.includes(sl.id));
+    dragRef.current = {
+      ids,
+      start: new Map(moving.map((sl) => [sl.id, { x: sl.x, y: sl.y }])),
+      box: slotBounds(moving)!,
+    };
+    record();
     // a slot outside the selection is dragged alone
-    setState((s) => (s.selectedIds.includes(id) ? s : { ...s, selectedIds: [id] }));
-  }, []);
+    if (!s.selectedIds.includes(id)) setState((st) => ({ ...st, selectedIds: [id] }));
+  }, [record]);
+
+  const dragBound = useCallback(
+    (id: string, pos: { x: number; y: number }) => {
+      const drag = dragRef.current;
+      const start = drag?.start.get(id);
+      if (!drag || !start) return pos;
+      const s = stateRef.current;
+      const { box } = drag;
+      // proposed shift of the whole selection, kept on the page
+      let dx = canvasToPct(pos.x, CANVAS_W) - start.x;
+      let dy = canvasToPct(pos.y, CANVAS_H) - start.y;
+      dx = Math.min(Math.max(dx, -box.x), 100 - box.x - box.width);
+      dy = Math.min(Math.max(dy, -box.y), 100 - box.y - box.height);
+      const others = s.slots.filter((sl) => !drag.ids.includes(sl.id));
+      const snapped = snapMove(
+        { ...box, x: box.x + dx, y: box.y + dy },
+        others,
+        s.snapToSlots ? SNAP_THRESHOLD : 0,
+        s.snapToGrid ? s.gridSize : 0,
+      );
+      setGuidesIfChanged({ x: snapped.x, y: snapped.y });
+      return {
+        x: pctToCanvas(round3(start.x + dx + snapped.dx), CANVAS_W),
+        y: pctToCanvas(round3(start.y + dy + snapped.dy), CANVAS_H),
+      };
+    },
+    [CANVAS_W, CANVAS_H, setGuidesIfChanged],
+  );
 
   const handleSlotDragEnd = useCallback(
     (id: string, e: Konva.KonvaEventObject<DragEvent>) => {
       const node = e.target;
-      let x = canvasToPct(node.x(), CANVAS_W);
-      let y = canvasToPct(node.y(), CANVAS_H);
-      if (state.snapToGrid) {
-        x = snap(x, state.gridSize);
-        y = snap(y, state.gridSize);
-        node.x(pctToCanvas(x, CANVAS_W));
-        node.y(pctToCanvas(y, CANVAS_H));
-      }
+      const x = round3(canvasToPct(node.x(), CANVAS_W));
+      const y = round3(canvasToPct(node.y(), CANVAS_H));
+      setGuidesIfChanged({ x: [], y: [] });
       setState((s) => ({
         ...s,
         slots: s.slots.map((sl) => (sl.id === id ? { ...sl, x, y } : sl)),
       }));
     },
-    [state.snapToGrid, state.gridSize]
+    [CANVAS_W, CANVAS_H, setGuidesIfChanged]
   );
 
-  // ── Transform end (resize) ────────────────────────────────────────────────
+  // ── Resize ───────────────────────────────────────────────────────────────
+
+  /** Snap the edges the Transformer moves (box of the whole selection, in canvas pixels) */
+  const transformBound = useCallback(
+    (oldBox: { x: number; y: number; width: number; height: number; rotation: number }, newBox: typeof oldBox) => {
+      const minPx = 10;
+      if (newBox.width < minPx || newBox.height < minPx) return oldBox;
+      const s = stateRef.current;
+      const eps = 0.01;
+      const edges = {
+        left: Math.abs(newBox.x - oldBox.x) > eps,
+        right: Math.abs(newBox.x + newBox.width - (oldBox.x + oldBox.width)) > eps,
+        top: Math.abs(newBox.y - oldBox.y) > eps,
+        bottom: Math.abs(newBox.y + newBox.height - (oldBox.y + oldBox.height)) > eps,
+      };
+      const others = s.slots.filter((sl) => !s.selectedIds.includes(sl.id));
+      const pct = {
+        x: canvasToPct(newBox.x, CANVAS_W),
+        y: canvasToPct(newBox.y, CANVAS_H),
+        width: canvasToPct(newBox.width, CANVAS_W),
+        height: canvasToPct(newBox.height, CANVAS_H),
+      };
+      const snapped = snapResize(
+        pct,
+        edges,
+        others,
+        s.snapToSlots ? SNAP_THRESHOLD : 0,
+        s.snapToGrid ? s.gridSize : 1,
+        s.snapToGrid ? s.gridSize : 0,
+      );
+      setGuidesIfChanged(snapped.guides);
+      return {
+        ...newBox,
+        x: pctToCanvas(snapped.x, CANVAS_W),
+        y: pctToCanvas(snapped.y, CANVAS_H),
+        width: pctToCanvas(snapped.width, CANVAS_W),
+        height: pctToCanvas(snapped.height, CANVAS_H),
+      };
+    },
+    [CANVAS_W, CANVAS_H, setGuidesIfChanged],
+  );
 
   const handleTransformEnd = useCallback(
     (id: string, e: Konva.KonvaEventObject<Event>) => {
@@ -251,17 +495,11 @@ export function TemplateEditorStep() {
       node.scaleX(1);
       node.scaleY(1);
 
-      let x = canvasToPct(node.x(), CANVAS_W);
-      let y = canvasToPct(node.y(), CANVAS_H);
-      let width = canvasToPct(node.width() * scaleX, CANVAS_W);
-      let height = canvasToPct(node.height() * scaleY, CANVAS_H);
-
-      if (state.snapToGrid) {
-        x = snap(x, state.gridSize);
-        y = snap(y, state.gridSize);
-        width = Math.max(state.gridSize, snap(width, state.gridSize));
-        height = Math.max(state.gridSize, snap(height, state.gridSize));
-      }
+      const x = round3(canvasToPct(node.x(), CANVAS_W));
+      const y = round3(canvasToPct(node.y(), CANVAS_H));
+      const width = round3(canvasToPct(node.width() * scaleX, CANVAS_W));
+      const height = round3(canvasToPct(node.height() * scaleY, CANVAS_H));
+      setGuidesIfChanged({ x: [], y: [] });
 
       setState((s) => ({
         ...s,
@@ -270,30 +508,65 @@ export function TemplateEditorStep() {
         ),
       }));
     },
-    [state.snapToGrid, state.gridSize]
+    [CANVAS_W, CANVAS_H, setGuidesIfChanged]
   );
 
   // ── Delete selected slot ─────────────────────────────────────────────────
 
   const deleteSelected = useCallback(() => {
-    if (state.selectedIds.length === 0) return;
+    if (stateRef.current.selectedIds.length === 0) return;
+    record();
     setState((s) => ({
       ...s,
       slots: s.slots.filter((sl) => !s.selectedIds.includes(sl.id)),
       selectedIds: [],
     }));
-  }, [state.selectedIds]);
+  }, [record]);
+
+  // ── Save, load, leave ────────────────────────────────────────────────────
+
+  const editPageIndex = project && templateEditor?.returnStep === 'edit' ? selectionToPageIndex(selectedPageIndex) : null;
+
+  const save = useCallback(
+    (applyToPage: boolean) => {
+      const template = toTemplate(stateRef.current);
+      saveCustomTemplate(template, applyToPage && editPageIndex !== null ? { applyToPageIndex: editPageIndex } : undefined);
+      setSavedKey(contentKey(stateRef.current));
+      if (applyToPage) {
+        closeTemplateEditor();
+        return;
+      }
+      setSavedNote(`„${template.name}“ gespeichert`);
+      setTimeout(() => setSavedNote(null), 2500);
+    },
+    [saveCustomTemplate, closeTemplateEditor, editPageIndex],
+  );
+
+  const confirmDiscard = () => !dirty || window.confirm('Ungespeicherte Änderungen an der Vorlage verwerfen?');
+
+  const load = (template: PageTemplate | undefined): boolean => {
+    if (!confirmDiscard()) return false;
+    const next = stateFor(template, {
+      gridSize: state.gridSize,
+      snapToGrid: state.snapToGrid,
+      snapToSlots: state.snapToSlots,
+      showGrid: state.showGrid,
+    });
+    setState(next);
+    setSavedKey(template ? contentKey(next) : contentKey({ ...next, slots: [] }));
+    setExportJson(null);
+    resetHistory();
+    return true;
+  };
+
+  const leave = () => {
+    if (confirmDiscard()) closeTemplateEditor();
+  };
 
   // ── Export as JSON ──────────────────────────────────────────────────────
 
   const handleExport = useCallback(() => {
-    const template: PageTemplate = {
-      id: generateId(),
-      name: state.name,
-      category: state.category,
-      slots: state.slots.map(({ selected: _s, ...slot }) => slot),
-    };
-    setExportJson(JSON.stringify(template, null, 2));
+    setExportJson(JSON.stringify(toTemplate(state), null, 2));
   }, [state]);
 
   // ── Download JSON ────────────────────────────────────────────────────────
@@ -309,17 +582,26 @@ export function TemplateEditorStep() {
     URL.revokeObjectURL(url);
   }, [exportJson, state.name]);
 
-  // ── Keyboard: Delete, Ctrl+A, Escape, arrow keys ─────────────────────────
+  // ── Keyboard: Delete, Ctrl+A, Ctrl+Z/Y, Escape, arrow keys ───────────────
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       // typing in the name, category or property fields must not touch the slots
       const target = e.target as HTMLElement;
       if (target.closest('input, select, textarea')) return;
-      if (e.key === 'Delete' || e.key === 'Backspace') {
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      if (mod && key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      } else if (mod && key === 'y') {
+        e.preventDefault();
+        redo();
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         deleteSelected();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      } else if (mod && key === 'a') {
         e.preventDefault();
         setState((s) => ({ ...s, selectedIds: s.slots.map((sl) => sl.id) }));
       } else if (e.key === 'Escape') {
@@ -330,14 +612,18 @@ export function TemplateEditorStep() {
         const step = e.shiftKey ? state.gridSize : 1;
         const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
         const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
-        updateSelected((slots, ids) => moveSlots(slots, ids, dx, dy));
+        updateSelected((slots, ids) => moveSlots(slots, ids, dx, dy), 'arrow');
       }
     },
-    [deleteSelected, updateSelected, state.selectedIds.length, state.gridSize]
+    [deleteSelected, updateSelected, undo, redo, state.selectedIds.length, state.gridSize]
   );
 
   const align = (alignment: SlotAlignment) => updateSelected((slots, ids) => alignSlots(slots, ids, alignment));
   const matchSize = (match: SlotSizeMatch) => updateSelected((slots, ids) => matchSlotSize(slots, ids, match));
+
+  const canUndo = history.current.past.length > 0;
+  const canRedo = history.current.future.length > 0;
+  const libraryHasCurrent = customTemplates.some((t) => t.id === state.id);
 
   // ── Grid lines ───────────────────────────────────────────────────────────
 
@@ -392,10 +678,26 @@ export function TemplateEditorStep() {
           background: 'var(--color-surface)',
         }}
       >
-        <button className="btn btn-secondary" onClick={() => setStep('template')}>
+        <button className="btn btn-secondary" onClick={leave}>
           ← Zurück
         </button>
-        <h2 style={{ margin: 0 }}>Template-Editor</h2>
+        <h2 style={{ margin: 0, whiteSpace: 'nowrap' }}>Template-Editor</h2>
+        <button className="btn btn-secondary btn-icon" data-testid="template-undo" title="Rückgängig (Strg+Z)" disabled={!canUndo} onClick={undo}>
+          ↶
+        </button>
+        <button className="btn btn-secondary btn-icon" data-testid="template-redo" title="Wiederholen (Strg+Umschalt+Z)" disabled={!canRedo} onClick={redo}>
+          ↷
+        </button>
+        {dirty && (
+          <span data-testid="template-dirty" style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+            Nicht gespeichert
+          </span>
+        )}
+        {savedNote && (
+          <span role="status" style={{ fontSize: '0.8rem', color: 'var(--color-success, #16a34a)' }}>
+            {savedNote}
+          </span>
+        )}
         <div style={{ flex: 1 }} />
         <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
           Auf Canvas ziehen: neuer Slot · Shift-Klick/Shift-Ziehen: mehrere wählen · Pfeiltasten: verschieben · Entf: löschen
@@ -454,6 +756,30 @@ export function TemplateEditorStep() {
             </div>
           </div>
 
+          {/* Page format */}
+          <div>
+            <div className="section-title">Seitenformat</div>
+            {project ? (
+              <div data-testid="template-format" style={{ fontSize: '0.875rem' }}>
+                {project.size.width} × {project.size.height} {project.size.unit} (Projekt)
+              </div>
+            ) : (
+              <select
+                data-testid="template-format"
+                value={formatId}
+                onChange={(e) => setFormatId(e.target.value)}
+                style={{ width: '100%', padding: '4px', borderRadius: '4px', border: '1px solid var(--color-border)' }}
+              >
+                {FORMATS.map((f) => (
+                  <option key={f.id} value={f.id}>{f.label}</option>
+                ))}
+              </select>
+            )}
+            <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', margin: '4px 0 0' }}>
+              Plätze werden in Prozent der Seite gespeichert und passen zu jedem Format.
+            </p>
+          </div>
+
           {/* Grid settings */}
           <div>
             <div className="section-title">Raster</div>
@@ -472,6 +798,15 @@ export function TemplateEditorStep() {
                 onChange={(e) => setState((s) => ({ ...s, showGrid: e.target.checked }))}
               />
               Raster anzeigen
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-xs)', marginBottom: '8px', fontSize: '0.875rem' }}>
+              <input
+                type="checkbox"
+                data-testid="snap-to-slots"
+                checked={state.snapToSlots}
+                onChange={(e) => setState((s) => ({ ...s, snapToSlots: e.target.checked }))}
+              />
+              An Plätzen einrasten (Hilfslinien)
             </label>
             <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-xs)', fontSize: '0.875rem' }}>
               <span>Größe:</span>
@@ -495,6 +830,25 @@ export function TemplateEditorStep() {
           {/* Actions */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-xs)', marginTop: 'auto' }}>
             <button
+              className="btn btn-primary"
+              data-testid="template-save"
+              disabled={state.slots.length === 0}
+              onClick={() => save(false)}
+              title="In „Meine Vorlagen“ speichern – in allen Projekten verfügbar"
+            >
+              {libraryHasCurrent ? 'Vorlage speichern' : 'In meinen Vorlagen speichern'}
+            </button>
+            {editPageIndex !== null && (
+              <button
+                className="btn btn-primary"
+                data-testid="template-save-apply"
+                disabled={state.slots.length === 0}
+                onClick={() => save(true)}
+              >
+                Speichern &amp; auf Seite anwenden
+              </button>
+            )}
+            <button
               className="btn btn-secondary"
               disabled={selectionCount === 0}
               onClick={deleteSelected}
@@ -504,12 +858,18 @@ export function TemplateEditorStep() {
             <button
               className="btn btn-secondary"
               disabled={state.slots.length === 0}
-              onClick={() => setState((s) => ({ ...s, slots: [], selectedIds: [] }))}
+              onClick={() => {
+                record();
+                setState((s) => ({ ...s, slots: [], selectedIds: [] }));
+              }}
             >
               Alle löschen
             </button>
+            <button className="btn btn-secondary" data-testid="template-new" onClick={() => load(undefined)}>
+              Neue Vorlage
+            </button>
             <button
-              className="btn btn-primary"
+              className="btn btn-secondary"
               disabled={state.slots.length === 0}
               onClick={handleExport}
             >
@@ -521,30 +881,61 @@ export function TemplateEditorStep() {
           <TemplateShare
             exportedJson={exportJson ?? undefined}
             onImport={(template) => {
-              setState({
-                name: template.name,
-                category: template.category ?? '',
-                slots: template.slots.map((s) => ({ ...s, selected: false })),
-                selectedIds: [],
-                showGrid: state.showGrid,
-                gridSize: state.gridSize,
-                snapToGrid: state.snapToGrid,
-              });
-              setExportJson(null);
+              // an imported template is new until it is saved (a built-in id gets a new one)
+              if (load({ ...template, category: template.category ?? CUSTOM_TEMPLATE_CATEGORY })) setSavedKey('');
             }}
           />
+
+          {/* Own templates (library) */}
+          <div data-testid="template-library">
+            <div className="section-title">Meine Vorlagen ({customTemplates.length})</div>
+            {customTemplates.length === 0 ? (
+              <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', margin: 0 }}>
+                Noch keine gespeichert. Gespeicherte Vorlagen stehen im Seiten-Editor unter „Seiten-Layout“ bereit.
+              </p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                {customTemplates.map((t) => (
+                  <div
+                    key={t.id}
+                    className={`template-library-item ${t.id === state.id ? 'selected' : ''}`}
+                    data-testid="template-library-item"
+                  >
+                    <button className="template-library-open" onClick={() => t.id !== state.id && load(t)} title="Bearbeiten">
+                      <span style={{ width: 36, flexShrink: 0 }}>
+                        <PageTemplatePreview template={t} width={36} height={Math.round(36 / aspect)} />
+                      </span>
+                      <span className="template-library-name">{t.name}</span>
+                    </button>
+                    <button
+                      className="btn btn-secondary btn-icon"
+                      title="Aus „Meine Vorlagen“ löschen (Projekte, die sie nutzen, behalten ihre Kopie)"
+                      aria-label={`${t.name} löschen`}
+                      onClick={() => {
+                        if (window.confirm(`Vorlage „${t.name}“ aus „Meine Vorlagen“ löschen?`)) deleteCustomTemplate(t.id);
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </aside>
 
         {/* ── Canvas ─────────────────────────────────────────────── */}
         <main
+          ref={areaRef}
           style={{
             flex: 1,
+            minWidth: 0,
             overflow: 'auto',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             background: 'var(--color-background)',
-            padding: 'var(--spacing-xl)',
+            padding: CANVAS_PADDING,
           }}
         >
           <div style={{ boxShadow: '0 4px 24px rgba(0,0,0,0.15)' }}>
@@ -593,6 +984,7 @@ export function TemplateEditorStep() {
                       draggable
                       onClick={(e) => selectSlot(slot.id, e.evt.shiftKey || e.evt.ctrlKey || e.evt.metaKey)}
                       onTap={() => selectSlot(slot.id, false)}
+                      dragBoundFunc={(pos) => dragBound(slot.id, pos)}
                       onDragStart={() => handleSlotDragStart(slot.id)}
                       onDragEnd={(e) => handleSlotDragEnd(slot.id, e)}
                       onTransformEnd={(e) => handleTransformEnd(slot.id, e)}
@@ -646,6 +1038,14 @@ export function TemplateEditorStep() {
                   />
                 )}
 
+                {/* Snap guides */}
+                {guides.x.map((gx) => (
+                  <Rect key={`sx${gx}`} name="snap-guide" x={pctToCanvas(gx, CANVAS_W) - 0.5} y={0} width={1} height={CANVAS_H} fill="#ec4899" listening={false} />
+                ))}
+                {guides.y.map((gy) => (
+                  <Rect key={`sy${gy}`} name="snap-guide" x={0} y={pctToCanvas(gy, CANVAS_H) - 0.5} width={CANVAS_W} height={1} fill="#ec4899" listening={false} />
+                ))}
+
                 {/* Transformer for selected slot */}
                 <Transformer
                   ref={transformerRef}
@@ -655,11 +1055,10 @@ export function TemplateEditorStep() {
                       : []
                   }
                   keepRatio={false}
-                  boundBoxFunc={(oldBox, newBox) => ({
-                    ...newBox,
-                    width: Math.max(10, newBox.width),
-                    height: Math.max(10, newBox.height),
-                  })}
+                  rotateEnabled={false}
+                  ignoreStroke
+                  onTransformStart={() => record()}
+                  boundBoxFunc={transformBound}
                 />
               </Layer>
             </Stage>
@@ -744,14 +1143,7 @@ export function TemplateEditorStep() {
                   Typ
                   <select
                     value={selectedSlot.type}
-                    onChange={(e) =>
-                      setState((s) => ({
-                        ...s,
-                        slots: s.slots.map((sl) =>
-                          sl.id === selectedSlot.id ? { ...sl, type: e.target.value as SlotType } : sl
-                        ),
-                      }))
-                    }
+                    onChange={(e) => updateSlot(selectedSlot.id, { type: e.target.value as SlotType }, 'type')}
                     style={{ display: 'block', width: '100%', marginTop: '2px', padding: '4px', borderRadius: '4px', border: '1px solid var(--color-border)' }}
                   >
                     <option value="image">Bild</option>
@@ -772,15 +1164,7 @@ export function TemplateEditorStep() {
                       max={100}
                       step={state.gridSize}
                       value={Math.round(selectedSlot[key])}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setState((s) => ({
-                          ...s,
-                          slots: s.slots.map((sl) =>
-                            sl.id === selectedSlot.id ? { ...sl, [key]: val } : sl
-                          ),
-                        }));
-                      }}
+                      onChange={(e) => updateSlot(selectedSlot.id, { [key]: Number(e.target.value) }, key)}
                       style={{ display: 'block', width: '100%', marginTop: '2px', padding: '4px', borderRadius: '4px', border: '1px solid var(--color-border)' }}
                     />
                   </label>
@@ -790,14 +1174,7 @@ export function TemplateEditorStep() {
                     Bild-Fit
                     <select
                       value={selectedSlot.imageFit ?? 'cover'}
-                      onChange={(e) =>
-                        setState((s) => ({
-                          ...s,
-                          slots: s.slots.map((sl) =>
-                            sl.id === selectedSlot.id ? { ...sl, imageFit: e.target.value as ImageFit } : sl
-                          ),
-                        }))
-                      }
+                      onChange={(e) => updateSlot(selectedSlot.id, { imageFit: e.target.value as ImageFit }, 'fit')}
                       style={{ display: 'block', width: '100%', marginTop: '2px', padding: '4px', borderRadius: '4px', border: '1px solid var(--color-border)' }}
                     >
                       <option value="cover">Cover</option>

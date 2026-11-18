@@ -2,6 +2,7 @@ import { isPageColor } from '@memoryink/core';
 import { db } from '../db/schema.js';
 import { isValidTemplateId } from './project-service.js';
 import { parsePageContent } from './page-content.js';
+import { validatePageTemplate } from './templates.js';
 import { SHA256_HEX } from '../storage/blob-store.js';
 import * as blobs from './blob-service.js';
 
@@ -15,6 +16,8 @@ import * as blobs from './blob-service.js';
 export const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const MAX_PAGES = 2000;
 export const MAX_IMAGES = 10000;
+/** Own page templates a project may carry (`templates`) */
+export const MAX_TEMPLATES = 500;
 const MAX_NAME = 200;
 
 export interface RemoteProjectInfo {
@@ -121,6 +124,15 @@ export function validateDocument(doc: unknown, projectId: string): string[] {
         errors.push(`images[${i}].metadata.sha256 ungültig`);
       }
     });
+  }
+  if (doc.templates !== undefined) {
+    if (!Array.isArray(doc.templates) || doc.templates.length > MAX_TEMPLATES) {
+      errors.push(`templates: Liste mit höchstens ${MAX_TEMPLATES} Vorlagen`);
+    } else {
+      doc.templates.forEach((t, i) => {
+        if (!validatePageTemplate(t)) errors.push(`templates[${i}] ungültig`);
+      });
+    }
   }
   return errors.slice(0, 50);
 }

@@ -265,4 +265,35 @@ describe('POST /projects/:id/export for synced projects', () => {
     const other = await app.inject({ method: 'POST', url: '/projects/exp-1/export', headers: bearer(tokenB), payload: {} });
     expect(other.statusCode).toBe(404);
   }, 60_000);
+
+  it.skipIf(!chrome)('uses the own templates stored in the project (`templates`) and rejects invalid ones', async () => {
+    const document = {
+      id: 'exp-2',
+      name: 'Eigene Vorlage',
+      createdAt: '2026-11-18T10:00:00.000Z',
+      updatedAt: '2026-11-18T10:00:00.000Z',
+      bookTemplateId: 'classic-a4',
+      size: { width: 210, height: 297, unit: 'mm' },
+      bleed: 3,
+      cover: { id: 'cover-2', templateId: 'full-bleed', content: [] },
+      pages: [{ id: 'page-21', templateId: 'custom-x1', content: [{ slotId: 't', type: 'text', text: 'Hallo' }] }],
+      images: [],
+      fonts: [],
+      templates: [{ id: 'custom-x1', name: 'Eigen', category: 'custom', slots: [{ id: 't', type: 'text', x: 10, y: 10, width: 80, height: 20 }] }],
+    };
+    const bad = await app.inject({
+      method: 'PUT',
+      url: '/sync/projects/exp-2',
+      headers: bearer(tokenA),
+      payload: { document: { ...document, templates: [{ id: 'kaputt id!', slots: [] }] }, baseRevision: 0 },
+    });
+    expect(bad.statusCode).toBe(400);
+    const put = await app.inject({ method: 'PUT', url: '/sync/projects/exp-2', headers: bearer(tokenA), payload: { document, baseRevision: 0 } });
+    expect(put.statusCode).toBe(201);
+
+    const res = await app.inject({ method: 'POST', url: '/projects/exp-2/export', headers: bearer(tokenA), payload: { format: 'pdf', target: 'content' } });
+    expect(res.statusCode).toBe(200);
+    const issues = res.json().report.issues as Array<{ code: string; message: string }>;
+    expect(issues.some((i) => i.code === 'TEMPLATE_MISSING' || /custom-x1/.test(i.message))).toBe(false);
+  }, 60_000);
 });

@@ -11,6 +11,7 @@
  * | page colour (`background`) | page id             | like a field                                                |
  * | slot content               | page id + slot id   | like a field (image + zoom/pan, text + style as one value)  |
  * | image (metadata, group)    | image id + field    | like a field; list = union                                  |
+ * | own template (`templates`) | template id         | like a field; list = union (a copy unused on both sides is dropped) |
  * | delete vs. change          | page id / image id  | the change wins, the element stays                          |
  *
  * An image deleted on one side is only dropped if the other side did not change it and no page of
@@ -20,7 +21,7 @@
  * `applyMergeConflict`. The function is pure; inputs are not modified, the result is plain JSON
  * (dates as ISO strings).
  */
-import type { AnySlotContent, BookProject, Page, ProjectImage } from './index.js';
+import type { AnySlotContent, BookProject, Page, PageTemplate, ProjectImage } from './index.js';
 
 export type MergeSide = 'local' | 'remote';
 
@@ -31,7 +32,8 @@ export type MergeUnit =
   | { kind: 'pageTemplate'; pageId: string }
   | { kind: 'pageBackground'; pageId: string }
   | { kind: 'slot'; pageId: string; slotId: string }
-  | { kind: 'image'; imageId: string; field: 'metadata' | 'group' };
+  | { kind: 'image'; imageId: string; field: 'metadata' | 'group' }
+  | { kind: 'template'; templateId: string };
 
 export interface MergeConflict {
   unit: MergeUnit;
@@ -64,11 +66,12 @@ type Doc = Json & {
   pages?: DocPage[];
   images?: ProjectImage[];
   exportSettings?: Json;
+  templates?: PageTemplate[];
   updatedAt?: string;
 };
 
 /** Keys merged by dedicated rules (everything else is a plain project field) */
-const SPECIAL_KEYS = new Set(['id', 'createdAt', 'updatedAt', 'cover', 'backCover', 'pages', 'images', 'exportSettings']);
+const SPECIAL_KEYS = new Set(['id', 'createdAt', 'updatedAt', 'cover', 'backCover', 'pages', 'images', 'exportSettings', 'templates']);
 
 // ============================================
 // Helpers
@@ -282,6 +285,34 @@ function mergeImages(m: Merger, base: Doc | null, local: Doc, remote: Doc, refer
 }
 
 // ============================================
+// Own templates
+// ============================================
+
+/**
+ * Copies of own page templates, per template id: changed on one side → take it, on both →
+ * conflict. A copy deleted on one side and unchanged on the other is dropped unless a page of
+ * the merged result uses it.
+ */
+function mergeTemplates(m: Merger, base: Doc | null, local: Doc, remote: Doc, used: Set<string>): PageTemplate[] {
+  const b = new Map((base?.templates ?? []).map((t) => [t.id, t]));
+  const l = new Map((local.templates ?? []).map((t) => [t.id, t]));
+  const r = new Map((remote.templates ?? []).map((t) => [t.id, t]));
+  const out: PageTemplate[] = [];
+  for (const id of new Set([...l.keys(), ...r.keys()])) {
+    const bt = b.get(id);
+    const lt = l.get(id);
+    const rt = r.get(id);
+    if (lt && rt) {
+      out.push(plain(m.pick({ kind: 'template', templateId: id }, bt !== undefined, bt, lt, rt)!));
+    } else {
+      const only = (lt ?? rt)!;
+      if (!bt || !eq(only, bt) || used.has(id)) out.push(plain(only));
+    }
+  }
+  return out;
+}
+
+// ============================================
 // merge3
 // ============================================
 
@@ -344,6 +375,14 @@ export function merge3<T extends object = BookProject>(
 
   // Images (after the pages: an image used by the merged pages is never dropped)
   if (l.images || r.images) merged.images = mergeImages(m, b, l, r, usedImageIds(merged));
+
+  // Own templates (after the pages: a template the merged pages use is never dropped)
+  if (l.templates || r.templates) {
+    const used = new Set([merged.cover, merged.backCover, ...(merged.pages ?? [])].filter(Boolean).map((p) => p!.templateId));
+    const templates = mergeTemplates(m, b, l, r, used);
+    if (templates.length > 0) merged.templates = templates;
+    else delete merged.templates;
+  }
 
   merged.id = l.id;
   if (l.updatedAt !== undefined || r.updatedAt !== undefined) merged.updatedAt = laterDate(l.updatedAt, r.updatedAt) as string;
@@ -442,6 +481,16 @@ export function applyMergeConflict<T extends object = BookProject>(project: T, c
       if (unit.field === 'metadata') image.metadata = value as ProjectImage['metadata'];
       else if (value === undefined) delete image.group;
       else image.group = value as string;
+      break;
+    }
+    case 'template': {
+      const list = doc.templates ?? [];
+      const at = list.findIndex((t) => t.id === unit.templateId);
+      if (!value || typeof value !== 'object') {
+        if (at >= 0) list.splice(at, 1);
+      } else if (at >= 0) list[at] = value as PageTemplate;
+      else list.push(value as PageTemplate);
+      doc.templates = list;
       break;
     }
   }

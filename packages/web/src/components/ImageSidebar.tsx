@@ -4,7 +4,7 @@ import { VirtualImageGrid } from './VirtualImageGrid';
 import { PageTemplatePreview } from './PageTemplatePreview';
 
 export function ImageSidebar() {
-  const { project, pageTemplates, selectedPageIndex, changePageTemplate } =
+  const { project, pageTemplates, builtInPageTemplates, selectedPageIndex, changePageTemplate, openTemplateEditor } =
     useAppStore();
 
   if (!project) return null;
@@ -51,16 +51,40 @@ export function ImageSidebar() {
         Seiten-Layout
       </div>
       <div className="template-grid template-grid-compact">
-        {pageTemplates.map((template) => (
-          <div
-            key={template.id}
-            className={`template-card ${currentPage?.templateId === template.id ? 'selected' : ''}`}
-            onClick={() => changePageTemplate(pageIndex, template.id)}
-            title={template.name}
-          >
-            <PageTemplatePreview template={template} width={previewW} height={previewH} fluid />
-          </div>
-        ))}
+        {pageTemplates.map((template) => {
+          const own = !builtInPageTemplates.some((t) => t.id === template.id);
+          return (
+            <div
+              key={template.id}
+              className={`template-card ${currentPage?.templateId === template.id ? 'selected' : ''} ${own ? 'template-card-own' : ''}`}
+              data-testid={own ? 'own-template-card' : undefined}
+              onClick={() => changePageTemplate(pageIndex, template.id)}
+              title={own ? `${template.name} (eigene Vorlage)` : template.name}
+            >
+              <PageTemplatePreview template={template} width={previewW} height={previewH} fluid />
+            </div>
+          );
+        })}
+      </div>
+      <div className="sidebar-actions" style={{ display: 'flex', gap: 'var(--spacing-xs)', marginTop: 'var(--spacing-sm)' }}>
+        <button
+          className="btn btn-secondary"
+          style={{ flex: 1, fontSize: '0.8rem' }}
+          data-testid="edit-page-template"
+          disabled={!currentPage}
+          onClick={() => openTemplateEditor(currentPage?.templateId ?? null)}
+          title="Layout dieser Seite im Vorlagen-Editor anpassen (eingebaute Layouts als Kopie)"
+        >
+          Layout anpassen…
+        </button>
+        <button
+          className="btn btn-secondary"
+          style={{ fontSize: '0.8rem' }}
+          onClick={() => openTemplateEditor(null)}
+          title="Neue eigene Vorlage entwerfen"
+        >
+          + Neu
+        </button>
       </div>
     </aside>
   );

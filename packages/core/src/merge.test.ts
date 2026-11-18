@@ -592,3 +592,55 @@ describe('applyMergeConflict', () => {
     expect(merged.name).toBe('L');
   });
 });
+
+describe('merge3: own templates', () => {
+  const tpl = (id: string, x = 0) => ({ id, name: `Vorlage ${id}`, category: 'custom', slots: [{ id: 's1', type: 'image' as const, x, y: 0, width: 50, height: 50 }] });
+
+  it('unites templates added on both sides', () => {
+    const base = project();
+    const local = edit(base, (d) => {
+      d.templates = [tpl('custom-a')];
+      d.pages[0]!.templateId = 'custom-a';
+    });
+    const remote = edit(base, (d) => {
+      d.templates = [tpl('custom-b')];
+      d.pages[2]!.templateId = 'custom-b';
+    });
+    const { merged, conflicts } = merge3(base, local, remote);
+    expect(merged.templates!.map((t) => t.id).sort()).toEqual(['custom-a', 'custom-b']);
+    expect(conflicts).toEqual([]);
+  });
+
+  it('takes the changed side and reports a conflict if both changed one template', () => {
+    const base = edit(project(), (d) => {
+      d.templates = [tpl('custom-a')];
+      d.pages[0]!.templateId = 'custom-a';
+    });
+    const remote = edit(base, (d) => (d.templates = [tpl('custom-a', 10)]));
+    expect(merge3(base, base, remote).merged.templates![0]!.slots[0]!.x).toBe(10);
+
+    const local = edit(base, (d) => (d.templates = [tpl('custom-a', 20)]));
+    const { merged, conflicts } = merge3(base, local, remote);
+    expect(merged.templates![0]!.slots[0]!.x).toBe(20);
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]!.unit).toEqual({ kind: 'template', templateId: 'custom-a' });
+    const restored = applyMergeConflict(merged, conflicts[0]!)!;
+    expect(restored.templates![0]!.slots[0]!.x).toBe(10);
+  });
+
+  it('drops a copy deleted on one side unless a merged page still uses it', () => {
+    const base = edit(project(), (d) => {
+      d.templates = [tpl('custom-a')];
+      d.pages[0]!.templateId = 'custom-a';
+    });
+    // local switched the page back and dropped the copy; remote left everything alone
+    const local = edit(base, (d) => {
+      d.pages[0]!.templateId = 'single';
+      delete d.templates;
+    });
+    expect(merge3(base, local, base).merged.templates).toBeUndefined();
+    // remote put the template on another page meanwhile: the copy stays
+    const remote = edit(base, (d) => (d.pages[1]!.templateId = 'custom-a'));
+    expect(merge3(base, local, remote).merged.templates!.map((t) => t.id)).toEqual(['custom-a']);
+  });
+});

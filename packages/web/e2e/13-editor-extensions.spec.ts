@@ -234,4 +234,77 @@ test.describe('Editor-Ausbau', () => {
     await page.getByRole('button', { name: '2 Ausgewählte löschen' }).click();
     await expect(page.getByText('1 Slot', { exact: true })).toBeVisible();
   });
+
+  test('Vorlagen-Editor: Hilfslinien, Rückgängig, eigene Vorlage speichern und auf die Seite anwenden', async ({ page }) => {
+    await goToEditStep(page, tmpDir, 1);
+    await page.locator('[data-page="1"]').click();
+    // built-in layout of the page → opened as a copy, back to the page editor afterwards
+    await page.getByTestId('edit-page-template').click();
+    await expect(page.getByRole('heading', { name: 'Template-Editor' })).toBeVisible();
+    await expect(page.getByTestId('template-format')).toContainText('(Projekt)');
+    await expect(page.locator('input[type="text"]').first()).toHaveValue(/\(Kopie\)$/);
+
+    // start from scratch on the same page (canvas in the project's proportions)
+    await page.getByRole('button', { name: 'Alle löschen' }).click();
+    const canvas = page.locator('.konvajs-content canvas').first();
+    const box = (await canvas.boundingBox())!;
+    const at = (xPct: number, yPct: number) => ({ x: box.x + (xPct / 100) * box.width, y: box.y + (yPct / 100) * box.height });
+    const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 3 });
+      await page.mouse.move(to.x, to.y, { steps: 3 });
+      await page.mouse.up();
+    };
+    await drag(at(10, 10), at(30, 40)); // 10/10, 20 × 30
+    await drag(at(50, 50), at(70, 70)); // 50/50, 20 × 20
+    await expect(page.getByText('2 Slots')).toBeVisible();
+
+    const slotsJson = async () => {
+      await page.getByRole('button', { name: 'Als JSON exportieren' }).click();
+      const json = JSON.parse((await page.locator('pre').textContent())!);
+      await page.getByRole('button', { name: 'Schließen' }).click();
+      return json.slots as { x: number; y: number; width: number; height: number }[];
+    };
+
+    // without the grid: drag the second slot so its left edge lands 0.6 % right of the
+    // first slot's right edge (30 %) → it snaps onto it, the top keeps its free position
+    await page.getByLabel('Am Raster einrasten').uncheck();
+    await drag(at(60, 60), at(60 - 19.4, 60 - 7.3));
+    let slots = await slotsJson();
+    expect(slots[1]!.x).toBeCloseTo(30, 1);
+    expect(slots[1]!.y).toBeCloseTo(42.7, 0);
+
+    // undo / redo (buttons and keys)
+    await page.getByTestId('template-undo').click();
+    expect((await slotsJson())[1]!.x).toBeCloseTo(50, 1);
+    await page.getByTestId('template-redo').click();
+    expect((await slotsJson())[1]!.x).toBeCloseTo(30, 1);
+    await page.locator('.section-title').first().click();
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await expect(page.getByText('1 Slot', { exact: true })).toBeVisible();
+    await page.keyboard.press('Control+Shift+z');
+    await expect(page.getByText('2 Slots')).toBeVisible();
+
+    // save into the library and apply to the page
+    await page.locator('input[type="text"]').first().fill('Meine Doppelseite');
+    await expect(page.getByTestId('template-dirty')).toBeVisible();
+    await page.getByTestId('template-save-apply').click();
+    await expect(page.getByRole('heading', { name: 'Template-Editor' })).toHaveCount(0);
+    const own = page.locator('.sidebar-right [data-testid="own-template-card"]');
+    await expect(own).toHaveCount(1);
+    await expect(own).toHaveClass(/selected/);
+    await expect(page.getByTestId('page-preview').locator('.slot-container')).toHaveCount(2);
+
+    // edit it again: the library lists it, saving updates the page
+    await page.getByTestId('edit-page-template').click();
+    await expect(page.locator('input[type="text"]').first()).toHaveValue('Meine Doppelseite');
+    await expect(page.getByTestId('template-library-item')).toHaveCount(1);
+    await page.getByTestId('template-save').click();
+    await expect(page.getByRole('status')).toContainText('gespeichert');
+    await page.getByRole('button', { name: '← Zurück' }).click();
+    await expect(page.getByTestId('page-preview').locator('.slot-container')).toHaveCount(2);
+  });
 });
+

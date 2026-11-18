@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { generateBookLayout } from '@memoryink/layout-engine';
-import { useAppStore } from '../store';
+import { useAppStore, syncOwnTemplates } from '../store';
 import type { BookTemplate } from '@memoryink/core';
 import { PageTemplatePreview } from './PageTemplatePreview';
 
@@ -18,7 +18,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 };
 
 export function TemplateStep() {
-  const { bookTemplates, pageTemplates, project, setStep, importProgress } = useAppStore();
+  const { bookTemplates, pageTemplates, project, setStep, importProgress, openTemplateEditor } = useAppStore();
   const [selectedTemplate, setSelectedTemplate] = useState<BookTemplate | null>(
     bookTemplates[0] ?? null
   );
@@ -57,7 +57,7 @@ export function TemplateStep() {
 
     useAppStore.setState((state) => ({
       project: state.project
-        ? {
+        ? syncOwnTemplates({
             ...state.project,
             bookTemplateId: selectedTemplate.id,
             size: selectedTemplate.defaultSize,
@@ -68,7 +68,7 @@ export function TemplateStep() {
             pages,
             images: state.project.images.map((img) => ({ ...img, used: used.has(img.id) })),
             updatedAt: new Date(),
-          }
+          })
         : null,
       selectedPageIndex: 0,
       activeSlotId: null,
@@ -216,7 +216,7 @@ export function TemplateStep() {
         </button>
         <button
           className="btn btn-secondary"
-          onClick={() => setStep('template-editor')}
+          onClick={() => openTemplateEditor()}
           title="Eigenes Seiten-Template visuell erstellen"
         >
           + Eigenes Template

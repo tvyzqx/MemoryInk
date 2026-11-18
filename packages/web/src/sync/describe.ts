@@ -88,5 +88,12 @@ export function describeConflict(conflict: MergeConflict, project: BookProject |
         ? { label: `Bild „${name}“: Gruppe`, value: plainValue(conflict.overwritten) }
         : { label: `Bild „${name}“: Angaben`, value: 'andere Fassung' };
     }
+    case 'template': {
+      const sample = (conflict.kept ?? conflict.overwritten) as { name?: string } | undefined;
+      return {
+        label: `Eigene Vorlage „${shorten(sample?.name ?? unit.templateId)}“`,
+        value: conflict.overwritten === undefined ? 'nicht vorhanden' : 'andere Fassung',
+      };
+    }
   }
 }

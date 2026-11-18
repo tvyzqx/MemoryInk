@@ -16,7 +16,7 @@ import {
   type ExportSettings,
   type PageTemplate,
 } from '@memoryink/core';
-import { loadPageTemplates, parseClientTemplates } from '../services/templates.js';
+import { exportTemplates, loadPageTemplates, parseClientTemplates } from '../services/templates.js';
 import { currentUser, uploadRateLimit } from '../plugins/auth.js';
 
 const EXPORT_DIR = process.env.EXPORT_DIR || './data/exports';
@@ -249,10 +249,7 @@ export async function exportRoutes(fastify: FastifyInstance, opts: ExportRoutesO
         project = await withBlobPaths(project, currentUser(request).id, opts.derivatives, request.log);
       }
       // Custom page templates of the client (as with POST /export)
-      const templates = new Map(builtInTemplates);
-      for (const t of parseClientTemplates(request.body?.templates)) {
-        if (!templates.has(t.id)) templates.set(t.id, t);
-      }
+      const templates = exportTemplates(builtInTemplates, project.templates, request.body?.templates);
       const projectExportDir = path.join(EXPORT_DIR, projectId);
       await fs.mkdir(projectExportDir, { recursive: true });
       const result = await withExportSlot(() =>
@@ -334,10 +331,7 @@ export async function exportRoutes(fastify: FastifyInstance, opts: ExportRoutesO
         metadata: { ...img.metadata, path: imagePathMap.get(img.id) ?? '' },
       }));
 
-      const templates = new Map(builtInTemplates);
-      for (const t of clientTemplates) {
-        if (!templates.has(t.id)) templates.set(t.id, t);
-      }
+      const templates = exportTemplates(builtInTemplates, project.templates, clientTemplates);
 
       const strict = (rawSettings as { strict?: unknown })?.strict === true;
       const result = await withExportSlot(() =>

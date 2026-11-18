@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { alignSlots, distributeSlots, matchSlotSize, moveSlots, slotBounds, slotsInRect } from './slot-align.js';
+import { alignSlots, distributeSlots, matchSlotSize, moveSlots, slotBounds, slotsInRect, snapMove, snapResize } from './slot-align.js';
 
 const a = { id: 'a', x: 10, y: 10, width: 20, height: 10, type: 'image' as const };
 const b = { id: 'b', x: 40, y: 30, width: 10, height: 30, type: 'text' as const };
@@ -61,5 +61,47 @@ describe('slot alignment', () => {
   it('finds slots touched by a selection rectangle', () => {
     expect(slotsInRect(slots, { x: 0, y: 0, width: 45, height: 35 })).toEqual(['a', 'b']);
     expect(slotsInRect(slots, { x: 91, y: 0, width: 5, height: 5 })).toEqual([]);
+  });
+});
+
+describe('snap guides', () => {
+  const others = [{ id: 'o', x: 10, y: 10, width: 30, height: 20 }];
+
+  it('snaps a moved box to edges and centres of other slots and the page', () => {
+    // left edge 41 → right edge of o (40); the right edge then lands on the page centre too
+    expect(snapMove({ x: 41, y: 60, width: 10, height: 10 }, others, 2)).toEqual({ dx: -1, dy: 0, x: [40, 50], y: [] });
+    // centre 49.5 → page centre 50, top 11 → o top 10
+    const s = snapMove({ x: 44.5, y: 11, width: 10, height: 10 }, others, 1);
+    expect(s).toMatchObject({ dx: 0.5, dy: -1, x: [50], y: [10, 20] }); // bottom edge on o's centre
+    // nothing within the threshold
+    expect(snapMove({ x: 60, y: 60, width: 10, height: 10 }, others, 1)).toEqual({ dx: 0, dy: 0, x: [], y: [] });
+  });
+
+  it('prefers the closest target', () => {
+    // right edge 98.6 → 100 (1.4) vs left edge 41.6 → 40 (1.6)
+    expect(snapMove({ x: 41.6, y: 60, width: 57, height: 10 }, others, 2).dx).toBe(1.4);
+  });
+
+  it('snaps only the resized edges and keeps the opposite ones', () => {
+    const res = snapResize({ x: 50, y: 50, width: 49, height: 29 }, { right: true }, others, 2);
+    // right edge 99 → page edge 100; the bottom edge (79) was not resized and stays
+    expect(res).toMatchObject({ x: 50, y: 50, width: 50, height: 29, guides: { x: [100], y: [] } });
+  });
+
+  it('snaps left/top edges by moving them and never below the minimum size', () => {
+    const res = snapResize({ x: 41, y: 31, width: 20, height: 20 }, { left: true, top: true }, others, 2);
+    expect(res).toMatchObject({ x: 40, width: 21, y: 30, height: 21 });
+    expect(res.guides).toEqual({ x: [40], y: [30] });
+    const tiny = snapResize({ x: 40.5, y: 0, width: 0.8, height: 5 }, { right: true }, others, 2, 1);
+    expect(tiny.width).toBe(0.8);
+  });
+
+  it('falls back to the grid on an axis without a guide', () => {
+    // x: right edge 99.4 → 100; y: no guide near 61.3 / 66.3 / 71.3 → grid 5 → 60
+    expect(snapMove({ x: 89.4, y: 61.3, width: 10, height: 10 }, others, 1, 5)).toEqual({ dx: 0.6, dy: -1.3, x: [100], y: [] });
+    // threshold 0: grid only
+    expect(snapMove({ x: 41, y: 61.3, width: 10, height: 10 }, others, 0, 5)).toMatchObject({ dx: -1, dy: -1.3 });
+    const res = snapResize({ x: 50, y: 50, width: 22.2, height: 10 }, { right: true }, others, 1, 5, 5);
+    expect(res).toMatchObject({ x: 50, width: 20, guides: { x: [], y: [] } });
   });
 });

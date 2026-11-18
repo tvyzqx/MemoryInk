@@ -268,6 +268,10 @@ Buch-Templates definieren Größe, Beschnitt, Seitenfolge und Farbschema:
 
 Der eingebaute Konva-Canvas-Editor erlaubt das Erstellen eigener Seiten-Templates per Drag & Drop und JSON-Export. Mehrere Plätze lassen sich per Shift-/Strg-Klick, Shift-Ziehen (Auswahlrahmen) oder Strg+A wählen und gemeinsam verschieben (Maus, Pfeiltasten: 1 %, mit Shift ein Rasterschritt), ausrichten (links/mittig/rechts/oben/mittig/unten — ein einzelner Platz an der Seite), gleichmäßig verteilen (ab 3 Plätzen) und auf die Breite/Höhe des zuerst gewählten Platzes bringen (`alignSlots`, `distributeSlots`, `matchSlotSize`, `moveSlots` in core).
 
+Die Zeichenfläche hat das Seitenverhältnis des offenen Projekts (ohne Projekt wählbar: 4:3 quer, quadratisch, A4 hoch/quer) und passt sich dem Fenster an; Plätze werden weiterhin in Prozent gespeichert. Beim Verschieben und Größeziehen rasten Plätze an Seitenrändern, Seitenmitte sowie Kanten und Mitten der anderen Plätze ein (rosa Hilfslinien, Abstand 1 %, abschaltbar; sonst am Raster — `snapMove`, `snapResize` in core). Rückgängig/Wiederholen per Knopf oder Strg+Z / Strg+Umschalt+Z / Strg+Y.
+
+**Eigene Vorlagen:** „In meinen Vorlagen speichern“ legt die Vorlage in einer Bibliothek im Browser ab (`localStorage`, Schlüssel `memoryink:templates`); sie erscheint in allen Projekten im Seiten-Editor unter „Seiten-Layout“ (mit ★). Nutzt eine Seite sie, kommt eine Kopie ins Projekt (`project.templates`), damit Sync, andere Geräte und der PDF-Export (`POST /export`, `POST /projects/:id/export`) sie kennen; nicht mehr genutzte Kopien fallen wieder heraus (`syncProjectTemplates`). Im Seiten-Editor öffnet „Layout anpassen…“ das Layout der aktuellen Seite (eingebaute Layouts als Kopie, gleiche Platz-IDs, Inhalte bleiben); „Speichern & auf Seite anwenden“ kehrt mit der neuen Vorlage zurück. Wird eine eigene Vorlage erneut gespeichert, ändern sich die Seiten des offenen Projekts mit (ein Rückgängig-Schritt); andere Projekte behalten ihre Kopie, bis die Vorlage dort erneut angewendet wird.
+
 ---
 
 ## API-Referenz
@@ -335,7 +339,7 @@ GET    /health                 — { status, checks: { database, blobs, previews
 GET    /metrics                — Prometheus (METRICS_TOKEN oder Loopback)
 ```
 
-Projekt-, Seiten- und Bild-IDs vergibt der Client (`[A-Za-z0-9_-]`, max. 64). `POST /projects/:id/export` exportiert synchronisierte Projekte direkt aus den hochgeladenen Originalen (HEIC wird umgewandelt) und nimmt optional `templates` (eigene Seitenvorlagen) im Body an.
+Projekt-, Seiten- und Bild-IDs vergibt der Client (`[A-Za-z0-9_-]`, max. 64). `POST /projects/:id/export` exportiert synchronisierte Projekte direkt aus den hochgeladenen Originalen (HEIC wird umgewandelt) und nimmt optional `templates` (eigene Seitenvorlagen) im Body an; die Kopien im Projekt (`project.templates`) gehen vor.
 
 ### Cloud-Importe
 
