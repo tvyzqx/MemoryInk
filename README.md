@@ -206,13 +206,20 @@ DELETE /session        — Session beenden (Logout)
 
 ```
 GET    /projects           — Projekte auflisten
-POST   /projects           — Projekt erstellen
+POST   /projects           — Projekt erstellen { name, bookTemplateId, size, bleed?, coverTemplateId?, backCoverTemplateId? }
 GET    /projects/:id       — Projekt laden
 PATCH  /projects/:id       — Projekt aktualisieren
 DELETE /projects/:id       — Projekt löschen
+PATCH  /projects/:id/cover       — Cover: Template und/oder Inhalt ändern { templateId?, content? }
+PUT    /projects/:id/back-cover  — Rückseite anlegen bzw. ändern { templateId?, content? }
+DELETE /projects/:id/back-cover  — Rückseite entfernen
+POST   /projects/:id/pages       — Seite hinzufügen { templateId, position }
+PATCH  /projects/:id/pages/:pageId — Seite ändern { templateId?, content? }
 POST   /projects/:id/upload  — Bilder hochladen
 POST   /projects/:id/export  — PDF exportieren
 ```
+
+`GET /projects/:id` liefert `cover`, optional `backCover` und `pages` (nur Innenseiten; `pageCount` in der Liste zählt ebenfalls nur Innenseiten). Beim Template-Wechsel bleibt der Inhalt erhalten (wie im Editor). Template-IDs (`[A-Za-z0-9_-]`, max. 80) und Slot-Inhalte werden geprüft, ungültige Eingaben ergeben HTTP 400.
 
 ### Cloud-Importe
 

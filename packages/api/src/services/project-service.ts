@@ -6,6 +6,21 @@ import type { BookProject, Page, ProjectImage, Size } from '@memoryink/core';
 
 const EXPORT_DIR = process.env.EXPORT_DIR || './data/exports';
 
+/** Values of `pages.is_cover`: content page, front cover, back cover */
+export const PAGE_KIND = { content: 0, cover: 1, backCover: 2 } as const;
+
+/** Template used for a newly created back cover (same as the web editor) */
+export const DEFAULT_BACK_COVER_TEMPLATE = 'back-cover';
+/** Template used for the front cover when none is given */
+export const DEFAULT_COVER_TEMPLATE = 'full-bleed';
+
+const TEMPLATE_ID_RE = /^[\w-]{1,80}$/;
+
+/** Template IDs are stored and later resolved against the template files — keep them simple */
+export function isValidTemplateId(value: unknown): value is string {
+  return typeof value === 'string' && TEMPLATE_ID_RE.test(value);
+}
+
 // ============================================
 // Project CRUD
 // ============================================
@@ -16,6 +31,10 @@ export interface CreateProjectInput {
   size: Size;
   bleed: number;
   fonts?: string[];
+  /** Template of the front cover (e.g. the book template's coverTemplateId) */
+  coverTemplateId?: string;
+  /** Create an (empty) back cover with this template */
+  backCoverTemplateId?: string;
 }
 
 export function createProject(input: CreateProjectInput): BookProject {
@@ -38,12 +57,11 @@ export function createProject(input: CreateProjectInput): BookProject {
     now
   );
 
-  // Create default cover page
-  const coverId = nanoid();
-  db.prepare(`
-    INSERT INTO pages (id, project_id, template_id, position, is_cover, content)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(coverId, id, 'full-bleed', 0, 1, '[]');
+  // Create default cover page (and optional back cover)
+  insertCoverPage(id, PAGE_KIND.cover, input.coverTemplateId || DEFAULT_COVER_TEMPLATE, []);
+  if (input.backCoverTemplateId) {
+    insertCoverPage(id, PAGE_KIND.backCover, input.backCoverTemplateId, []);
+  }
 
   return getProject(id)!;
 }
@@ -58,8 +76,9 @@ export function getProject(id: string): BookProject | null {
   const pages = getProjectPages(id);
   const images = getProjectImages(id);
 
-  const cover = pages.find(p => (p as PageRow).is_cover === 1);
-  const contentPages = pages.filter(p => (p as PageRow).is_cover !== 1);
+  const cover = pages.find(p => p.is_cover === PAGE_KIND.cover);
+  const backCover = pages.find(p => p.is_cover === PAGE_KIND.backCover);
+  const contentPages = pages.filter(p => p.is_cover === PAGE_KIND.content);
 
   return {
     id: row.id,
@@ -73,8 +92,9 @@ export function getProject(id: string): BookProject | null {
       unit: row.size_unit as Size['unit'],
     },
     bleed: row.bleed,
-    cover: cover ? mapPage(cover as PageRow) : { id: '', templateId: 'full-bleed', content: [] },
-    pages: contentPages.map(p => mapPage(p as PageRow)),
+    cover: cover ? mapPage(cover) : { id: '', templateId: DEFAULT_COVER_TEMPLATE, content: [] },
+    ...(backCover ? { backCover: mapPage(backCover) } : {}),
+    pages: contentPages.map(mapPage),
     images: images.map(mapImage),
     fonts: JSON.parse(row.fonts),
   };
@@ -86,7 +106,7 @@ export function listProjects(): Array<{ id: string; name: string; updatedAt: Dat
       p.id,
       p.name,
       p.updated_at,
-      (SELECT COUNT(*) FROM pages WHERE project_id = p.id) as page_count,
+      (SELECT COUNT(*) FROM pages WHERE project_id = p.id AND is_cover = 0) as page_count,
       (SELECT COUNT(*) FROM images WHERE project_id = p.id) as image_count
     FROM projects p
     ORDER BY p.updated_at DESC
@@ -198,12 +218,84 @@ export function updatePage(projectId: string, pageId: string, updates: { templat
   if (fields.length === 0) return null;
 
   values.push(pageId, projectId);
-  db.prepare(`UPDATE pages SET ${fields.join(', ')} WHERE id = ? AND project_id = ?`).run(...values);
+  const result = db.prepare(`UPDATE pages SET ${fields.join(', ')} WHERE id = ? AND project_id = ?`).run(...values);
+  if (result.changes === 0) return null;
 
   touchProject(projectId);
 
-  const row = db.prepare('SELECT * FROM pages WHERE id = ?').get(pageId) as PageRow | undefined;
+  const row = db.prepare('SELECT * FROM pages WHERE id = ? AND project_id = ?').get(pageId, projectId) as PageRow | undefined;
   return row ? mapPage(row) : null;
+}
+
+// ============================================
+// Cover and back cover
+// ============================================
+
+export type CoverSide = 'cover' | 'backCover';
+
+export interface CoverUpdate {
+  templateId?: string;
+  content?: Page['content'];
+}
+
+function insertCoverPage(projectId: string, kind: number, templateId: string, content: Page['content']): void {
+  db.prepare(`
+    INSERT INTO pages (id, project_id, template_id, position, is_cover, content)
+    VALUES (?, ?, ?, 0, ?, ?)
+  `).run(nanoid(), projectId, templateId, kind, JSON.stringify(content));
+}
+
+function getCoverRow(projectId: string, kind: number): PageRow | undefined {
+  return db.prepare('SELECT * FROM pages WHERE project_id = ? AND is_cover = ?').get(projectId, kind) as PageRow | undefined;
+}
+
+/**
+ * Change template and/or content of the front or back cover.
+ *
+ * A missing cover page is created on the fly (back cover: with the default
+ * back cover template unless `templateId` is given). Content of slots that the
+ * new template does not know is kept — like in the editor, so switching back
+ * restores it. Returns null if the project does not exist.
+ */
+export function updateCover(projectId: string, side: CoverSide, updates: CoverUpdate): Page | null {
+  return updateCoverTx(projectId, side, updates);
+}
+
+const updateCoverTx = db.transaction((projectId: string, side: CoverSide, updates: CoverUpdate): Page | null => {
+  const project = db.prepare('SELECT id FROM projects WHERE id = ?').get(projectId);
+  if (!project) return null;
+
+  const kind = PAGE_KIND[side];
+  const existing = getCoverRow(projectId, kind);
+  if (!existing) {
+    const fallback = side === 'cover' ? DEFAULT_COVER_TEMPLATE : DEFAULT_BACK_COVER_TEMPLATE;
+    insertCoverPage(projectId, kind, updates.templateId ?? fallback, updates.content ?? []);
+  } else {
+    const fields: string[] = [];
+    const values: unknown[] = [];
+    if (updates.templateId !== undefined) {
+      fields.push('template_id = ?');
+      values.push(updates.templateId);
+    }
+    if (updates.content !== undefined) {
+      fields.push('content = ?');
+      values.push(JSON.stringify(updates.content));
+    }
+    if (fields.length > 0) {
+      db.prepare(`UPDATE pages SET ${fields.join(', ')} WHERE id = ?`).run(...values, existing.id);
+    }
+  }
+
+  touchProject(projectId);
+  return mapPage(getCoverRow(projectId, kind)!);
+});
+
+/** Remove the back cover. Returns false if the project has none. */
+export function deleteBackCover(projectId: string): boolean {
+  const result = db.prepare('DELETE FROM pages WHERE project_id = ? AND is_cover = ?').run(projectId, PAGE_KIND.backCover);
+  if (result.changes === 0) return false;
+  touchProject(projectId);
+  return true;
 }
 
 export function deletePage(projectId: string, pageId: string): boolean {

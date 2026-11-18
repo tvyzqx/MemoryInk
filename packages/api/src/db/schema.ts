@@ -60,6 +60,8 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_pages_project ON pages(project_id);
   CREATE INDEX IF NOT EXISTS idx_images_project ON images(project_id);
+  -- is_cover: 0 = content page, 1 = front cover, 2 = back cover (at most one each)
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_pages_cover ON pages(project_id, is_cover) WHERE is_cover > 0;
 `);
 
 export function closeDb() {

@@ -1,6 +1,38 @@
 import { FastifyInstance } from 'fastify';
 import * as projectService from '../services/project-service.js';
-import type { Size } from '@memoryink/core';
+import type { Page, Size } from '@memoryink/core';
+
+const MAX_SLOT_CONTENT = 200;
+
+/** Light structural check of page content sent by a client */
+export function parsePageContent(input: unknown): Page['content'] | null {
+  if (!Array.isArray(input) || input.length > MAX_SLOT_CONTENT) return null;
+  for (const item of input) {
+    if (!item || typeof item !== 'object') return null;
+    const c = item as Record<string, unknown>;
+    if (typeof c.slotId !== 'string' || c.slotId.length === 0 || c.slotId.length > 80) return null;
+    if (c.type === 'image' && typeof c.imageId !== 'string') return null;
+    if (c.type === 'text' && typeof c.text !== 'string') return null;
+    if (c.type !== 'image' && c.type !== 'text') return null;
+  }
+  return input as Page['content'];
+}
+
+/** Validate `{ templateId?, content? }`; returns an error message or the parsed update */
+export function parseCoverUpdate(body: unknown): projectService.CoverUpdate | string {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  const update: projectService.CoverUpdate = {};
+  if (b.templateId !== undefined) {
+    if (!projectService.isValidTemplateId(b.templateId)) return 'Invalid templateId';
+    update.templateId = b.templateId;
+  }
+  if (b.content !== undefined) {
+    const content = parsePageContent(b.content);
+    if (!content) return 'Invalid content';
+    update.content = content;
+  }
+  return update;
+}
 
 export async function projectRoutes(fastify: FastifyInstance) {
   // List all projects
@@ -25,10 +57,17 @@ export async function projectRoutes(fastify: FastifyInstance) {
       size: Size;
       bleed?: number;
       fonts?: string[];
+      coverTemplateId?: string;
+      backCoverTemplateId?: string;
     };
-  }>('/projects', async (request) => {
-    const { name, bookTemplateId, size, bleed = 3, fonts = [] } = request.body;
-    return projectService.createProject({ name, bookTemplateId, size, bleed, fonts });
+  }>('/projects', async (request, reply) => {
+    const { name, bookTemplateId, size, bleed = 3, fonts = [], coverTemplateId, backCoverTemplateId } = request.body ?? {};
+    for (const t of [coverTemplateId, backCoverTemplateId]) {
+      if (t !== undefined && !projectService.isValidTemplateId(t)) {
+        return reply.status(400).send({ error: 'Invalid templateId' });
+      }
+    }
+    return projectService.createProject({ name, bookTemplateId, size, bleed, fonts, coverTemplateId, backCoverTemplateId });
   });
 
   // Update project
@@ -58,6 +97,36 @@ export async function projectRoutes(fastify: FastifyInstance) {
   });
 
   // ============================================
+  // Cover / back cover
+  // ============================================
+
+  // Change template and/or content of the front cover
+  fastify.patch<{ Params: { id: string }; Body: unknown }>('/projects/:id/cover', async (request, reply) => {
+    const update = parseCoverUpdate(request.body);
+    if (typeof update === 'string') return reply.status(400).send({ error: update });
+    const page = projectService.updateCover(request.params.id, 'cover', update);
+    if (!page) return reply.status(404).send({ error: 'Project not found' });
+    return page;
+  });
+
+  // Create or change the back cover (created with the default template if missing)
+  fastify.put<{ Params: { id: string }; Body: unknown }>('/projects/:id/back-cover', async (request, reply) => {
+    const update = parseCoverUpdate(request.body);
+    if (typeof update === 'string') return reply.status(400).send({ error: update });
+    const page = projectService.updateCover(request.params.id, 'backCover', update);
+    if (!page) return reply.status(404).send({ error: 'Project not found' });
+    return page;
+  });
+
+  // Remove the back cover
+  fastify.delete<{ Params: { id: string } }>('/projects/:id/back-cover', async (request, reply) => {
+    if (!projectService.deleteBackCover(request.params.id)) {
+      return reply.status(404).send({ error: 'Back cover not found' });
+    }
+    return { success: true };
+  });
+
+  // ============================================
   // Pages
   // ============================================
 
@@ -79,11 +148,9 @@ export async function projectRoutes(fastify: FastifyInstance) {
     Params: { id: string; pageId: string };
     Body: { templateId?: string; content?: unknown[] };
   }>('/projects/:id/pages/:pageId', async (request, reply) => {
-    const page = projectService.updatePage(
-      request.params.id,
-      request.params.pageId,
-      request.body as { templateId?: string; content?: import('@memoryink/core').Page['content'] }
-    );
+    const update = parseCoverUpdate(request.body);
+    if (typeof update === 'string') return reply.status(400).send({ error: update });
+    const page = projectService.updatePage(request.params.id, request.params.pageId, update);
     if (!page) {
       return reply.status(404).send({ error: 'Page not found' });
     }
