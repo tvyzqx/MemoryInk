@@ -11,7 +11,7 @@
 //
 // All values in millimetres, origin top-left of the media box.
 
-import type { SlotDefinition, Size, PaperStock } from './index.js';
+import type { SlotDefinition, Size, PaperStock, ImageFit } from './index.js';
 import { convertUnit, calculateSpine } from './index.js';
 
 export interface MmRect {
@@ -241,6 +241,85 @@ export function effectiveDpi(pixels: number, mm: number): number {
   if (mm <= 0) return Infinity;
   return pixels / (mm / 25.4);
 }
+
+/** Below this effective resolution the editor and the preflight warn */
+export const MIN_RECOMMENDED_DPI = 200;
+/** Below this effective resolution the preflight reports an error */
+export const CRITICAL_DPI = 100;
+
+export type DpiLevel = 'ok' | 'warning' | 'critical';
+
+/** Classify an effective resolution (same thresholds as the export preflight) */
+export function dpiLevel(dpi: number, minDpi = MIN_RECOMMENDED_DPI): DpiLevel {
+  if (dpi < CRITICAL_DPI) return 'critical';
+  if (dpi < minDpi) return 'warning';
+  return 'ok';
+}
+
+/**
+ * Effective print resolution of a source image placed in a slot.
+ *
+ * Single source of truth for the exporter (images.ts) and the editor badge:
+ * `cover` uses the same crop as the export (zoom/pan, bleed extension),
+ * `contain` scales the whole image into the slot, `fill` stretches it.
+ */
+export function imageDpiInRect(
+  srcWidth: number,
+  srcHeight: number,
+  fit: ImageFit,
+  designRect: MmRect,
+  printRect: MmRect,
+  zoom = 1,
+  panX = 0.5,
+  panY = 0.5,
+): number {
+  if (srcWidth <= 0 || srcHeight <= 0) return 0;
+  if (fit === 'contain') {
+    const mmPerPx = Math.min(printRect.width / srcWidth, printRect.height / srcHeight);
+    return effectiveDpi(1, mmPerPx);
+  }
+  if (fit === 'fill') {
+    return Math.min(effectiveDpi(srcWidth, printRect.width), effectiveDpi(srcHeight, printRect.height));
+  }
+  const crop = computeCoverCrop(srcWidth, srcHeight, designRect, printRect, zoom, panX, panY);
+  return effectiveDpi(crop.width, printRect.width);
+}
+
+export interface SlotDpiInput {
+  slot: Pick<SlotDefinition, 'x' | 'y' | 'width' | 'height' | 'type' | 'imageFit'>;
+  /** Trim size of the page / cover panel in mm */
+  pageWidthMm: number;
+  pageHeightMm: number;
+  bleed: number;
+  /** Edges of the panel that are outer trim edges (cover: the spine side is not) */
+  outerEdges?: { left: boolean; top: boolean; right: boolean; bottom: boolean };
+  imageWidth: number;
+  imageHeight: number;
+  fit?: ImageFit;
+  zoom?: number;
+  panX?: number;
+  panY?: number;
+}
+
+/** Effective resolution of an image in a slot of a page, exactly as the export computes it */
+export function slotEffectiveDpi(input: SlotDpiInput): number {
+  const area: MmRect = { x: 0, y: 0, width: input.pageWidthMm, height: input.pageHeightMm };
+  const placement = placeSlot({ ...input.slot, type: 'image' }, area, input.bleed, input.outerEdges);
+  return imageDpiInRect(
+    input.imageWidth,
+    input.imageHeight,
+    input.fit ?? input.slot.imageFit ?? 'cover',
+    placement.designRect,
+    placement.printRect,
+    input.zoom,
+    input.panX,
+    input.panY,
+  );
+}
+
+/** Outer edges of the cover panels — the spine side never bleeds */
+export const FRONT_COVER_EDGES = { left: false, top: true, right: true, bottom: true } as const;
+export const BACK_COVER_EDGES = { left: true, top: true, right: false, bottom: true } as const;
 
 /** Pixel count needed to print `mm` at `dpi` */
 export function pixelsFor(mm: number, dpi: number): number {

@@ -30,7 +30,7 @@
 - [x] Auto-Layout über die Layout-Engine (chronologisch nach EXIF, ausrichtungsbewusst, abwechslungsreich)
 - [ ] Doppelseiten-Ansicht im Editor
 - [ ] Text-Toolbar: vertikale Ausrichtung, Zeilenabstand
-- [ ] Bildqualitäts-Warnung (effektive DPI) schon im Editor anzeigen
+- [x] Bildqualitäts-Warnung (effektive DPI) schon im Editor anzeigen (live, gleiche Berechnung wie der Export)
 - [x] Bild-Zoom und Pan innerhalb Slots
 - [x] Text-Bearbeitung inline
 - [x] Undo/Redo Funktionalität

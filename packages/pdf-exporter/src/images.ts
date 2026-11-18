@@ -4,6 +4,7 @@ import * as crypto from 'node:crypto';
 import {
   computeCoverCrop,
   effectiveDpi,
+  imageDpiInRect,
   pixelsFor,
   type ImageFit,
   type MmRect,
@@ -110,7 +111,7 @@ async function doPrepare(input: PrepareImageInput, key: string): Promise<Prepare
 
   if (input.fit === 'contain') {
     const scale = Math.min(printRect.width / srcW, printRect.height / srcH); // mm per px
-    const dpi = effectiveDpi(1, scale);
+    const dpi = imageDpiInRect(srcW, srcH, 'contain', input.designRect, printRect);
     const targetW = Math.min(srcW, pixelsFor(srcW * scale, input.dpi));
     const targetH = Math.min(srcH, pixelsFor(srcH * scale, input.dpi));
     const info = await finish(
@@ -122,7 +123,7 @@ async function doPrepare(input: PrepareImageInput, key: string): Promise<Prepare
   }
 
   if (input.fit === 'fill') {
-    const dpi = Math.min(effectiveDpi(srcW, printRect.width), effectiveDpi(srcH, printRect.height));
+    const dpi = imageDpiInRect(srcW, srcH, 'fill', input.designRect, printRect);
     const targetW = Math.min(srcW, pixelsFor(printRect.width, input.dpi));
     const targetH = Math.min(srcH, pixelsFor(printRect.height, input.dpi));
     const info = await finish(

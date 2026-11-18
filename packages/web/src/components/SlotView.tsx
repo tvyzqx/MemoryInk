@@ -1,8 +1,15 @@
-import { useRef, useState, useCallback, useEffect } from 'react';
+import { useRef, useState, useCallback, useEffect, useMemo } from 'react';
 import {
+  BACK_COVER_EDGES,
+  BACK_COVER_PAGE_INDEX,
+  COVER_PAGE_INDEX,
   DEFAULT_FONT_FAMILY,
+  FRONT_COVER_EDGES,
+  MIN_RECOMMENDED_DPI,
   MM_PER_PT,
+  dpiLevel,
   sizeToMm,
+  slotEffectiveDpi,
   type SlotDefinition,
   type ProjectImage,
   type ImageSlotContent,
@@ -22,7 +29,9 @@ interface SlotViewProps {
 export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }: SlotViewProps) {
   const { activeSlotId, setActiveSlotId, setSlotZoomPan, setSlotText } = useAppStore();
   const pageSize = useAppStore((s) => s.project?.size);
-  const pageWidthMm = pageSize ? sizeToMm(pageSize).width : 210;
+  const bleed = useAppStore((s) => s.project?.bleed ?? 0);
+  const pageMm = pageSize ? sizeToMm(pageSize) : { width: 210, height: 297 };
+  const pageWidthMm = pageMm.width;
   const isActive = activeSlotId === slot.id;
   const containerRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
@@ -35,6 +44,31 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }
   const zoom = imageContent?.zoom ?? 1;
   const panX = imageContent?.panX ?? 0.5;
   const panY = imageContent?.panY ?? 0.5;
+
+  // Effective print resolution — same computation as the export preflight
+  const imgW = image?.metadata.width ?? 0;
+  const imgH = image?.metadata.height ?? 0;
+  const dpi = useMemo(() => {
+    if (slot.type !== 'image' || imgW <= 0 || imgH <= 0) return null;
+    const outerEdges =
+      pageIndex === COVER_PAGE_INDEX ? FRONT_COVER_EDGES : pageIndex === BACK_COVER_PAGE_INDEX ? BACK_COVER_EDGES : undefined;
+    return Math.round(
+      slotEffectiveDpi({
+        slot,
+        pageWidthMm: pageMm.width,
+        pageHeightMm: pageMm.height,
+        bleed,
+        outerEdges,
+        imageWidth: imgW,
+        imageHeight: imgH,
+        fit: imageContent?.fit,
+        zoom,
+        panX,
+        panY,
+      }),
+    );
+  }, [slot, imgW, imgH, pageIndex, pageMm.width, pageMm.height, bleed, imageContent?.fit, zoom, panX, panY]);
+  const quality = dpi === null ? null : dpiLevel(dpi);
 
   // Resolve text style: template defaults merged with content overrides
   const textStyle = {
@@ -262,6 +296,24 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }
           }}
         >
           {textContent?.text ?? (isEditing ? '' : 'Doppelklick zum Bearbeiten')}
+        </div>
+      )}
+
+      {/* Effective resolution (live, follows zoom) */}
+      {dpi !== null && quality && (
+        <div
+          className={`slot-dpi-badge slot-dpi-${quality}`}
+          data-testid="slot-dpi"
+          data-dpi={dpi}
+          data-level={quality}
+          title={
+            quality === 'ok'
+              ? `Effektive Auflösung: ${dpi} dpi`
+              : `Nur ${dpi} dpi (empfohlen: mindestens ${MIN_RECOMMENDED_DPI} dpi) – das Bild kann unscharf gedruckt werden. Weniger zoomen oder ein größeres Bild verwenden.`
+          }
+        >
+          {quality !== 'ok' && <span aria-hidden="true">⚠ </span>}
+          {dpi} dpi
         </div>
       )}
 

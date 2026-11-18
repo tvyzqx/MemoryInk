@@ -14,6 +14,7 @@ import {
   type PreflightIssue,
   type TextSlotContent,
   type TextStyle,
+  CRITICAL_DPI,
 } from '@memoryink/core';
 import type { ImagePreparer } from './images.js';
 
@@ -134,7 +135,7 @@ async function layoutSlots(
         const dpi = Math.round(prepared.effectiveDpi);
         if (dpi < ctx.minEffectiveDpi) {
           ctx.issues.push({
-            severity: dpi < 100 ? 'error' : 'warning',
+            severity: dpi < CRITICAL_DPI ? 'error' : 'warning',
             code: 'IMAGE_LOW_DPI',
             message: `${pageLabel(pageRef)}: Bild in „${slot.id}“ hat nur ${dpi} dpi (empfohlen: mindestens ${ctx.minEffectiveDpi} dpi) und kann unscharf gedruckt werden.`,
             page: pageRef,

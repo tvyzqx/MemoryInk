@@ -198,3 +198,52 @@ describe('dpi helpers', () => {
     expect(pixelsFor(210, 300)).toBe(2480);
   });
 });
+
+describe('effective DPI per slot (editor badge = export preflight)', () => {
+  const full = { x: 0, y: 0, width: 100, height: 100, type: 'image' as const };
+
+  it('uses the bleed-extended crop for cover fit', async () => {
+    const { slotEffectiveDpi, imageDpiInRect, placeSlot } = await import('./print.js');
+    // 210 mm + 2×3 mm bleed = 216 mm wide print rect; 2551 px ≈ 300 dpi over 216 mm
+    const dpi = slotEffectiveDpi({ slot: full, pageWidthMm: 210, pageHeightMm: 210, bleed: 3, imageWidth: 2551, imageHeight: 2551 });
+    expect(dpi).toBeCloseTo(2551 / (216 / 25.4), 0);
+    const p = placeSlot(full, { x: 0, y: 0, width: 210, height: 210 }, 3);
+    expect(dpi).toBe(imageDpiInRect(2551, 2551, 'cover', p.designRect, p.printRect));
+  });
+
+  it('drops with zoom', async () => {
+    const { slotEffectiveDpi } = await import('./print.js');
+    const base = { slot: full, pageWidthMm: 200, pageHeightMm: 200, bleed: 0, imageWidth: 4000, imageHeight: 3000 };
+    const d1 = slotEffectiveDpi(base);
+    const d2 = slotEffectiveDpi({ ...base, zoom: 2 });
+    expect(d1).toBeCloseTo(3000 / (200 / 25.4), 0);
+    expect(d2).toBeCloseTo(d1 / 2, 0);
+  });
+
+  it('handles contain and fill', async () => {
+    const { slotEffectiveDpi } = await import('./print.js');
+    const base = { slot: full, pageWidthMm: 254, pageHeightMm: 127, bleed: 0, imageWidth: 2000, imageHeight: 1000 };
+    expect(slotEffectiveDpi({ ...base, fit: 'contain' })).toBeCloseTo(200, 5);
+    expect(slotEffectiveDpi({ ...base, fit: 'fill', imageWidth: 3000 })).toBeCloseTo(200, 5);
+  });
+
+  it('does not bleed on the spine side of the cover', async () => {
+    const { slotEffectiveDpi, FRONT_COVER_EDGES } = await import('./print.js');
+    const base = { slot: full, pageWidthMm: 200, pageHeightMm: 200, bleed: 10, imageWidth: 3000, imageHeight: 3000 };
+    const page = slotEffectiveDpi(base);
+    const front = slotEffectiveDpi({ ...base, outerEdges: FRONT_COVER_EDGES });
+    expect(page).toBeCloseTo(3000 / (220 / 25.4), 0);
+    // 210 × 220 mm print rect (no bleed at the spine): the height limits the square crop
+    expect(front).toBeCloseTo((3000 / 220) * 210 / (210 / 25.4), 0);
+  });
+
+  it('returns 0 for unknown image sizes and classifies levels', async () => {
+    const { slotEffectiveDpi, dpiLevel } = await import('./print.js');
+    expect(slotEffectiveDpi({ slot: full, pageWidthMm: 200, pageHeightMm: 200, bleed: 3, imageWidth: 0, imageHeight: 0 })).toBe(0);
+    expect(dpiLevel(300)).toBe('ok');
+    expect(dpiLevel(200)).toBe('ok');
+    expect(dpiLevel(199)).toBe('warning');
+    expect(dpiLevel(99)).toBe('critical');
+    expect(dpiLevel(250, 300)).toBe('warning');
+  });
+});

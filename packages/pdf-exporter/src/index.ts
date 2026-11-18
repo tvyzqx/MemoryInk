@@ -16,6 +16,7 @@ import {
   type PageGeometry,
   type PageTemplate,
   type PreflightIssue,
+  MIN_RECOMMENDED_DPI,
 } from '@memoryink/core';
 import { ImagePreparer } from './images.js';
 import { layoutContentPage, layoutCover, type LayoutContext, type RenderPage } from './layout.js';
@@ -272,7 +273,7 @@ export async function exportToPdf(
       preparer: new ImagePreparer(workDir, opts.dpi, opts.quality),
       issues,
       cropMarks: opts.includeCropMarks,
-      minEffectiveDpi: preset?.minEffectiveDpi ?? Math.min(200, opts.dpi),
+      minEffectiveDpi: preset?.minEffectiveDpi ?? Math.min(MIN_RECOMMENDED_DPI, opts.dpi),
     };
 
     const baseName = sanitizeFilename(project.name);

@@ -325,6 +325,44 @@ body {
   opacity: 1;
 }
 
+.slot-dpi-badge {
+  position: absolute;
+  top: var(--spacing-xs);
+  left: var(--spacing-xs);
+  border-radius: var(--radius-sm);
+  padding: 1px var(--spacing-xs);
+  font-size: 0.625rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: auto;
+  user-select: none;
+  background: rgba(0, 0, 0, 0.45);
+  color: white;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+/* good resolution: only on hover / active slot; problems: always visible */
+.slot-container:hover .slot-dpi-ok,
+.slot-active .slot-dpi-ok {
+  opacity: 1;
+}
+
+.slot-dpi-warning {
+  opacity: 1;
+  background: #f59e0b;
+  color: #1f2937;
+  font-weight: 600;
+}
+
+.slot-dpi-critical {
+  opacity: 1;
+  background: #dc2626;
+  color: white;
+  font-weight: 600;
+}
+
 .slot-zoom-hint {
   position: absolute;
   bottom: var(--spacing-xs);
