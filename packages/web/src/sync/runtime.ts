@@ -298,10 +298,12 @@ export function listOverwritten(projectId: string): Promise<OverwrittenEntry[]> 
 }
 
 async function updateOverwrittenCount(projectId: string): Promise<void> {
-  const overwritten = (await localDb.listOverwritten(projectId)).length;
+  const entries = await localDb.listOverwritten(projectId);
+  const overwritten = entries.length;
+  const overwrittenRemote = entries.filter((e) => e.remote).length;
   useSyncStore.setState((s) => {
     const info = s.infos[projectId];
-    return info ? { infos: { ...s.infos, [projectId]: { ...info, overwritten } } } : s;
+    return info ? { infos: { ...s.infos, [projectId]: { ...info, overwritten, overwrittenRemote } } } : s;
   });
 }
 

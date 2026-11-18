@@ -119,12 +119,24 @@ export interface RemoteProjectInfo {
   deleted: boolean;
 }
 
+/** A unit another device's merge overwrote (stored on the server for the other devices) */
+export interface RemoteConflict {
+  id: number;
+  revision: number;
+  deviceId: string | null;
+  at: string;
+  /** MergeConflict of @memoryink/core */
+  conflict: unknown;
+}
+
 export interface RemoteDocument {
   id: string;
   revision: number;
   /** BookProject as JSON (dates as ISO strings) */
   document: Record<string, unknown>;
   updatedAt: string;
+  /** Overwritten units newer than `conflictsAfter` (servers before this feature: missing) */
+  conflicts?: RemoteConflict[];
 }
 
 /** The server refused the document for good (400/413) */
@@ -160,8 +172,9 @@ export type GetRemoteResult =
   | { kind: 'not_found'; resetAt?: string | null };
 
 /** Current document; `unchanged` if the server still has `knownRevision` */
-export async function getRemoteProject(id: string, knownRevision?: number): Promise<GetRemoteResult> {
-  const res = await apiFetch(`/sync/projects/${encodeURIComponent(id)}`, {
+export async function getRemoteProject(id: string, knownRevision?: number, conflictsAfter?: number): Promise<GetRemoteResult> {
+  const query = conflictsAfter ? `?conflictsAfter=${conflictsAfter}` : '';
+  const res = await apiFetch(`/sync/projects/${encodeURIComponent(id)}${query}`, {
     headers: knownRevision ? { 'If-None-Match': `"${knownRevision}"` } : {},
     cache: 'no-store',
   });
@@ -185,21 +198,32 @@ export type PutRemoteResult =
       document: Record<string, unknown> | null;
       /** Last „Cloud-Daten löschen“ of the account (stage 6) */
       resetAt?: string | null;
+      /** Overwritten units of the project (all kept ones) */
+      conflicts?: RemoteConflict[];
     }
   | { kind: 'missing_blobs'; missing: string[] }
   | { kind: 'id_taken' };
 
-/** Write the document as the successor of `baseRevision` (0: new project) */
+/**
+ * Write the document as the successor of `baseRevision` (0: new project). `overwritten`: units the
+ * merge on this device overwrote, so that the other devices can show them.
+ */
 export async function putRemoteProject(
   id: string,
   document: unknown,
   baseRevision: number,
   deviceId?: string,
+  overwritten?: unknown[],
 ): Promise<PutRemoteResult> {
   const res = await apiFetch(`/sync/projects/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', 'If-Match': `"${baseRevision}"` },
-    body: JSON.stringify({ document, baseRevision, ...(deviceId ? { deviceId } : {}) }),
+    body: JSON.stringify({
+      document,
+      baseRevision,
+      ...(deviceId ? { deviceId } : {}),
+      ...(overwritten?.length ? { overwritten } : {}),
+    }),
   });
   if (res.status === 401) throw new AuthRequiredError();
   if (res.ok) {
@@ -213,6 +237,7 @@ export async function putRemoteProject(
       deleted?: boolean;
       document?: Record<string, unknown> | null;
       resetAt?: string | null;
+      conflicts?: RemoteConflict[];
     };
     if (body.error === 'id_taken') return { kind: 'id_taken' };
     return {
@@ -221,6 +246,7 @@ export async function putRemoteProject(
       deleted: body.deleted === true,
       document: body.document ?? null,
       resetAt: body.resetAt ?? null,
+      conflicts: body.conflicts ?? [],
     };
   }
   if (res.status === 422) {

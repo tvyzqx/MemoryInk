@@ -30,6 +30,8 @@ export interface SyncInfo {
   unavailableImages: number;
   /** Units of another device overwritten by merges and not yet restored or dismissed */
   overwritten: number;
+  /** Of these: merges on another device (notice from the server) */
+  overwrittenRemote: number;
   lastSyncAt: string | null;
   remoteRevision: number;
   /** „Offline verfügbar halten“ (stage 5) */
@@ -102,6 +104,7 @@ function emptyInfo(): SyncInfo {
     pendingUploads: 0,
     unavailableImages: 0,
     overwritten: 0,
+    overwrittenRemote: 0,
     lastSyncAt: null,
     remoteRevision: 0,
     offline: false,
@@ -152,7 +155,7 @@ export class SyncEngine {
     const state = await this.deps.db.getSyncState(projectId);
     if (!state?.enabled) return this.report(projectId, { ...emptyInfo(), phase: 'off' });
     return this.report(projectId, {
-      overwritten: (await this.deps.db.listOverwritten(projectId)).length,
+      ...(await this.overwrittenCounts(projectId)),
       phase:
         state.remoteDeleted !== undefined
           ? 'deleted'
@@ -202,6 +205,8 @@ export class SyncEngine {
       lastSyncAt: null,
       status: 'pending',
       offline: false, // stage 5: previews first, originals on demand
+      // Notices of earlier merges are history for this device
+      ...(doc.conflicts ? { lastConflictId: Math.max(0, ...doc.conflicts.map((c) => c.id)) } : {}),
     });
     const project = await this.applyRemote(doc.id, doc.document, doc.revision, { guard: 'none' });
     return project!;
@@ -391,11 +396,15 @@ export class SyncEngine {
     if (pending > 0) return this.markUploadsPending(projectId, pending);
     if (documentHashes(doc).some((h) => this.rejected.has(h))) return this.markPending(projectId, this.info(projectId).message ?? '');
 
+    /** Units overwritten by merges in this run: sent with the PUT for the other devices */
+    const overwritten: MergeConflict[] = [];
     for (let attempt = 0; attempt < MAX_PUT_ATTEMPTS; attempt++) {
       const state = (await db.getSyncState(projectId))!;
-      const result = await api.putRemoteProject(projectId, doc, state.remoteRevision, this.deps.deviceId);
+      const result = await api.putRemoteProject(projectId, doc, state.remoteRevision, this.deps.deviceId, overwritten);
       switch (result.kind) {
         case 'ok':
+          // A project this device just created has no notices yet: count from the start
+          if (result.created && state.lastConflictId === undefined) await db.putSyncState({ ...state, lastConflictId: 0 });
           return this.markSynced(projectId, json, result.revision);
         case 'missing_blobs':
           pending = await this.uploadMissing(projectId, [], result.missing);
@@ -416,6 +425,7 @@ export class SyncEngine {
             continue;
           }
           if (!result.document) continue;
+          await this.ingestConflicts(projectId, result.conflicts);
           const remoteDoc = toSyncDocument(fromSyncDocument(result.document), new Map());
           const remoteJson = canonicalJson(remoteDoc);
           if (remoteJson === json) return this.markSynced(projectId, json, result.revision); // same content already there
@@ -438,6 +448,7 @@ export class SyncEngine {
             return this.report(projectId, { phase: 'pending' });
           }
           await this.recordOverwritten(projectId, conflicts);
+          overwritten.push(...conflicts);
           const hashes = await db.ensureImageHashes(projectId, this.deps.hash);
           doc = this.withoutRejected(toSyncDocument(applied, hashes));
           json = canonicalJson(doc);
@@ -452,11 +463,12 @@ export class SyncEngine {
   private async pull(projectId: string): Promise<SyncInfo> {
     const { db, api } = this.deps;
     const state = (await db.getSyncState(projectId))!;
-    const result = await api.getRemoteProject(projectId, state.remoteRevision || undefined);
+    const result = await api.getRemoteProject(projectId, state.remoteRevision || undefined, state.lastConflictId);
     switch (result.kind) {
       case 'unchanged':
         return this.markSynced(projectId, state.base, state.remoteRevision);
       case 'ok':
+        await this.ingestConflicts(projectId, result.doc.conflicts);
         if (result.doc.revision > state.remoteRevision) {
           const applied = await this.applyRemote(projectId, result.doc.document, result.doc.revision, { guard: 'editor' });
           if (!applied) {
@@ -599,7 +611,31 @@ export class SyncEngine {
     if (conflicts.length === 0) return;
     const { db } = this.deps;
     await db.addOverwritten(projectId, conflicts, new Date(this.now()).toISOString());
-    this.report(projectId, { overwritten: (await db.listOverwritten(projectId)).length });
+    this.report(projectId, await this.overwrittenCounts(projectId));
+  }
+
+  /**
+   * Overwritten units that merges on other devices sent to the server: store the new ones (not
+   * this device's own) for the notice. The first answer for a project only sets the position.
+   */
+  private async ingestConflicts(projectId: string, conflicts: SyncApi.RemoteConflict[] | undefined): Promise<void> {
+    if (!conflicts) return; // server without this feature
+    const { db } = this.deps;
+    const state = await db.getSyncState(projectId);
+    if (!state) return;
+    const known = state.lastConflictId;
+    if (known !== undefined) {
+      const fresh = conflicts.filter((c) => c.id > known && (!this.deps.deviceId || c.deviceId !== this.deps.deviceId));
+      for (const c of fresh) await db.addOverwritten(projectId, [c.conflict as MergeConflict], c.at, true);
+      if (fresh.length > 0) this.report(projectId, await this.overwrittenCounts(projectId));
+    }
+    const newest = Math.max(known ?? 0, ...conflicts.map((c) => c.id));
+    if (newest !== known) await db.putSyncState({ ...(await db.getSyncState(projectId))!, lastConflictId: newest });
+  }
+
+  private async overwrittenCounts(projectId: string): Promise<Pick<SyncInfo, 'overwritten' | 'overwrittenRemote'>> {
+    const entries = await this.deps.db.listOverwritten(projectId);
+    return { overwritten: entries.length, overwrittenRemote: entries.filter((e) => e.remote).length };
   }
 
   // ============================================

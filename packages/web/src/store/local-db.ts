@@ -281,6 +281,11 @@ export interface SyncState {
    * tombstone. The sync waits until the user restores it or deletes it here too.
    */
   remoteDeleted?: number;
+  /**
+   * Newest server id of the overwritten units of other devices this device has seen (undefined:
+   * none fetched yet — the first answer only sets it, older notices are not shown).
+   */
+  lastConflictId?: number;
 }
 
 export async function getSyncState(projectId: string): Promise<SyncState | null> {
@@ -377,13 +382,15 @@ export interface OverwrittenEntry<C = unknown> {
   at: string;
   /** The merge conflict (`MergeConflict` of @memoryink/core) */
   conflict: C;
+  /** The merge ran on another device (notice fetched from the server); otherwise on this one */
+  remote?: true;
 }
 
 /** Store the conflicts of one merge; keeps at most OVERWRITTEN_LIMIT entries per project */
-export async function addOverwritten<C>(projectId: string, conflicts: C[], at: string): Promise<void> {
+export async function addOverwritten<C>(projectId: string, conflicts: C[], at: string, remote = false): Promise<void> {
   if (conflicts.length === 0) return;
   const store = await tx(STORE_OVERWRITTEN, 'readwrite');
-  for (const conflict of conflicts) store.add({ projectId, at, conflict });
+  for (const conflict of conflicts) store.add({ projectId, at, conflict, ...(remote ? { remote: true } : {}) });
   const keys = (await req(store.index('projectId').getAllKeys(projectId))) as number[];
   keys.sort((a, b) => a - b);
   for (const key of keys.slice(0, Math.max(0, keys.length - OVERWRITTEN_LIMIT))) store.delete(key);

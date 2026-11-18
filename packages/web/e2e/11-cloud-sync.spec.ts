@@ -187,15 +187,38 @@ test.describe('Cloud-Sync zwischen zwei Geräten (MEMORYINK_AUTH=token)', () => 
     await cardsB.last().click();
     await expect.poll(async () => Math.max(await revision(a), await revision(b)), { timeout: 30_000 }).toBe(6);
 
-    const noticeA = a.getByTestId('sync-overwritten');
-    const noticeB = b.getByTestId('sync-overwritten');
+    // The merging device names the other device; the other one gets the notice from the server
+    const merging = (p: Page) => p.getByTestId('sync-overwritten').filter({ hasText: 'von einem anderen Gerät' });
     await expect
-      .poll(async () => (await noticeA.count()) + (await noticeB.count()), { timeout: 20_000 })
+      .poll(async () => (await merging(a).count()) + (await merging(b).count()), { timeout: 20_000 })
       .toBe(1);
-    const [merger, mine, theirs] = (await noticeA.count()) === 1 ? [a, titleA, titleB] : [b, titleB, titleA];
+    const aMerged = (await merging(a).count()) === 1;
+    const [merger, other, mine, theirs] = aMerged ? [a, b, titleA, titleB] : [b, a, titleB, titleA];
     const notice = merger.getByTestId('sync-overwritten');
     await expect(notice).toContainText('1 Änderung von einem anderen Gerät überschrieben');
     await expect(merger.locator('.template-card.selected')).toHaveAttribute('title', mine!);
+
+    // ---- Das andere Gerät sieht beim nächsten Abgleich, dass seine Änderung überschrieben wurde
+    const otherNotice = other.getByTestId('sync-overwritten');
+    await expect(async () => {
+      if ((await otherNotice.count()) === 0) {
+        await other.reload();
+        await other
+          .getByTestId('saved-projects')
+          .getByRole('listitem')
+          .filter({ hasText: projectName })
+          .first()
+          .getByRole('button', { name: 'Öffnen' })
+          .click();
+      }
+      await expect(otherNotice).toContainText('1 Änderung auf einem anderen Gerät überschrieben', { timeout: 8000 });
+    }).toPass({ timeout: 40_000 });
+    await expect(other.locator('.template-card.selected')).toHaveAttribute('title', mine!);
+    await otherNotice.click();
+    const otherEntry = other.getByTestId('sync-overwritten-panel').getByTestId('sync-overwritten-item');
+    await expect(otherEntry).toContainText('Überschrieben auf einem anderen Gerät');
+    await otherEntry.getByRole('button', { name: 'Ausblenden' }).click();
+    await expect(otherNotice).toHaveCount(0);
 
     await notice.click();
     const panel = merger.getByTestId('sync-overwritten-panel');

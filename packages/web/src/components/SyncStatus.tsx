@@ -168,9 +168,7 @@ export function SyncStatus() {
             textDecoration: 'underline',
           }}
         >
-          {overwrittenCount === 1
-            ? '1 Änderung von einem anderen Gerät überschrieben – ansehen'
-            : `${overwrittenCount} Änderungen von einem anderen Gerät überschrieben – ansehen`}
+          {overwrittenLabel(overwrittenCount, info?.overwrittenRemote ?? 0)}
         </button>
       )}
 
@@ -255,6 +253,14 @@ export function SyncStatus() {
   );
 }
 
+/** „N Änderungen … überschrieben – ansehen“: merged here, on another device, or both */
+function overwrittenLabel(count: number, remote: number): string {
+  const what = count === 1 ? '1 Änderung' : `${count} Änderungen`;
+  if (remote === 0) return `${what} von einem anderen Gerät überschrieben – ansehen`;
+  if (remote === count) return `${what} auf einem anderen Gerät überschrieben – ansehen`;
+  return `${what} beim Zusammenführen überschrieben – ansehen`;
+}
+
 const dateFormat = new Intl.DateTimeFormat('de-DE', { dateStyle: 'short', timeStyle: 'short' });
 
 /** List of overwritten units with „Zurückholen“ per unit */
@@ -282,8 +288,9 @@ function OverwrittenPanel({ projectId, count, onClose }: { projectId: string; co
       style={{ position: 'absolute', top: '100%', right: 0, zIndex: 50, width: '360px', fontSize: '0.875rem' }}
     >
       <p style={{ marginBottom: '0.5rem' }}>
-        Beide Geräte haben dieselben Stellen geändert. Gespeichert ist die Fassung dieses Geräts; die Fassung des anderen
-        Geräts lässt sich hier zurückholen.
+        {entries.some((e) => e.remote)
+          ? 'Zwei Geräte haben dieselben Stellen geändert. Gespeichert ist die Fassung des Geräts, das zuletzt gespeichert hat; die überschriebene Fassung lässt sich hier zurückholen.'
+          : 'Beide Geräte haben dieselben Stellen geändert. Gespeichert ist die Fassung dieses Geräts; die Fassung des anderen Geräts lässt sich hier zurückholen.'}
       </p>
       <ul style={{ listStyle: 'none', padding: 0, margin: 0, maxHeight: '300px', overflowY: 'auto' }}>
         {entries.map((entry) => {
@@ -297,7 +304,8 @@ function OverwrittenPanel({ projectId, count, onClose }: { projectId: string; co
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div>{d.label}</div>
                 <div style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  Anderes Gerät: {d.value} · {dateFormat.format(new Date(entry.at))}
+                  {entry.remote ? 'Überschrieben auf einem anderen Gerät' : 'Anderes Gerät'}: {d.value} ·{' '}
+                  {dateFormat.format(new Date(entry.at))}
                   {gone.has(entry.id) && ' · nicht mehr vorhanden'}
                 </div>
               </div>

@@ -24,6 +24,13 @@ class FakeServer {
   beforePut?: () => void;
   /** „Cloud-Daten löschen“ (stage 6) */
   resetAt: string | null = null;
+  /** Overwritten units sent with PUTs (for the other devices) */
+  conflicts: Array<{ id: number; projectId: string; revision: number; deviceId: string | null; at: string; conflict: unknown }> = [];
+  private conflictsFor(id: string, after = 0) {
+    return this.conflicts
+      .filter((c) => c.projectId === id && c.id > after)
+      .map(({ projectId: _p, ...c }) => c);
+  }
 
   reset(at = new Date().toISOString()) {
     this.blobs.clear();
@@ -64,16 +71,19 @@ class FakeServer {
       this.tombstones.set(id, revision + 1);
       return { kind: 'ok' };
     },
-    getRemoteProject: async (id, known): Promise<GetRemoteResult> => {
+    getRemoteProject: async (id, known, conflictsAfter): Promise<GetRemoteResult> => {
       this.calls.push(`get:${id}`);
       const tomb = this.tombstones.get(id);
       if (tomb !== undefined) return { kind: 'deleted', revision: tomb };
       const d = this.docs.get(id);
       if (!d) return { kind: 'not_found', resetAt: this.resetAt };
       if (known === d.revision) return { kind: 'unchanged' };
-      return { kind: 'ok', doc: { id, revision: d.revision, document: structuredClone(d.document), updatedAt: '' } };
+      return {
+        kind: 'ok',
+        doc: { id, revision: d.revision, document: structuredClone(d.document), updatedAt: '', conflicts: this.conflictsFor(id, conflictsAfter) },
+      };
     },
-    putRemoteProject: async (id, document, base): Promise<PutRemoteResult> => {
+    putRemoteProject: async (id, document, base, deviceId, overwritten): Promise<PutRemoteResult> => {
       this.calls.push(`put:${id}@${base}`);
       this.beforePut?.();
       const tomb = this.tombstones.get(id);
@@ -86,11 +96,28 @@ class FakeServer {
       const d = this.docs.get(id);
       const current = d?.revision ?? 0;
       if (base !== current) {
-        return { kind: 'conflict', revision: current, deleted: false, document: d?.document ?? null, resetAt: this.resetAt };
+        return {
+          kind: 'conflict',
+          revision: current,
+          deleted: false,
+          document: d?.document ?? null,
+          resetAt: this.resetAt,
+          conflicts: d ? this.conflictsFor(id) : [],
+        };
       }
       const missing = documentHashes(document as { images: unknown }).filter((h) => !this.blobs.has(h));
       if (missing.length) return { kind: 'missing_blobs', missing };
       this.docs.set(id, { revision: current + 1, document: structuredClone(document) as Record<string, unknown> });
+      for (const conflict of overwritten ?? []) {
+        this.conflicts.push({
+          id: this.conflicts.length + 1,
+          projectId: id,
+          revision: current + 1,
+          deviceId: deviceId ?? null,
+          at: new Date().toISOString(),
+          conflict: structuredClone(conflict),
+        });
+      }
       return { kind: 'ok', revision: current + 1, created: !d };
     },
   };
@@ -311,6 +338,61 @@ describe('SyncEngine', () => {
     server.calls = [];
     await e.sync('p1');
     expect(server.calls).toEqual(['get:p1']);
+  });
+
+  it('shows units another device overwrote (notice from the server), but not its own', async () => {
+    const server = new FakeServer();
+    const e = engine(server, { deviceId: 'device-a' });
+    await localDb.saveProject(twoPages('p1'));
+    await e.enable('p1');
+    expect((await localDb.getSyncState('p1'))!.lastConflictId).toBe(0); // created here: no history
+
+    // Device A wrote „Meine Version“; device B merged and overwrote it, sending the conflict along
+    await localDb.saveProject({ ...twoPages('p1'), name: 'Meine Version' });
+    await e.sync('p1');
+    const fromB = { unit: { kind: 'field', path: ['name'] }, winner: 'local', kept: 'Version B', overwritten: 'Meine Version' };
+    const remote = structuredClone(server.docs.get('p1')!.document);
+    remote.name = 'Version B';
+    expect(await server.api.putRemoteProject('p1', remote, 2, 'device-b', [fromB])).toMatchObject({ kind: 'ok', revision: 3 });
+
+    const info = await e.sync('p1');
+    expect(info).toMatchObject({ remoteRevision: 3, overwritten: 1, overwrittenRemote: 1 });
+    expect((await loadLocal('p1')).name).toBe('Version B');
+    const [entry] = await localDb.listOverwritten<MergeConflict>('p1');
+    expect(entry).toMatchObject({ remote: true, conflict: fromB });
+    // „Zurückholen“ on device A puts its own value back
+    expect(applyMergeConflict(await loadLocal('p1'), entry!.conflict)!.name).toBe('Meine Version');
+
+    // A merges itself: its own notice comes back from the server but is not added twice
+    remoteEdit(server, 'p1', (d) => {
+      d.bleed = 7;
+    });
+    const changed: BookProject = { ...(await loadLocal('p1')), bleed: 4 };
+    await localDb.saveProject(changed);
+    const merged = await e.sync('p1');
+    expect(merged).toMatchObject({ overwritten: 2, overwrittenRemote: 1 });
+    expect(server.conflicts.at(-1)).toMatchObject({ deviceId: 'device-a', conflict: { overwritten: 7 } });
+    remoteEdit(server, 'p1', (d) => {
+      d.name = 'Noch eine';
+    });
+    await e.sync('p1');
+    expect(await localDb.listOverwritten('p1')).toHaveLength(2);
+  });
+
+  it('a device that loads a project from the cloud starts without old notices', async () => {
+    const server = new FakeServer();
+    await localDb.saveProject(twoPages('p1'));
+    await engine(server, { deviceId: 'device-a' }).enable('p1');
+    server.conflicts.push({ id: 1, projectId: 'p1', revision: 1, deviceId: 'device-a', at: '2026-11-18T00:00:00Z', conflict: { unit: { kind: 'field', path: ['name'] } } });
+
+    await localDb.closeLocalDb();
+    await deleteDb();
+    const b = engine(server, { deviceId: 'device-b' });
+    const got = await server.api.getRemoteProject('p1');
+    if (got.kind !== 'ok') throw new Error('expected ok');
+    await b.adoptRemote(got.doc);
+    expect((await localDb.getSyncState('p1'))!.lastConflictId).toBe(1);
+    expect(await localDb.listOverwritten('p1')).toEqual([]);
   });
 
   it('on 409 with the same unit this device wins and the other value is remembered', async () => {
