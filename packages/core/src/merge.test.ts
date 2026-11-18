@@ -327,6 +327,27 @@ describe('merge3: images', () => {
     expect(conflicts).toEqual([]);
   });
 
+  it('keeps the tray „Zum Einsetzen“ unless the merged pages use the image', () => {
+    const base = project();
+    // local takes i3 out of page c (→ tray)
+    const local = edit(base, (d) => {
+      pageOf(d, 'c').content = [];
+      const i3 = d.images.find((i) => i.id === 'i3')!;
+      i3.used = false;
+      i3.pending = true;
+    });
+    const remote = edit(base, (d) => (d.name = 'x'));
+    const { merged } = merge3(base, local, remote);
+    expect(merged.images.find((i) => i.id === 'i3')?.pending).toBe(true);
+
+    // the other device placed the image again → out of the tray
+    const placedRemote = edit(base, (d) => {
+      pageOf(d, 'a').content = page('a', { s1: 'img:i3' }).content;
+    });
+    const again = merge3(base, local, placedRemote).merged;
+    expect(again.images.find((i) => i.id === 'i3')?.pending).toBeUndefined();
+  });
+
   it('conflicting group: local wins, remote is reported', () => {
     const base = project();
     const local = edit(base, (d) => (d.images[0]!.group = 'A'));

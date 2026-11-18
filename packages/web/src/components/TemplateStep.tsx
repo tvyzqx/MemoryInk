@@ -94,7 +94,8 @@ export function TemplateStep() {
             cover,
             backCover,
             pages,
-            images: state.project.images.map((img) => ({ ...img, used: used.has(img.id) })),
+            // a new layout starts with an empty tray „Zum Einsetzen“
+            images: state.project.images.map(({ pending: _pending, ...img }) => ({ ...img, used: used.has(img.id) })),
             updatedAt: new Date(),
           })
         : null,

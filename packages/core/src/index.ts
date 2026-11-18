@@ -309,6 +309,8 @@ export interface ProjectImage {
   metadata: ImageMetadata;
   /** Whether image is used in the book */
   used: boolean;
+  /** Taken out of the book and not placed again yet — shown in the tray „Zum Einsetzen“ */
+  pending?: boolean;
   /** User-assigned group/category */
   group?: string;
 }
@@ -780,3 +782,4 @@ export * from './custom-templates.js';
 export * from './custom-book-templates.js';
 export * from './template-library.js';
 export * from './blurb.js';
+export * from './image-tray.js';

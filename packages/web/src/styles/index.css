@@ -965,6 +965,32 @@ button.album-card {
   color: var(--color-text);
 }
 
+/* Tray „Zum Einsetzen“: photos taken out of the book */
+.image-tray {
+  margin-bottom: var(--spacing-lg);
+  padding: var(--spacing-sm);
+  border: 2px solid #f59e0b;
+  border-radius: var(--radius-md);
+  background: #fffbeb;
+}
+
+.image-tray-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.image-tray-title {
+  margin: 0;
+  color: #b45309;
+}
+
+.btn.image-tray-clear {
+  padding: 0.15rem 0.5rem;
+  font-size: 0.75rem;
+}
+
 /* Back cover text suggestions */
 .text-suggest {
   position: relative;

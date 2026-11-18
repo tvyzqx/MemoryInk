@@ -19,7 +19,6 @@ import {
   generateId,
   DEFAULT_EXPORT_SETTINGS,
   DEFAULT_BACK_COVER_TEMPLATE,
-  allPages,
   getPageAt,
   IMAGE_FILTERS,
   IMAGE_FITS,
@@ -34,6 +33,9 @@ import {
   type TemplateLibrary,
   putProjectTemplate,
   syncProjectTemplates,
+  updateImageState,
+  clearPending,
+  remapPageContent,
 } from '@memoryink/core';
 import {
   saveProject as saveProjectLocal,
@@ -201,6 +203,8 @@ export interface AppState {
   /** Progress of a running file import (null when idle) */
   importProgress: { done: number; total: number } | null;
   removeImage: (imageId: string) => void;
+  /** Take images out of the tray „Zum Einsetzen“ (all without ids); they stay in the project */
+  clearPendingImages: (imageIds?: string[]) => void;
 
   // Sorting
   sortConfig: SortConfig;
@@ -362,6 +366,18 @@ function writeCustomBookTemplates(templates: BookTemplate[]): void {
 /** Copy own templates the pages use into the project (and drop unused copies) */
 function withTemplates(project: BookProject, state: Pick<AppState, 'customTemplates' | 'builtInPageTemplates'>): BookProject {
   return syncProjectTemplates(project, state.customTemplates, new Set(state.builtInPageTemplates.map((t) => t.id)));
+}
+
+/**
+ * `used` and the tray „Zum Einsetzen“ after an edit of the pages: images that left the book
+ * (taken out, replaced, layout without room, page deleted) go to the tray until placed again.
+ */
+function withImageState(
+  before: BookProject,
+  after: BookProject,
+  state: Pick<AppState, 'customTemplates' | 'builtInPageTemplates'>,
+): BookProject {
+  return updateImageState(before, after, availablePageTemplates(state.builtInPageTemplates, after, state.customTemplates));
 }
 
 // ============================================
@@ -652,6 +668,15 @@ export const useAppStore = create<AppState>()(
       }
     },
 
+    clearPendingImages: (imageIds) =>
+      set((state) => {
+        if (!state.project) return state;
+        const project = clearPending(state.project, imageIds);
+        if (project === state.project) return state;
+        pushHistory(state.project);
+        return { project: { ...project, updatedAt: new Date() } };
+      }),
+
     removeImage: (imageId) => {
       // Delete from IndexedDB
       deleteImageBlob(imageId).catch(() => {});
@@ -688,9 +713,13 @@ export const useAppStore = create<AppState>()(
         const page = getPageAt(state.project, pageIndex);
         if (!page || page.templateId === templateId) return state;
         pushHistory(state.project);
-        return {
-          project: { ...withTemplates(setPageAt(state.project, pageIndex, { ...page, templateId }), state), updatedAt: new Date() },
-        };
+        // the photos move into the new layout's slots in order; those without room go to the tray
+        const templates = availablePageTemplates(state.builtInPageTemplates, state.project, state.customTemplates);
+        const to = templates.find((t) => t.id === templateId);
+        const from = templates.find((t) => t.id === page.templateId);
+        const content = to ? remapPageContent(page, from, to) : page.content;
+        const project = withTemplates(setPageAt(state.project, pageIndex, { ...page, templateId, content }), state);
+        return { project: { ...withImageState(state.project, project, state), updatedAt: new Date() } };
       }),
 
     ensureBackCover: () =>
@@ -712,7 +741,7 @@ export const useAppStore = create<AppState>()(
         pushHistory(state.project);
         const { backCover: _removed, ...project } = state.project;
         return {
-          project: { ...project, updatedAt: new Date() },
+          project: { ...withImageState(state.project, project, state), updatedAt: new Date() },
           selectedPageIndex: state.selectedPageIndex < 0 ? 0 : state.selectedPageIndex,
         };
       }),
@@ -739,7 +768,7 @@ export const useAppStore = create<AppState>()(
         pushHistory(state.project);
         const pages = state.project.pages.filter((_, i) => i !== index);
         return {
-          project: { ...withTemplates({ ...state.project, pages }, state), updatedAt: new Date() },
+          project: { ...withImageState(state.project, withTemplates({ ...state.project, pages }, state), state), updatedAt: new Date() },
           selectedPageIndex: Math.min(index, pages.length - 1),
         };
       }),
@@ -822,7 +851,7 @@ export const useAppStore = create<AppState>()(
         const withSource = srcPage.content.filter((c) => c.slotId !== from.slotId);
         if (swapIn) withSource.push(swapIn);
         project = setPageAt(project, from.pageIndex, { ...srcPage, content: withSource });
-        return { project: { ...project, updatedAt: new Date() } };
+        return { project: { ...withImageState(state.project, project, state), updatedAt: new Date() } };
       }),
 
     // Slot content
@@ -838,18 +867,7 @@ export const useAppStore = create<AppState>()(
           content.push({ slotId, type: 'image', imageId, panX: 0.5, panY: 0.5, zoom: 1 });
         }
         const project = setPageAt(state.project, pageIndex, { ...page, content });
-
-        // Recompute "used" flags from all pages (also clears removed images)
-        const usedIds = new Set(
-          allPages(project).flatMap((p) =>
-            p.content.filter((c) => c.type === 'image').map((c) => (c as ImageSlotContent).imageId),
-          ),
-        );
-        const images = project.images.map((img) =>
-          img.used === usedIds.has(img.id) ? img : { ...img, used: usedIds.has(img.id) },
-        );
-
-        return { project: { ...project, images, updatedAt: new Date() } };
+        return { project: { ...withImageState(state.project, project, state), updatedAt: new Date() } };
       }),
 
     setSlotText: (pageIndex, slotId, text) =>

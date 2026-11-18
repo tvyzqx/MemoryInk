@@ -280,3 +280,63 @@ describe('zoom and framing in the undo history', () => {
     expect(slot(0, 'b')!.zoom).toBe(2);
   });
 });
+
+describe('tray „Zum Einsetzen“', () => {
+  const tpl = (id: string, ...slots: [string, 'image' | 'text'][]) => ({
+    id,
+    name: id,
+    category: 'test',
+    slots: slots.map(([sid, type]) => ({ id: sid, type, x: 0, y: 0, width: 10, height: 10 })),
+  });
+  const pending = () => state().project!.images.filter((i) => i.pending).map((i) => i.id);
+  const used = () => state().project!.images.filter((i) => i.used).map((i) => i.id);
+
+  beforeEach(() => {
+    useAppStore.setState({ builtInPageTemplates: [tpl('t', ['a', 'image'], ['b', 'image'], ['text', 'text']), tpl('one', ['main', 'image'])] });
+  });
+
+  it('takes an image that leaves its slot into the tray until it is placed again', () => {
+    state().setSlotImage(0, 'a', '');
+    expect(pending()).toEqual(['i1']);
+    expect(used()).toEqual(['i2', 'i3']);
+    state().setSlotImage(1, 'a', 'i1');
+    expect(pending()).toEqual([]);
+    expect(used()).toEqual(['i1', 'i2', 'i3']);
+  });
+
+  it('a replaced image goes to the tray; undo restores the state', () => {
+    state().setSlotImage(0, 'a', 'i3');
+    expect(pending()).toEqual(['i1']);
+    state().undo();
+    expect(pending()).toEqual([]);
+  });
+
+  it('deleting a page puts its photos into the tray', () => {
+    state().removePage(0);
+    expect(pending()).toEqual(['i1', 'i2']);
+    expect(used()).toEqual(['i3']);
+  });
+
+  it('a layout with fewer slots keeps the photos in order and puts the rest into the tray', () => {
+    state().changePageTemplate(0, 'one');
+    const content = state().project!.pages[0]!.content;
+    expect(content.find((c) => c.slotId === 'main')).toMatchObject({ type: 'image', imageId: 'i1', zoom: 1 });
+    // text without a slot stays hidden on the page
+    expect(content.find((c) => c.slotId === 'text')).toMatchObject({ text: 'Hallo' });
+    expect(pending()).toEqual(['i2']);
+    state().changePageTemplate(0, 't');
+    expect(state().project!.pages[0]!.content.find((c) => c.slotId === 'a')).toMatchObject({ imageId: 'i1' });
+    expect(pending()).toEqual(['i2']);
+  });
+
+  it('„Zurücklegen“ empties the tray, undoable', () => {
+    state().removePage(0);
+    state().clearPendingImages(['i2']);
+    expect(pending()).toEqual(['i1']);
+    state().clearPendingImages();
+    expect(pending()).toEqual([]);
+    expect(used()).toEqual(['i3']);
+    state().undo();
+    expect(pending()).toEqual(['i1']);
+  });
+});
