@@ -517,6 +517,7 @@ Keine. (Die Vorschläge der ursprünglichen Liste stehen in den Abschnitten oben
 | Titelseite/Rückseite | wie Seite, wenn die ID auf beiden Seiten gleich ist; sonst `field` `['cover']` bzw. `['backCover']` als Ganzes | Rückseite gelöscht vs. geändert → bleibt |
 | Seiten-Reihenfolge | `pageOrder` | Einfügungen und Löschungen beider Seiten. Die Reihenfolge der Seite, die die relative Reihenfolge gemeinsamer Seiten geändert hat (bei beiden: Gewinner, Konflikt). Fehlende Seiten kommen hinter ihren Vorgänger aus der anderen Liste. |
 | Seiten-Layout | `pageTemplate`, Seiten-ID | wie Feld. Unabhängig vom Slot-Inhalt (ein Template-Wechsel behält die Inhalte). |
+| Seitenfarbe (`background`, optional) | `pageBackground`, Seiten-ID | wie Feld, unabhängig vom Layout. Fehlt das Feld, gilt die Farbe der Vorlage (ältere Projekte bleiben unverändert). |
 | Slot-Inhalt | `slot`, Seiten-ID + Slot-ID | wie Feld; Bild + Zoom/Pan bzw. Text + Stil sind **ein** Wert. Leeren ist eine Änderung. |
 | Bild | `image`, Bild-ID + `metadata`/`group` | Liste = Vereinigung. Ein auf einer Seite gelöschtes Bild bleibt, wenn die andere es geändert hat oder eine Seite des Ergebnisses es verwendet. `used` wird bei Uneinigkeit aus den Seiten neu berechnet (nie ein Konflikt). |
 | Löschen vs. Ändern (Seite) | Seiten-ID | Die Änderung gewinnt, die Seite bleibt. |

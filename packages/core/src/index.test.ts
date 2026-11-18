@@ -256,3 +256,17 @@ describe('spreads', () => {
     expect(pageSide(-1)).toBe('left');
   });
 });
+
+describe('pageBackground', () => {
+  it('page colour, else template colour, else white', async () => {
+    const { pageBackground, isPageColor } = await import('./index.js');
+    expect(pageBackground({ background: '#123456' }, { background: '#eeeeee' })).toBe('#123456');
+    expect(pageBackground({}, { background: '#eeeeee' })).toBe('#eeeeee');
+    expect(pageBackground(undefined, undefined)).toBe('#ffffff');
+    // invalid stored values are ignored
+    expect(pageBackground({ background: 'url(x)' }, { background: '#eee' })).toBe('#eee');
+    expect(isPageColor('#abc')).toBe(true);
+    expect(isPageColor('#abcd')).toBe(false);
+    expect(isPageColor('red')).toBe(false);
+  });
+});

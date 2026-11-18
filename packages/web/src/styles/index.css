@@ -291,6 +291,32 @@ body {
   box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.3);
 }
 
+/* Image dragged over a slot: drop moves it here (or swaps) */
+.slot-container.slot-drop-hover {
+  outline: 2px solid var(--color-primary, #3b82f6) !important;
+  outline-offset: -2px !important;
+  box-shadow: inset 0 0 0 9999px rgba(37, 99, 235, 0.12);
+}
+
+/* Page colour control in the editor bar */
+.page-color-control {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs, 0.25rem);
+  font-size: 0.875rem;
+  color: var(--color-text-muted);
+}
+
+.page-color-control input[type='color'] {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm, 4px);
+  background: none;
+  cursor: pointer;
+}
+
 .slot-zoom-controls {
   position: absolute;
   bottom: var(--spacing-xs);

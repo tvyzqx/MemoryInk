@@ -11,6 +11,7 @@ export function Sidebar() {
     addPage,
     removePage,
     movePage,
+    duplicatePage,
     ensureBackCover,
   } = useAppStore();
 
@@ -156,7 +157,16 @@ export function Sidebar() {
       </div>
 
       {selectedPageIndex > 0 && (
-        <div style={{ marginTop: 'var(--spacing-sm)' }}>
+        <div style={{ marginTop: 'var(--spacing-sm)', display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)' }}>
+          <button
+            className="btn btn-secondary"
+            style={{ width: '100%' }}
+            data-testid="duplicate-page"
+            onClick={() => duplicatePage(selectedPageIndex - 1)}
+            title="Kopie dieser Seite direkt dahinter einfügen"
+          >
+            Seite duplizieren
+          </button>
           <button
             className="btn btn-secondary"
             style={{ width: '100%', color: 'var(--color-danger)' }}

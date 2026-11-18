@@ -2,7 +2,20 @@
 // Page addressing — cover, back cover and content pages
 // ============================================
 
-import type { BookProject, Page } from './index.js';
+import type { BookProject, Page, PageTemplate } from './index.js';
+
+/** Page colour as stored (`#rgb` or `#rrggbb`) */
+export const PAGE_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
+export function isPageColor(value: unknown): value is string {
+  return typeof value === 'string' && PAGE_COLOR.test(value);
+}
+
+/** Effective page colour: the page's own colour, else the template's, else white */
+export function pageBackground(page: Pick<Page, 'background'> | undefined, template: Pick<PageTemplate, 'background'> | undefined): string {
+  if (isPageColor(page?.background)) return page.background;
+  return template?.background ?? '#ffffff';
+}
 
 /** Page index used by mutations for the front cover */
 export const COVER_PAGE_INDEX = -1;

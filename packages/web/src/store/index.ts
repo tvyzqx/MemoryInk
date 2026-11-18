@@ -19,6 +19,7 @@ import {
   DEFAULT_BACK_COVER_TEMPLATE,
   allPages,
   getPageAt,
+  isPageColor,
   setPageAt,
 } from '@memoryink/core';
 import {
@@ -58,6 +59,9 @@ function pushHistory(project: BookProject | null) {
   }
   history.future = [];
 }
+
+/** Last page colour change (several picker events in a row form one undo step) */
+let lastBackgroundEdit: { pageId: string; at: number } | null = null;
 
 // ============================================
 // Auto-Save (debounced)
@@ -151,9 +155,18 @@ export interface AppState {
   addPage: (position: number, templateId: string) => void;
   removePage: (index: number) => void;
   movePage: (fromIndex: number, toIndex: number) => void;
+  /** Copy a content page (new id, same content) and insert it right after the original */
+  duplicatePage: (index: number) => void;
+  /** Page colour; `undefined` = colour of the template */
+  setPageBackground: (pageIndex: number, color: string | undefined) => void;
 
   // Slot content
   setSlotImage: (pageIndex: number, slotId: string, imageId: string) => void;
+  /**
+   * Drag an image from one image slot to another (also across pages): an empty target
+   * gets the image, an occupied one swaps. Zoom/pan are reset, other settings move with the image.
+   */
+  moveSlotImage: (from: { pageIndex: number; slotId: string }, to: { pageIndex: number; slotId: string }) => void;
   setSlotText: (pageIndex: number, slotId: string, text: string) => void;
   setSlotZoomPan: (pageIndex: number, slotId: string, zoom: number, panX: number, panY: number) => void;
   setSlotTextStyle: (pageIndex: number, slotId: string, style: Partial<TextStyle>) => void;
@@ -496,6 +509,66 @@ export const useAppStore = create<AppState>()(
           project: { ...state.project, pages, updatedAt: new Date() },
           selectedPageIndex: toIndex,
         };
+      }),
+
+    duplicatePage: (index) =>
+      set((state) => {
+        const original = state.project?.pages[index];
+        if (!state.project || !original) return state;
+        pushHistory(state.project);
+        const copy: Page = { ...structuredClone(original), id: generateId() };
+        const pages = [...state.project.pages];
+        pages.splice(index + 1, 0, copy);
+        return {
+          project: { ...state.project, pages, updatedAt: new Date() },
+          // selection values are 1-based for content pages
+          selectedPageIndex: index + 2,
+          activeSlotId: null,
+        };
+      }),
+
+    setPageBackground: (pageIndex, color) =>
+      set((state) => {
+        if (!state.project) return state;
+        const page = getPageAt(state.project, pageIndex);
+        if (!page || page.background === color) return state;
+        if (color !== undefined && !isPageColor(color)) return state;
+        // the colour picker reports every intermediate colour: one undo step per page and second
+        const now = Date.now();
+        if (!lastBackgroundEdit || lastBackgroundEdit.pageId !== page.id || now - lastBackgroundEdit.at > 1000) {
+          pushHistory(state.project);
+        }
+        lastBackgroundEdit = { pageId: page.id, at: now };
+        const next: Page = { ...page, background: color };
+        if (color === undefined) delete next.background;
+        return { project: { ...setPageAt(state.project, pageIndex, next), updatedAt: new Date() } };
+      }),
+
+    moveSlotImage: (from, to) =>
+      set((state) => {
+        if (!state.project) return state;
+        if (from.pageIndex === to.pageIndex && from.slotId === to.slotId) return state;
+        const fromPage = getPageAt(state.project, from.pageIndex);
+        const source = fromPage?.content.find((c) => c.slotId === from.slotId);
+        if (!fromPage || source?.type !== 'image' || !source.imageId) return state;
+        const toPage = getPageAt(state.project, to.pageIndex);
+        if (!toPage) return state;
+        const target = toPage.content.find((c) => c.slotId === to.slotId);
+        if (target && target.type !== 'image') return state;
+        pushHistory(state.project);
+
+        // the image keeps its own settings, the framing starts fresh in the new slot
+        const moved = (c: ImageSlotContent, slotId: string): ImageSlotContent => ({ ...c, slotId, zoom: 1, panX: 0.5, panY: 0.5 });
+        const swapIn = target?.imageId ? moved(target, from.slotId) : null;
+        let project = state.project;
+        // target first, then source (same page: work on the updated page)
+        const withTarget = [...toPage.content.filter((c) => c.slotId !== to.slotId), moved(source, to.slotId)];
+        project = setPageAt(project, to.pageIndex, { ...toPage, content: withTarget });
+        const srcPage = getPageAt(project, from.pageIndex)!;
+        const withSource = srcPage.content.filter((c) => c.slotId !== from.slotId);
+        if (swapIn) withSource.push(swapIn);
+        project = setPageAt(project, from.pageIndex, { ...srcPage, content: withSource });
+        return { project: { ...project, updatedAt: new Date() } };
       }),
 
     // Slot content

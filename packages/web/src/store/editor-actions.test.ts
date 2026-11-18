@@ -1,0 +1,116 @@
+import 'fake-indexeddb/auto';
+import { describe, it, expect, beforeEach } from 'vitest';
+import type { BookProject, ImageSlotContent } from '@memoryink/core';
+import { useAppStore } from './index';
+
+function project(): BookProject {
+  const img = (id: string) => ({
+    id,
+    used: true,
+    metadata: { filename: `${id}.jpg`, path: `blob:${id}`, width: 100, height: 100, fileSize: 1, mimeType: 'image/jpeg', exif: {} },
+  });
+  return {
+    id: 'p',
+    name: 'Test',
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    bookTemplateId: 'b',
+    size: { width: 200, height: 200, unit: 'mm' },
+    bleed: 3,
+    fonts: [],
+    images: [img('i1'), img('i2'), img('i3')],
+    cover: { id: 'cover', templateId: 't', content: [{ slotId: 'a', type: 'image', imageId: 'i3' }] },
+    pages: [
+      {
+        id: 'p1',
+        templateId: 't',
+        content: [
+          { slotId: 'a', type: 'image', imageId: 'i1', zoom: 2, panX: 0.1, panY: 0.9, fit: 'contain' },
+          { slotId: 'b', type: 'image', imageId: 'i2', zoom: 1.5, panX: 0.3, panY: 0.3 },
+          { slotId: 'text', type: 'text', text: 'Hallo' },
+        ],
+      },
+      { id: 'p2', templateId: 't', content: [] },
+    ],
+  };
+}
+
+const state = () => useAppStore.getState();
+const slot = (pageIndex: number, slotId: string) => {
+  const p = state().project!;
+  const page = pageIndex === -1 ? p.cover : p.pages[pageIndex]!;
+  return page.content.find((c) => c.slotId === slotId) as ImageSlotContent | undefined;
+};
+
+beforeEach(() => {
+  useAppStore.setState({ project: project(), selectedPageIndex: 1 });
+  // drop undo history of earlier tests
+  while (state().canUndo()) state().undo();
+  useAppStore.setState({ project: project(), selectedPageIndex: 1 });
+});
+
+describe('moveSlotImage', () => {
+  it('swaps two images on a page, resets the framing, keeps the image settings', () => {
+    state().moveSlotImage({ pageIndex: 0, slotId: 'a' }, { pageIndex: 0, slotId: 'b' });
+    expect(slot(0, 'b')).toEqual({ slotId: 'b', type: 'image', imageId: 'i1', zoom: 1, panX: 0.5, panY: 0.5, fit: 'contain' });
+    expect(slot(0, 'a')).toEqual({ slotId: 'a', type: 'image', imageId: 'i2', zoom: 1, panX: 0.5, panY: 0.5 });
+    expect(state().project!.pages[0]!.content).toHaveLength(3);
+    state().undo();
+    expect(slot(0, 'a')!.imageId).toBe('i1');
+  });
+
+  it('moves to an empty slot on another page (the source becomes empty)', () => {
+    state().moveSlotImage({ pageIndex: 0, slotId: 'b' }, { pageIndex: 1, slotId: 'a' });
+    expect(slot(1, 'a')!.imageId).toBe('i2');
+    expect(slot(0, 'b')).toBeUndefined();
+  });
+
+  it('swaps with the cover', () => {
+    state().moveSlotImage({ pageIndex: 0, slotId: 'a' }, { pageIndex: -1, slotId: 'a' });
+    expect(slot(-1, 'a')!.imageId).toBe('i1');
+    expect(slot(0, 'a')!.imageId).toBe('i3');
+  });
+
+  it('ignores the same slot, empty sources and text targets', () => {
+    const before = state().project;
+    state().moveSlotImage({ pageIndex: 0, slotId: 'a' }, { pageIndex: 0, slotId: 'a' });
+    state().moveSlotImage({ pageIndex: 1, slotId: 'x' }, { pageIndex: 0, slotId: 'a' });
+    state().moveSlotImage({ pageIndex: 0, slotId: 'a' }, { pageIndex: 0, slotId: 'text' });
+    expect(state().project).toBe(before);
+  });
+});
+
+describe('duplicatePage', () => {
+  it('inserts a deep copy with a new id right after the original and selects it', () => {
+    state().duplicatePage(0);
+    const pages = state().project!.pages;
+    expect(pages.map((p) => p.id)).toEqual(['p1', expect.any(String), 'p2']);
+    expect(pages[1]!.id).not.toBe('p1');
+    expect(pages[1]!.content).toEqual(pages[0]!.content);
+    expect(pages[1]!.content).not.toBe(pages[0]!.content);
+    expect(state().selectedPageIndex).toBe(2);
+    state().undo();
+    expect(state().project!.pages).toHaveLength(2);
+  });
+});
+
+describe('setPageBackground', () => {
+  it('sets, validates and clears the page colour', () => {
+    state().setPageBackground(0, '#123456');
+    expect(state().project!.pages[0]!.background).toBe('#123456');
+    state().setPageBackground(0, 'url(x)');
+    expect(state().project!.pages[0]!.background).toBe('#123456');
+    state().setPageBackground(-1, '#abcdef');
+    expect(state().project!.cover.background).toBe('#abcdef');
+    state().setPageBackground(0, undefined);
+    expect('background' in state().project!.pages[0]!).toBe(false);
+  });
+
+  it('picker events in quick succession form one undo step', () => {
+    state().setPageBackground(1, '#111111');
+    state().setPageBackground(1, '#222222');
+    state().setPageBackground(1, '#333333');
+    state().undo();
+    expect(state().project!.pages[1]!.background).toBeUndefined();
+  });
+});

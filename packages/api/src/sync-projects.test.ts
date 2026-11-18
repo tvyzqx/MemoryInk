@@ -135,6 +135,8 @@ describe('PUT /sync/projects/:id', () => {
       doc('p-1', { pages: [{ id: 'x', templateId: 'single', content: [{ slotId: 's', type: 'video' }] }] }),
       doc('p-1', { size: { width: -1, height: 1, unit: 'mm' } }),
       doc('p-1', { name: '' }),
+      doc('p-1', { pages: [{ id: 'x', templateId: 'single', content: [], background: 'url(evil)' }] }),
+      doc('p-1', { cover: { id: 'cover-1', templateId: 'full-bleed', content: [], background: 123 } }),
       doc('p-1', { images: [{ id: 'i1', metadata: { sha256: 'nope' }, used: false }] }),
       'not an object',
     ];
@@ -387,5 +389,23 @@ describe('overwritten units for the other devices', () => {
     const del = await app.inject({ method: 'DELETE', url: `/sync/projects/${id}`, headers: { ...bearer(tokenA), 'if-match': '"3"' } });
     expect(del.statusCode).toBe(200);
     expect(listConflicts(id)).toEqual([]);
+  });
+});
+
+describe('optional page fields (editor extensions)', () => {
+  let tokenC: string;
+  beforeAll(() => {
+    tokenC = users.createUser('carla').token;
+  });
+
+  it('accepts optional page colours and keeps them', async () => {
+    const d = doc('p-bg', {
+      cover: { id: 'cover-bg', templateId: 'full-bleed', content: [], background: '#1a2b3c' },
+      pages: [{ id: 'page-bg', templateId: 'single', content: [], background: '#fff' }],
+    });
+    expect((await putDoc(tokenC, 'p-bg', d, 0)).statusCode).toBe(201);
+    const stored = (await getDoc(tokenC, 'p-bg')).json();
+    expect(stored.document.cover.background).toBe('#1a2b3c');
+    expect(stored.document.pages[0].background).toBe('#fff');
   });
 });

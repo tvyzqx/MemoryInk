@@ -72,6 +72,11 @@ export function describeConflict(conflict: MergeConflict, project: BookProject |
       return { label: 'Reihenfolge der Seiten', value: 'andere Reihenfolge' };
     case 'pageTemplate':
       return { label: `${pageLabel(project, unit.pageId)}: Layout`, value: plainValue(conflict.overwritten) };
+    case 'pageBackground':
+      return {
+        label: `${pageLabel(project, unit.pageId)}: Seitenfarbe`,
+        value: typeof conflict.overwritten === 'string' ? conflict.overwritten : 'Farbe der Vorlage',
+      };
     case 'slot': {
       const sample = (conflict.overwritten ?? conflict.kept) as AnySlotContent | undefined;
       const what = sample?.type === 'text' ? 'Text' : 'Bild';

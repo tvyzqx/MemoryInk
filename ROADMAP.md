@@ -45,9 +45,9 @@
 - [x] Template-Vorschau mit Beispielbildern
 
 ### 1.4 Editor-Ausbau (Auswahl vom 18. November 2026)
-- [ ] Bilder per Drag & Drop zwischen Bildplätzen verschieben bzw. tauschen (auch seitenübergreifend)
-- [ ] Seite duplizieren
-- [ ] Hintergrundfarbe pro Seite (Editor und PDF)
+- [x] Bilder per Drag & Drop zwischen Bildplätzen verschieben bzw. tauschen (auch seitenübergreifend)
+- [x] Seite duplizieren
+- [x] Hintergrundfarbe pro Seite (Editor und PDF; Sync-Einheit `pageBackground`)
 - [ ] Bild pro Bildplatz drehen (90°), spiegeln, Schwarzweiß/Sepia (Editor per CSS, Export mit sharp)
 - [ ] (zurückgestellt) Projekt mit Originalen als Datei sichern/öffnen, ohne Cloud
 

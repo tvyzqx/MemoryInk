@@ -1,3 +1,4 @@
+import { isPageColor } from '@memoryink/core';
 import { db } from '../db/schema.js';
 import { isValidTemplateId } from './project-service.js';
 import { parsePageContent } from './page-content.js';
@@ -64,6 +65,7 @@ function checkPage(page: unknown, where: string, errors: string[], pageIds: Set<
   else pageIds.add(page.id);
   if (!isValidTemplateId(page.templateId)) errors.push(`${where}.templateId ungültig`);
   if (!parsePageContent(page.content)) errors.push(`${where}.content ungültig`);
+  if (page.background !== undefined && !isPageColor(page.background)) errors.push(`${where}.background ungültig`);
 }
 
 /**

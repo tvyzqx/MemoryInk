@@ -18,6 +18,19 @@ import {
 } from '@memoryink/core';
 import { useAppStore } from '../store';
 
+/** Drag data of an image dragged out of a slot: `{ pageIndex, slotId }` */
+export const SLOT_DRAG_TYPE = 'application/x-memoryink-slot';
+
+export function parseSlotDrag(data: string): { pageIndex: number; slotId: string } | null {
+  if (!data) return null;
+  try {
+    const v = JSON.parse(data) as { pageIndex?: unknown; slotId?: unknown };
+    return typeof v.pageIndex === 'number' && typeof v.slotId === 'string' ? { pageIndex: v.pageIndex, slotId: v.slotId } : null;
+  } catch {
+    return null;
+  }
+}
+
 interface SlotViewProps {
   slot: SlotDefinition;
   image: ProjectImage | null;
@@ -44,6 +57,7 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
   const textRef = useRef<HTMLDivElement>(null);
   const [isPanning, setIsPanning] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
+  const [dropHover, setDropHover] = useState(false);
   const panStart = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
 
   const imageContent = content?.type === 'image' ? content as ImageSlotContent : null;
@@ -211,6 +225,16 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
 
   const t = coverImageTransform(fit === 'cover' ? zoom : 1, panX, panY);
 
+  // An image can be dragged to another slot — except while it is being panned
+  const canDrag = slot.type === 'image' && !!image && !(isActive && fit === 'cover' && zoom > 1);
+  const handleDragStart = useCallback(
+    (e: React.DragEvent) => {
+      e.dataTransfer.setData(SLOT_DRAG_TYPE, JSON.stringify({ pageIndex, slotId: slot.id }));
+      e.dataTransfer.effectAllowed = 'move';
+    },
+    [pageIndex, slot.id],
+  );
+
   const getCursor = () => {
     if (slot.type === 'text') return isEditing ? 'text' : 'pointer';
     if (isActive && zoom > 1) return isPanning ? 'grabbing' : 'grab';
@@ -220,7 +244,12 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
   return (
     <div
       ref={containerRef}
-      className={`slot-container${isActive ? ' slot-active' : ''}${isEditing ? ' slot-editing' : ''}${unsafe ? ' slot-unsafe' : ''}`}
+      className={`slot-container${isActive ? ' slot-active' : ''}${isEditing ? ' slot-editing' : ''}${unsafe ? ' slot-unsafe' : ''}${dropHover ? ' slot-drop-hover' : ''}`}
+      data-slot-id={slot.id}
+      draggable={canDrag}
+      onDragStart={canDrag ? handleDragStart : undefined}
+      onDragEnter={slot.type === 'image' ? () => setDropHover(true) : undefined}
+      onDragLeave={slot.type === 'image' ? () => setDropHover(false) : undefined}
       data-unsafe={unsafe || undefined}
       title={unsafe ? `Text liegt näher als 5 mm am Seitenrand und könnte angeschnitten werden.` : undefined}
       style={{
@@ -243,7 +272,10 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseUp}
-      onDrop={onDrop}
+      onDrop={(e) => {
+        setDropHover(false);
+        onDrop(e);
+      }}
       onDragOver={onDragOver}
     >
       {/* Image slot */}

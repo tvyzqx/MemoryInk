@@ -407,6 +407,34 @@ describe('merge3: conflicts (last saved wins)', () => {
     expect(conflicts).toEqual([{ unit: { kind: 'pageTemplate', pageId: 'c' }, winner: 'local', kept: 'two', overwritten: 'three' }]);
   });
 
+  it('page colour is its own unit: merges with a template change of the other side', () => {
+    const base = project();
+    const local = edit(base, (d) => (d.pages[2]!.background = '#112233'));
+    const remote = edit(base, (d) => (d.pages[2]!.templateId = 'three'));
+    const { merged, conflicts } = merge3(base, local, remote);
+    expect(pageOf(merged, 'c')).toMatchObject({ background: '#112233', templateId: 'three' });
+    expect(conflicts).toEqual([]);
+    // removed on one side, unchanged on the other → removed
+    const cleared = merge3(merged, edit(merged, (d) => delete d.pages[2]!.background), merged).merged;
+    expect('background' in pageOf(cleared, 'c')).toBe(false);
+    // old projects without the field stay without it
+    expect('background' in pageOf(merge3(base, base, base).merged, 'a')).toBe(false);
+  });
+
+  it('page colour conflict, restore the other colour (and the template colour)', () => {
+    const base = project();
+    const local = edit(base, (d) => (d.cover.background = '#ffffff'));
+    const remote = edit(base, (d) => (d.cover.background = '#000000'));
+    const { merged, conflicts } = merge3(base, local, remote);
+    expect(merged.cover.background).toBe('#ffffff');
+    expect(conflicts).toEqual([
+      { unit: { kind: 'pageBackground', pageId: merged.cover.id }, winner: 'local', kept: '#ffffff', overwritten: '#000000' },
+    ]);
+    expect(applyMergeConflict(merged, conflicts[0]!)!.cover.background).toBe('#000000');
+    const toTemplate = { ...conflicts[0]!, overwritten: undefined };
+    expect('background' in applyMergeConflict(merged, toTemplate)!.cover).toBe(false);
+  });
+
   it('export setting conflict per key', () => {
     const base = project();
     const local = edit(base, (d) => (d.exportSettings!.dpi = 600));

@@ -1,4 +1,4 @@
-import type { BookProject, ImageSlotContent, Page, PageTemplate } from '@memoryink/core';
+import { pageBackground, type BookProject, type ImageSlotContent, type Page, type PageTemplate } from '@memoryink/core';
 
 /**
  * Small, non-interactive rendering of a page: images and text placeholders
@@ -19,7 +19,7 @@ export function PageMiniature({
       style={{
         aspectRatio: `${project.size.width} / ${project.size.height}`,
         ...(project.size.width >= project.size.height ? { width: '100%' } : { height: '100%' }),
-        background: template?.background ?? '#ffffff',
+        background: pageBackground(page, template),
       }}
       aria-hidden
     >

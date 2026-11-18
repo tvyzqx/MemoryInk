@@ -17,6 +17,7 @@ import {
   CRITICAL_DPI,
   insideSafeArea,
   imagePrintRect,
+  pageBackground,
 } from '@memoryink/core';
 import type { ImagePreparer } from './images.js';
 
@@ -231,7 +232,7 @@ export async function layoutContentPage(
 
   return {
     geometry,
-    background: template.background ?? '#ffffff',
+    background: pageBackground(page, template),
     elements,
     cropMarks: ctx.cropMarks,
   };
@@ -267,13 +268,14 @@ export async function layoutSpread(
       missingTemplate(ctx, side.page.templateId, side.pageNumber);
       continue;
     }
-    if (template.background && template.background !== '#ffffff') {
+    const color = pageBackground(side.page, template);
+    if (color.toLowerCase() !== '#ffffff') {
       // page colour incl. its outer bleed, up to the fold
       const x = i === 0 ? geometry.bleedBox.x : area.x;
       elements.push({
         kind: 'rect',
         rect: { x, y: geometry.bleedBox.y, width: area.width + bleed, height: geometry.bleedBox.height },
-        color: template.background,
+        color,
       });
     }
     elements.push(...(await layoutSlots(side.page, template, area, bleed, edges, area, ctx, side.pageNumber)));
@@ -318,7 +320,7 @@ export async function layoutCover(
   const cover = ctx.project.cover;
   const template = ctx.templates.get(cover.templateId);
   const elements: RenderElement[] = [];
-  const background = template?.background ?? '#ffffff';
+  const background = pageBackground(cover, template);
 
   if (!template) {
     missingTemplate(ctx, cover.templateId, 'cover');
@@ -357,7 +359,8 @@ export async function layoutCover(
           'cover',
         )),
       );
-      if (backTemplate.background && backTemplate.background !== background) {
+      const backColor = pageBackground(back, backTemplate);
+      if (backColor !== background) {
         // back panel colour incl. its bleed/wrap
         elements.unshift({
           kind: 'rect',
@@ -367,7 +370,7 @@ export async function layoutCover(
             width: geometry.backPanel.x + geometry.backPanel.width - geometry.bleedBox.x,
             height: geometry.bleedBox.height,
           },
-          color: backTemplate.background,
+          color: backColor,
         });
       }
     }

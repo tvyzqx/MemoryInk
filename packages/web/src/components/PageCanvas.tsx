@@ -1,8 +1,9 @@
 import { useAppStore } from '../store';
-import { SlotView } from './SlotView';
+import { SlotView, SLOT_DRAG_TYPE, parseSlotDrag } from './SlotView';
 import { PageGuides } from './PageGuides';
 import {
   getPageAt,
+  pageBackground,
   selectionToPageIndex,
   sizeToMm,
   slotInsideSafeArea,
@@ -30,6 +31,7 @@ export function PageCanvas({ selection, selected, inSpread = false, side }: Page
   const pageTemplates = useAppStore((s) => s.pageTemplates);
   const showGuides = useAppStore((s) => s.showGuides);
   const setSlotImage = useAppStore((s) => s.setSlotImage);
+  const moveSlotImage = useAppStore((s) => s.moveSlotImage);
   const setActiveSlotId = useAppStore((s) => s.setActiveSlotId);
   const setSelectedPageIndex = useAppStore((s) => s.setSelectedPageIndex);
 
@@ -50,6 +52,16 @@ export function PageCanvas({ selection, selected, inSpread = false, side }: Page
 
   const handleDrop = (slotId: string) => (e: React.DragEvent) => {
     e.preventDefault();
+    const fromSlot = parseSlotDrag(e.dataTransfer.getData(SLOT_DRAG_TYPE));
+    if (fromSlot) {
+      const target = template.slots.find((sl) => sl.id === slotId);
+      if (target?.type === 'image') {
+        moveSlotImage(fromSlot, { pageIndex, slotId });
+        selectThisPage();
+        setActiveSlotId(slotId);
+      }
+      return;
+    }
     const imageId = e.dataTransfer.getData('imageId');
     if (imageId) {
       setSlotImage(pageIndex, slotId, imageId);
@@ -74,7 +86,7 @@ export function PageCanvas({ selection, selected, inSpread = false, side }: Page
       data-selection={selection}
       style={{
         position: 'relative',
-        background: template.background ?? 'white',
+        background: pageBackground(page, template),
         // true page proportions; container queries scale text to print size
         aspectRatio: `${project.size.width} / ${project.size.height}`,
         containerType: 'inline-size',

@@ -223,6 +223,8 @@ export interface Page {
   templateId: string;
   /** Content for each slot */
   content: AnySlotContent[];
+  /** Page colour (`#rrggbb`) — overrides the template background; absent: template colour */
+  background?: string;
 }
 
 export interface BookProject {

@@ -31,6 +31,7 @@ const BLEED = 3;
 const SLUG = 10; // CROP_MARK_SLUG_MM
 
 const BG = '#f2e6c8';
+const PAGE_COLOR = '#203040';
 const TEXT_COLOR = '#1a5fb4';
 type Rgb = [number, number, number];
 const QUAD: Record<'tl' | 'tr' | 'bl' | 'br', Rgb> = {
@@ -187,6 +188,8 @@ describe.skipIf(!chromeAvailable || !gsAvailable)('PDF comparison (Ghostscript r
             { slotId: 'text', type: 'text', text: 'MMMM' },
           ],
         },
+        // own page colour instead of the template's
+        { id: 'p2', templateId: 'cmp', background: PAGE_COLOR, content: [] },
       ],
     };
   });
@@ -284,6 +287,30 @@ describe.skipIf(!chromeAvailable || !gsAvailable)('PDF comparison (Ghostscript r
   it('RGB export matches the editor model', async () => {
     const res = await exportToPdf(project, templates, path.join(dir, 'rgb'), { target: 'content' });
     checkPage(await renderPage(res.contentPath!), 12);
+  }, 120_000);
+
+  it('page colour overrides the template colour, also in the bleed and in spreads', async () => {
+    const single = await exportToPdf(project, templates, path.join(dir, 'bg'), { target: 'content' });
+    const r = await renderPage(single.contentPath!, 2);
+    for (const [x, y] of [[100, 100], [-2.5, 50], [202.5, 150], [100, 202.5]] as const) {
+      expect(dist(at(r, x, y), hex(PAGE_COLOR))).toBeLessThan(12);
+    }
+    expect(at(r, 100, 204)).toEqual([255, 255, 255]);
+
+    // spreads: [_ | 1], [2 | _] — page 2 on the left incl. its outer bleed, right half white
+    const spreads = await exportToPdf(project, templates, path.join(dir, 'bg-spreads'), {
+      target: 'content',
+      pageLayout: 'spreads',
+      includeCropMarks: false,
+    });
+    const s = await renderPage(spreads.contentPath!, 2);
+    const px = (xMm: number, yMm: number): Rgb => {
+      const i = (Math.round((yMm + BLEED) * PX_PER_MM) * s.width + Math.round((xMm + BLEED) * PX_PER_MM)) * s.channels;
+      return [s.data[i]!, s.data[i + 1]!, s.data[i + 2]!];
+    };
+    expect(dist(px(-2, 100), hex(PAGE_COLOR))).toBeLessThan(12);
+    expect(dist(px(199, 100), hex(PAGE_COLOR))).toBeLessThan(12);
+    expect(px(201, 100)).toEqual([255, 255, 255]);
   }, 120_000);
 
   it('CMYK (PDF/X-3) export keeps positions and roughly the colours', async () => {

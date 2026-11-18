@@ -3,11 +3,20 @@ import { TextToolbar } from './TextToolbar';
 import { PageCanvas } from './PageCanvas';
 import {
   getPageAt,
+  pageBackground,
   selectionLabel,
   selectionToPageIndex,
   spreadFor,
   type TextSlotContent,
 } from '@memoryink/core';
+
+/** `<input type="color">` only takes `#rrggbb` */
+function colorInputValue(color: string): string {
+  if (/^#[0-9a-f]{6}$/i.test(color)) return color.toLowerCase();
+  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(color);
+  if (short) return `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}`.toLowerCase();
+  return '#ffffff';
+}
 
 export function EditStep() {
   const { project, pageTemplates, selectedPageIndex, setSelectedPageIndex, ensureBackCover, activeSlotId, undo, redo, canUndo, canRedo } = useAppStore();
@@ -15,6 +24,7 @@ export function EditStep() {
   const setShowGuides = useAppStore((s) => s.setShowGuides);
   const showSpreads = useAppStore((s) => s.showSpreads);
   const setShowSpreads = useAppStore((s) => s.setShowSpreads);
+  const setPageBackground = useAppStore((s) => s.setPageBackground);
 
   if (!project) return null;
 
@@ -92,6 +102,27 @@ export function EditStep() {
         >
           Doppelseite
         </button>
+        <label className="page-color-control" title="Hintergrundfarbe dieser Seite — wird im PDF bis in den Beschnitt gedruckt">
+          Seitenfarbe
+          <input
+            type="color"
+            data-testid="page-color"
+            value={colorInputValue(pageBackground(currentPage, template))}
+            onChange={(e) => setPageBackground(pageIndex, e.target.value)}
+          />
+          {currentPage.background && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}
+              data-testid="page-color-reset"
+              onClick={() => setPageBackground(pageIndex, undefined)}
+              title="Farbe der Seitenvorlage verwenden"
+            >
+              Vorlage
+            </button>
+          )}
+        </label>
         <button
           className={`btn btn-secondary editor-view-toggle${showGuides ? ' active' : ''}`}
           onClick={() => setShowGuides(!showGuides)}

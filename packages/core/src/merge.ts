@@ -8,6 +8,7 @@
  * | project field              | field (exportSettings per key) | one side changed → take it; both → conflict      |
  * | page order                 | list of page ids    | insertions/deletions of both sides; order of the side that changed it (both → winner) |
  * | page template              | page id             | like a field                                                |
+ * | page colour (`background`) | page id             | like a field                                                |
  * | slot content               | page id + slot id   | like a field (image + zoom/pan, text + style as one value)  |
  * | image (metadata, group)    | image id + field    | like a field; list = union                                  |
  * | delete vs. change          | page id / image id  | the change wins, the element stays                          |
@@ -28,6 +29,7 @@ export type MergeUnit =
   | { kind: 'field'; path: string[] }
   | { kind: 'pageOrder' }
   | { kind: 'pageTemplate'; pageId: string }
+  | { kind: 'pageBackground'; pageId: string }
   | { kind: 'slot'; pageId: string; slotId: string }
   | { kind: 'image'; imageId: string; field: 'metadata' | 'group' };
 
@@ -172,8 +174,12 @@ function mergePage(m: Merger, base: DocPage | undefined, local: DocPage, remote:
     const value = m.pick({ kind: 'slot', pageId, slotId }, hasBase, b.get(slotId), l.get(slotId), r.get(slotId));
     if (value !== undefined) content.push(value);
   }
+  const background = m.pick({ kind: 'pageBackground', pageId }, hasBase, base?.background, local.background, remote.background);
   const [winner] = m.side(local, remote);
-  return { ...plain(winner), templateId, content: plain(content) };
+  const page: DocPage = { ...plain(winner), templateId, content: plain(content) };
+  if (background === undefined) delete page.background;
+  else page.background = background;
+  return page;
 }
 
 /** Cover / back cover: merged as a page if the ids match, otherwise as a whole value */
@@ -401,6 +407,13 @@ export function applyMergeConflict<T extends object = BookProject>(project: T, c
       const page = findPage(doc, unit.pageId);
       if (!page || typeof value !== 'string') return null;
       page.templateId = value;
+      break;
+    }
+    case 'pageBackground': {
+      const page = findPage(doc, unit.pageId);
+      if (!page) return null;
+      if (typeof value === 'string') page.background = value;
+      else delete page.background;
       break;
     }
     case 'slot': {
