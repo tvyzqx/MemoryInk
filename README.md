@@ -258,6 +258,12 @@ Der Export (`packages/pdf-exporter`) erzeugt pro Buch bis zu drei Dateien:
 
 **Umschlag:** Rückseite (optional, eigenes Layout) | Buchrücken | Vorderseite. Breite = 2 × Seitenbreite + Buchrücken. Die Rückenbreite wird aus Seitenzahl, Papier und Einband geschätzt oder manuell vorgegeben (`spineWidthMm`). Bei Hardcover wird statt des Beschnitts der Einschlag (`coverWrapMm`, z. B. 15 mm) verwendet. Rückentext wird ab 6 mm Rückenbreite gedruckt.
 
+**PDF/X-4 (Stand November 2026):** wird derzeit als PDF/X-3:2002 erzeugt, mit Hinweis im Prüfbericht. Geprüft wurde:
+
+- Ghostscript 10.02.1 (lokal) und 10.0.0 (Docker-Image `node:20-bookworm-slim`, Debian-Paket `10.0.0~dfsg-11+deb12u9`): `-dPDFX` ist dort nur ein Schalter. Er erzwingt PDF 1.3 und reduziert Transparenzen, auch mit `-dCompatibilityLevel=1.6`. Das widerspricht PDF/X-4, das Live-Transparenz (PDF ≥ 1.6) verlangt. `-dPDFX=4` bricht mit `rangecheck`/`typecheck` ab. Den Test dazu gibt es in `packages/pdf-exporter/src/ghostscript.test.ts`.
+- Die aktuelle Ghostscript-Doku ([VectorDevices](https://ghostscript.readthedocs.io/en/latest/VectorDevices.html)) beschreibt `-dPDFX=1|3|4` („currently supports PDF/X versions 1, 3 and 4“). Dieselbe Seite schreibt aber auch, andere Formate als PDF/X-1 und X-3 würden nicht unterstützt. In welcher Version X-4 eingeführt wurde, ist nicht dokumentiert. Ein Kandidat ist Debian trixie mit Ghostscript 10.05.1 (Basis-Image `node:*-trixie-slim`). Ein Test damit war in dieser Umgebung nicht möglich.
+- Nächster Schritt: Das Image auf trixie umstellen. Dann prüfen, ob `gs -dPDFX=4 -sColorConversionStrategy=CMYK …` PDF ≥ 1.6 mit erhaltener Transparenz und gültigem OutputIntent schreibt, z. B. mit veraPDF oder dem Preflight von Acrobat. Erst danach `effectivePdfXVersion()` anpassen, abhängig von der erkannten Ghostscript-Version. Wichtig: Die neue Syntax `-dPDFX=<n>` ist nicht mit dem alten Schalter `-dPDFX` kompatibel.
+
 **Voraussetzungen:** Chromium (wird von Puppeteer installiert) und für CMYK/PDF/X **Ghostscript ≥ 9.5**. Für verbindliche Fogra39-Farben das Profil `ISOcoated_v2_eci.icc` bereitstellen (siehe [`icc/README.md`](./icc/README.md)). Ohne das Profil wird das generische Ghostscript-Profil verwendet, und der Prüfbericht warnt davor.
 
 ### Export-API

@@ -254,7 +254,7 @@ export async function exportToPdf(
               severity: 'warning',
               code: 'PDFX_VERSION_FALLBACK',
               message:
-                'PDF/X-4 wird noch nicht unterstützt — es wurde PDF/X-3:2002 (CMYK) erzeugt, das von nahezu allen Druckereien akzeptiert wird.',
+                `PDF/X-4 wird noch nicht unterstützt (Ghostscript ${gs} schreibt PDF/X nur als PDF 1.3 mit reduzierter Transparenz) — es wurde PDF/X-3:2002 (CMYK) erzeugt, das von nahezu allen Druckereien akzeptiert wird.`,
             });
           }
         }
