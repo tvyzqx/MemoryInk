@@ -128,7 +128,8 @@ Für beide Arten gilt:
 - Schreibende Anfragen aus dem Browser brauchen den Header `X-MemoryInk-Client: web` (CSRF-Schutz). Mit Bearer-Token entfällt das.
 - Die Web-App muss in `CORS_ORIGINS` stehen, wenn sie unter einer anderen Origin läuft als die API (z. B. `http://fotobuch.local:3000`).
 - `SESSION_SECRET` fest setzen (mind. 32 Zeichen, `openssl rand -hex 32`). Die Sitzungen liegen in SQLite und überstehen so einen Neustart.
-- `POST /session` ist auf 10 Versuche pro Minute und IP begrenzt (`LOGIN_RATE_LIMIT`).
+- `POST /session` ist auf 10 Versuche pro Minute und IP begrenzt (`LOGIN_RATE_LIMIT`), Uploads auf 600 pro Minute und Nutzer (`UPLOAD_RATE_LIMIT`).
+- Google-Photos-Verbindungen gelten pro Nutzer.
 
 ---
 
@@ -153,10 +154,13 @@ Für beide Arten gilt:
 | `CORS_ORIGINS` | Erlaubte Origins der Web-App, kommagetrennt | ohne Angabe: nur `http://localhost:*` (außer `NODE_ENV=production`) |
 | `COOKIE_SECURE` | Session-Cookie mit `Secure`: `auto` (bei HTTPS), `true`, `false` | `auto` |
 | `LOGIN_RATE_LIMIT` | Login-Versuche pro Minute und IP | `10` |
+| `UPLOAD_RATE_LIMIT` | Uploads (Bilder, temporäre Exporte) pro Minute und Nutzer | `600` |
 | `SESSION_SECRET` | Geheimer Schlüssel für Sessions (mind. 32 Zeichen) | zufällig generiert (Sitzungen enden beim Neustart) |
 | `DATA_DIR` | Verzeichnis der SQLite-Datenbank (Projekte, Nutzer, Sitzungen) | `./data` |
 | `UPLOAD_DIR` | Verzeichnis für Uploads | `./data/uploads` |
 | `EXPORT_DIR` | Verzeichnis für Exports | `./data/exports` |
+| `BLOB_DIR` | Bilder für die Cloud-Synchronisation (inhaltsadressiert, `/sync/blobs`) | `$DATA_DIR/blobs` |
+| `BLOB_MAX_BYTES` | Größte Bilddatei für `/sync/blobs` | `52428800` (50 MB) |
 | `GOOGLE_CLIENT_ID` | Google OAuth Client ID | — |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth Client Secret | — |
 | `TEMP_DIR` | Arbeitsverzeichnis für temporäre Exporte | `./data/tmp` |

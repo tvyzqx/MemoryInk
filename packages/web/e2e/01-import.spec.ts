@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import path from 'node:path';
@@ -51,5 +52,34 @@ test.describe('Bilder importieren', () => {
     await page.getByRole('button', { name: /Zurück/i }).click();
     await expect(page.getByText(/1 Bilder importiert/i)).toBeVisible();
     await expect(page.getByRole('button', { name: /Weiter/i })).toBeVisible();
+  });
+
+  test('speichert den SHA-256 des Originals in IndexedDB (Schema v2)', async ({ page }) => {
+    const [file] = writeTestImages(tmpDir, 1, 'hash');
+    const expected = crypto.createHash('sha256').update(fs.readFileSync(file!)).digest('hex');
+    await importImages(page, [file!]);
+
+    const stored = await page.evaluate(
+      () =>
+        new Promise<{ version: number; stores: string[]; hashes: Array<string | undefined> }>((resolve, reject) => {
+          const req = indexedDB.open('memoryink');
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => {
+            const db = req.result;
+            const all = db.transaction('images').objectStore('images').getAll();
+            all.onsuccess = () => {
+              resolve({
+                version: db.version,
+                stores: [...db.objectStoreNames].sort(),
+                hashes: (all.result as Array<{ sha256?: string }>).map((i) => i.sha256),
+              });
+              db.close();
+            };
+          };
+        }),
+    );
+    expect(stored.version).toBe(2);
+    expect(stored.stores).toEqual(['images', 'outbox', 'projects', 'sync']);
+    expect(stored.hashes).toEqual([expected]);
   });
 });

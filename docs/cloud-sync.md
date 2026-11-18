@@ -1,6 +1,6 @@
 # Konzept: Optionale Cloud-Synchronisation
 
-Stand: 18. November 2026 · Status: **Entwurf, nichts davon ist umgesetzt**
+Stand: 18. November 2026 · Status: **Entwurf, Etappen 1 und 2 umgesetzt**
 
 Das Web-Frontend speichert Projekte und Originalbilder heute nur lokal in IndexedDB. Die API bietet `/projects`-Endpunkte (SQLite), aber das Frontend nutzt sie nicht. Dieses Dokument beschreibt, wie beides optional zusammenkommen kann, ohne das lokale Arbeiten aufzugeben.
 
@@ -44,7 +44,7 @@ Das Web-Frontend speichert Projekte und Originalbilder heute nur lokal in Indexe
 | IDs | Server vergibt `nanoid()` für Projekte, Seiten und Bilder. | Client-IDs würden beim ersten Upload ersetzt, alle `imageId`-Referenzen in Slots müssten umgeschrieben werden. |
 | Schreib-API | Feingranular (Cover, Seite, Rückseite …), ohne Versions- oder ETag-Prüfung | Kein Konflikterkennen. Ein Sync wären viele Einzelaufrufe ohne Transaktion. |
 | Seitenreihenfolge | Es gibt keinen Endpunkt zum Umsortieren. | Umsortieren im Editor wäre nicht abbildbar. |
-| Bilder | `POST /projects/:id/upload`: kein Hash, `width/height = 0`, kein EXIF. Kein Endpunkt zum Herunterladen. Dateien liegen unter `/uploads/<nanoid>.<ext>` (seit Etappe 1 nur noch für den Besitzer abrufbar). | Kein Dedupe und kein Abgleich „fehlt schon?“. Ein zweites Gerät kommt nicht an die Bilder. |
+| Bilder | `POST /projects/:id/upload`: kein Hash, `width/height = 0`, kein EXIF. Dateien liegen unter `/uploads/<nanoid>.<ext>` (seit Etappe 1 nur noch für den Besitzer abrufbar). Seit Etappe 2 zusätzlich `/sync/blobs/*`: inhaltsadressiert, mit Dedupe und Download | erledigt für den Sync (Abschnitt 14) |
 | CORS | ~~`origin: true` + `credentials: true`~~ Seit Etappe 1: `CORS_ORIGINS` und CSRF-Header | erledigt (Abschnitt 13) |
 | Datenmodell | Kein `pageLayout`, keine Text-Stile über `content` hinaus, keine `ProjectImage.metadata` (EXIF, Analyse) | Nicht alles aus dem Client-Projekt hat ein Gegenstück im Server-Schema. |
 
@@ -247,9 +247,18 @@ Unabhängig von der gewählten Option:
 | – | Nutzer bei Proxy-Auth | Werden beim ersten Aufruf mit dem Header **automatisch angelegt**, sperren per `user revoke`. |
 | – | `Secure`-Cookie | `COOKIE_SECURE=auto` (Default): Secure nur bei HTTPS (auch hinter einem vertrauenswürdigen Proxy per `X-Forwarded-Proto`), damit HTTP im Heimnetz funktioniert. `true`/`false` erzwingt es. |
 
+### Getroffen (18. November 2026, vor Etappe 2)
+
+| # | Thema | Entscheidung |
+|---|-------|--------------|
+| 5 | Originale oder verkleinert, GPS | **Unverändertes Original** hochladen (der Hash gilt für das Original, volle Druckqualität, serverseitiger Export). GPS-EXIF bleibt im Original und wird nur in Vorschauen entfernt (Selbsthosting: die Daten bleiben im Haushalt). |
+| 6 | HEIC/HEIF | **Original hochladen, der Server konvertiert** (sharp/libheif) für Vorschau und Export. Etappe 2 speichert HEIC nur als Blob, die Konvertierung kommt mit der Vorschau-Route (Etappe 5). |
+| 9 | Server-Modell | **`project_documents` (JSON) ist maßgeblich.** `pages`/`images` werden daraus abgeleitet bzw. später abgelöst. |
+| 12 | Speicher-Backend | **Lokales Dateisystem** (`BLOB_DIR`) hinter einem kleinen `BlobStore`-Interface, damit S3-kompatibler Speicher später ohne Umbau dazukommen kann. |
+
 ### Noch offen
 
-3 (Opt-in pro Projekt oder global), 4 (Konfliktverhalten), 5 (Originale oder verkleinert, GPS), 6 (HEIC), 7 (lokale Kopien auf Zweitgeräten), 9 (Server-Modell: Dokument oder relationale Tabellen maßgeblich), 10 (Zukunft der feingranularen Endpunkte), 12 (Speicher-Backend), 13 (Kontingent und Aufbewahrung), 14 (Teilen und Kollaboration). Die Vorschläge stehen jeweils in den Abschnitten oben.
+3 (Opt-in pro Projekt oder global), 4 (Konfliktverhalten), 7 (lokale Kopien auf Zweitgeräten), 10 (Zukunft der feingranularen Endpunkte), 13 (Kontingent und Aufbewahrung), 14 (Teilen und Kollaboration). Die Vorschläge stehen jeweils in den Abschnitten oben.
 
 <details><summary>Ursprüngliche Liste</summary>
 
@@ -322,4 +331,52 @@ Unabhängig von der gewählten Option:
 - Der CSRF-Header gilt im `token`- **und** im `proxy`-Modus (der Proxy authentifiziert ebenfalls per Cookie) für alle schreibenden Anfragen ohne Bearer-Token, auch für den Login selbst. Im `none`-Modus entfällt er.
 - Ein ungültiges Bearer-Token fällt nie auf das Session-Cookie zurück. Widerrufene Nutzer verlieren Token und Sitzungen sofort (Prüfung pro Anfrage, `user revoke` löscht zusätzlich die Sitzungen).
 - Projekte ohne Besitzer bzw. von `local` werden beim Start und bei jedem Login im `token`/`proxy`-Modus dem ersten aktiven Nutzer zugeordnet. Zurück im `none`-Modus sieht `local` nur die eigenen Projekte.
-- Noch offen für spätere Etappen: Google-Photos-Tokens liegen weiterhin global auf dem Server (nicht pro Nutzer). Upload-Rate-Limits fehlen noch.
+- ~~Noch offen für spätere Etappen: Google-Photos-Tokens liegen weiterhin global auf dem Server (nicht pro Nutzer). Upload-Rate-Limits fehlen noch.~~ Beides in Etappe 2 erledigt (Abschnitt 14).
+
+---
+
+## 14. Etappe 2 im Detail: Bilder
+
+**Ziel:** Jedes lokal importierte Bild hat einen SHA-256-Hash, die IndexedDB kennt Sync-Zustand und Outbox, und der Server nimmt Bilder inhaltsadressiert und pro Nutzer entgegen. Noch kein Dokument-Sync und keine UI dafür (Etappe 3).
+
+**Konfiguration**
+
+| Variable | Default | Bedeutung |
+|----------|---------|-----------|
+| `BLOB_DIR` | `$DATA_DIR/blobs` | Ablage der Bilder (`<ab>/<cd>/<sha256>`) |
+| `BLOB_MAX_BYTES` | 50 MB | Größte Bilddatei (wie beim Multipart-Upload) |
+| `UPLOAD_RATE_LIMIT` | 600 pro Minute | Uploads pro Nutzer (bzw. IP) und Minute für `PUT /sync/blobs/:sha256`, `POST /projects/:id/upload` und `POST /export` |
+
+**Server**
+
+- Tabelle `blobs (owner_id, sha256, size, mime_type, width, height, created_at, PRIMARY KEY (owner_id, sha256))`. Ein Blob gehört einem Nutzer. Auf der Platte liegt jeder Inhalt nur einmal (`BlobStore`, Dedupe über alle Nutzer). Wer einen Blob nutzen will, muss ihn trotzdem einmal vollständig hochladen: Den Hash zu kennen reicht nicht.
+- `BlobStore`-Interface (`has`, `put(sha256, tempFile)`, `open`, `remove`) mit `FsBlobStore`. Geschrieben wird über eine Temp-Datei im selben Verzeichnisbaum und `rename` (atomar).
+- `POST /sync/blobs/missing { sha256: string[] }` (höchstens 1000, nur `^[0-9a-f]{64}$`) → `{ missing }`: die Hashes, die **dieser Nutzer** noch nicht hat.
+- `PUT /sync/blobs/:sha256`, Body = Rohdaten, `Content-Type` = Bild-MIME (`image/jpeg|png|webp|gif|avif|tiff|heic|heif`). Der Server streamt in eine Temp-Datei und hasht dabei. Antworten: `201` neu, `200` hatte der Nutzer schon, `400` ungültiger Hash, `413` zu groß, `415` falscher Typ oder kein lesbares Bild, `422` Hash stimmt nicht. Breite und Höhe ermittelt der Server selbst (sharp). Kann sharp HEIC/HEIF nicht lesen (die vorgebauten sharp-Binaries bringen keinen HEVC-Decoder mit), wird der Blob ohne Abmessungen gespeichert.
+- `GET /sync/blobs/:sha256` (auch `HEAD`) liefert das Original nur dem Besitzer, sonst 404. `ETag: "<sha256>"`, `Cache-Control: private, max-age=31536000, immutable`, `If-None-Match` → 304.
+- Alle `/sync/*`-Routen laufen durch den Auth-Hook aus Etappe 1 (Anmeldung, CSRF-Header bei Cookie-Auth).
+
+**Restpunkte aus Etappe 1**
+
+- Google-Photos-Tokens **pro Nutzer** (im Speicher, nach Nutzer-ID). Der OAuth-Callback ist öffentlich und ordnet die Tokens über einen zufälligen `state` zu, der beim Abruf der Auth-URL an den Nutzer gebunden wird (10 Minuten gültig, einmal verwendbar). Das schützt zugleich gegen OAuth-CSRF.
+- Upload-Rate-Limit (`UPLOAD_RATE_LIMIT`), Schlüssel ist die Nutzer-ID.
+
+**Web**
+
+- `ImageMetadata.sha256` (core) und `StoredImage.sha256`: Beim Datei-Import wird der Hash per `crypto.subtle.digest('SHA-256')` parallel zu Abmessungen und EXIF berechnet. Bilder aus Cloud-Importen (immich, Google Photos, iCloud, Dropbox) liegen nicht lokal vor und bekommen ihren Hash erst, wenn sie für den Sync geladen werden (Etappe 3).
+- IndexedDB v2 (`onupgradeneeded` ab `oldVersion < 2`): Index `sha256` auf `images`, neue Stores `sync` (key `projectId`) und `outbox` (autoIncrement, Index `projectId`). Bestehende Daten bleiben unverändert, fehlende Hashes rechnet `ensureImageHashes(projectId)` nach.
+- `api/sync.ts`: `findMissingBlobs(hashes)` und `uploadBlob(sha256, blob)` (über `apiFetch`, mit CSRF-Header). Genutzt werden sie ab Etappe 3 vom Sync-Worker.
+
+**Tests:** API: Upload richtig/falscher Hash/zu groß/falscher Typ, `missing` pro Nutzer, Dedupe (zweiter Upload → 200, eine Datei auf der Platte), Nutzer B sieht A's Blob nicht (404) und muss ihn selbst hochladen, `If-None-Match`, Rate-Limit, Google-`state`. Web (neu: vitest + fake-indexeddb): Migration v1 → v2 mit Bestandsdaten, Hash-Nachberechnung, Outbox-CRUD, `sha256Hex`.
+
+**Umgesetzt (18. November 2026)**, mit diesen Präzisierungen:
+
+- Commits: `a9215d1` (API `/sync/blobs`, Upload-Rate-Limit), `3ab67c8` (Google Photos pro Nutzer), `7a8e9ab` (Web: Hash, IndexedDB v2, `api/sync.ts`).
+- `400` gilt auch für einen leeren Upload. `413` kommt sofort bei zu großem `Content-Length`, sonst beim Überschreiten während des Streamens. Temp-Dateien werden in jedem Fehlerfall gelöscht.
+- Die Abmessungen berücksichtigen die EXIF-Ausrichtung (5–8 → Breite und Höhe getauscht), wie der Browser das Bild anzeigt.
+- Erkennt sharp ein anderes Format als den `Content-Type` (z. B. PNG als `image/jpeg`), antwortet der Server mit `415`. HEIC/HEIF, das sharp nicht lesen kann, wird nur als ISO-BMFF-Container (`ftyp`) akzeptiert.
+- `missing` dedupliziert die Liste. Ein abgelehnter Upload (falscher Hash) gibt keinen Zugriff auf einen fremden Blob mit diesem Hash.
+- Google Photos: Beim Abruf der Auth-URL wird ein `state` an den Nutzer gebunden, der öffentliche Callback ordnet die Tokens darüber zu (einmal verwendbar, 10 Minuten). Zusätzlich behoben: `proxy-image` holte beliebige URLs mit dem Google-Token des Nutzers (jetzt nur noch `*.googleusercontent.com` über HTTPS), und der Callback setzte den `error`-Parameter ungeescaped ins HTML.
+- Outbox: Pro Projekt wird derselbe Blob nur einmal eingereiht. `markOutboxFailed` setzt den Backoff (1 s, 2 s, 4 s … höchstens 5 min). Beim Löschen eines Projekts verschwinden auch Sync-Zustand und Outbox-Einträge.
+- Web-Unit-Tests laufen mit `pnpm --filter @memoryink/web test` (vitest, `src/**/*.test.ts`) und sind Teil von `pnpm test`. Ein E2E-Test prüft nach dem Import Schema v2 und den Hash in IndexedDB.
+- Noch offen für Etappe 3: Bilder aus Cloud-Importen (immich, Google Photos, iCloud, Dropbox) liegen nicht lokal vor und haben noch keinen Hash. Der Sync-Worker muss sie zuerst laden. Google-Photos-Tokens liegen weiterhin nur im Speicher (nach einem Neustart neu verbinden).
