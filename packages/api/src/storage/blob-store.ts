@@ -23,6 +23,11 @@ export interface BlobStore {
   open(sha256: string): Promise<{ stream: NodeJS.ReadableStream; size: number } | null>;
   /** Delete the content (no-op if missing) */
   remove(sha256: string): Promise<void>;
+  /**
+   * A file system path with the content (for sharp and the export), or null if missing.
+   * A remote backend (S3) would download into a temp file here.
+   */
+  localPath(sha256: string): Promise<string | null>;
   /** Path for a new temp file (on the same file system as the store, for an atomic rename) */
   tempPath(): Promise<string>;
 }
@@ -72,6 +77,10 @@ export class FsBlobStore implements BlobStore {
     } catch {
       return null;
     }
+  }
+
+  async localPath(sha256: string): Promise<string | null> {
+    return (await this.has(sha256)) ? this.pathFor(sha256) : null;
   }
 
   async remove(sha256: string): Promise<void> {

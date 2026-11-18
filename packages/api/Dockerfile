@@ -41,9 +41,10 @@ FROM node:24-trixie-slim AS production
 # Chromium renders the pages, Ghostscript converts to CMYK / PDF/X,
 # fonts provide sensible defaults for text without web fonts.
 # Ghostscript must be >= 10.05 for PDF/X-4 (older versions fall back to PDF/X-3).
+# libheif-examples (heif-dec) converts HEVC-coded HEIC for previews and export (sharp cannot).
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
-     chromium ghostscript fonts-dejavu-core fonts-liberation fonts-noto-core wget ca-certificates \
+     chromium ghostscript libheif-examples libheif-plugin-libde265 fonts-dejavu-core fonts-liberation fonts-noto-core wget ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
 RUN corepack enable && corepack prepare pnpm@9 --activate

@@ -5,6 +5,9 @@ import * as crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { createWriteStream } from 'node:fs';
 import * as projectService from '../services/project-service.js';
+import * as documents from '../services/document-service.js';
+import * as blobs from '../services/blob-service.js';
+import { UnsupportedImageError, type ImageDerivatives } from '../services/image-derivatives.js';
 import { exportCapabilities, exportToPdf, PreflightError, type ExportResult } from '@memoryink/pdf-exporter';
 import {
   PRINT_SERVICE_PRESETS,
@@ -171,7 +174,41 @@ async function sendExportFile(reply: FastifyReply, dir: string, filename: string
 // Routes
 // ============================================
 
-export async function exportRoutes(fastify: FastifyInstance) {
+export interface ExportRoutesOptions {
+  /** Originals of synced projects (blobs, HEIC converted) — stage 5 */
+  derivatives?: ImageDerivatives;
+}
+
+/**
+ * Synced projects (stage 5): point each image to the owner's blob (HEIC converted), never to a
+ * path from the client-written document. Images without a usable blob stay empty (IMAGE_MISSING).
+ */
+async function withBlobPaths(
+  project: BookProject,
+  ownerId: string,
+  derivatives: ImageDerivatives | undefined,
+  log: FastifyInstance['log'],
+): Promise<BookProject> {
+  const images = await Promise.all(
+    project.images.map(async (img) => {
+      let resolved = '';
+      const sha256 = img.metadata?.sha256;
+      const record = sha256 && derivatives ? blobs.getBlob(ownerId, sha256) : null;
+      if (record && derivatives) {
+        try {
+          resolved = (await derivatives.decodablePath(record.sha256, record.mimeType)) ?? '';
+        } catch (err) {
+          if (!(err instanceof UnsupportedImageError)) throw err;
+          log.warn({ sha256, err: err.message }, 'Bild für den Export nicht lesbar');
+        }
+      }
+      return { ...img, metadata: { ...img.metadata, path: resolved } };
+    }),
+  );
+  return { ...project, images };
+}
+
+export async function exportRoutes(fastify: FastifyInstance, opts: ExportRoutesOptions = {}) {
   const builtInTemplates = await loadPageTemplates();
   fastify.log.info(`Export: ${builtInTemplates.size} Seitenvorlagen geladen`);
 
@@ -187,21 +224,30 @@ export async function exportRoutes(fastify: FastifyInstance) {
   // ------------------------------------------
   fastify.post<{
     Params: { id: string };
-    Body: Partial<ExportSettings> & { strict?: boolean };
+    Body: Partial<ExportSettings> & { strict?: boolean; templates?: unknown };
   }>('/projects/:id/export', async (request, reply) => {
     const projectId = request.params.id;
     if (!ID_PATTERN.test(projectId)) return reply.status(400).send({ error: 'Invalid project id' });
 
-    const project = projectService.getProject(projectId);
+    let project = projectService.getProject(projectId);
     if (!project) {
       return reply.status(404).send({ error: 'Project not found' });
     }
 
     try {
+      // The auth hook has checked that the project belongs to the current user
+      if (documents.isSynced(projectId)) {
+        project = await withBlobPaths(project, currentUser(request).id, opts.derivatives, request.log);
+      }
+      // Custom page templates of the client (as with POST /export)
+      const templates = new Map(builtInTemplates);
+      for (const t of parseClientTemplates(request.body?.templates)) {
+        if (!templates.has(t.id)) templates.set(t.id, t);
+      }
       const projectExportDir = path.join(EXPORT_DIR, projectId);
       await fs.mkdir(projectExportDir, { recursive: true });
       const result = await withExportSlot(() =>
-        exportToPdf(project, builtInTemplates, projectExportDir, sanitizeSettings(request.body), {
+        exportToPdf(project!, templates, projectExportDir, sanitizeSettings(request.body), {
           failOnErrors: request.body?.strict === true,
         }),
       );

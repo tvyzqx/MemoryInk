@@ -166,6 +166,8 @@ Projekte bleiben lokal im Browser. Pro Projekt lässt sich im Editor-Kopf **„I
 | `BLOB_DIR` | Bilder für die Cloud-Synchronisation (inhaltsadressiert, `/sync/blobs`) | `$DATA_DIR/blobs` |
 | `BLOB_MAX_BYTES` | Größte Bilddatei für `/sync/blobs` | `52428800` (50 MB) |
 | `SYNC_DOC_MAX_BYTES` | Größtes Projekt-Dokument für `PUT /sync/projects/:id` | `2097152` (2 MB) |
+| `PREVIEW_DIR` | Cache für Vorschauen (`/sync/blobs/:sha256/preview`) und umgewandelte HEIC-Bilder | `$DATA_DIR/previews` |
+| `HEIC_CONVERTER` | Werkzeug für HEIC/HEIF: `auto` (`heif-dec`, `heif-convert`, `magick`, `convert`), ein Werkzeugname bzw. -pfad oder `none` | `auto` |
 | `GOOGLE_CLIENT_ID` | Google OAuth Client ID | — |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth Client Secret | — |
 | `TEMP_DIR` | Arbeitsverzeichnis für temporäre Exporte | `./data/tmp` |
@@ -280,6 +282,8 @@ Die schreibenden Routen sind **veraltet** (Header `Deprecation: true`) und für 
 POST   /sync/blobs/missing     — Welche Bilder fehlen? { sha256: [] } → { missing }
 PUT    /sync/blobs/:sha256     — Original hochladen (Rohdaten, Content-Type image/*), Hash wird geprüft
 GET    /sync/blobs/:sha256     — Original laden (nur eigene)
+GET    /sync/blobs/:sha256/preview?w=1024
+                               — Vorschau als WebP (256/512/1024/2048 px, ohne EXIF/GPS, gecacht; HEIC per HEIC_CONVERTER)
 GET    /sync/projects?since=   — Eigene synchronisierte Projekte (inkl. gelöschter) → { projects, serverTime }
 GET    /sync/projects/:id      — { id, revision, document }, ETag = Revision, If-None-Match → 304
 PUT    /sync/projects/:id      — { document, baseRevision } bzw. If-Match: 201/200 { revision },
@@ -287,7 +291,7 @@ PUT    /sync/projects/:id      — { document, baseRevision } bzw. If-Match: 201
 DELETE /sync/projects/:id      — Mit If-Match, hinterlässt einen Tombstone (410 beim Abruf)
 ```
 
-Projekt-, Seiten- und Bild-IDs vergibt der Client (`[A-Za-z0-9_-]`, max. 64).
+Projekt-, Seiten- und Bild-IDs vergibt der Client (`[A-Za-z0-9_-]`, max. 64). `POST /projects/:id/export` exportiert synchronisierte Projekte direkt aus den hochgeladenen Originalen (HEIC wird umgewandelt) und nimmt optional `templates` (eigene Seitenvorlagen) im Body an.
 
 ### Cloud-Importe
 

@@ -9,6 +9,7 @@ import { currentUser, uploadRateLimit } from '../plugins/auth.js';
 import { SHA256_HEX, type BlobStore } from '../storage/blob-store.js';
 import * as blobs from '../services/blob-service.js';
 import * as documents from '../services/document-service.js';
+import { previewWidth, UnsupportedImageError, type ImageDerivatives } from '../services/image-derivatives.js';
 
 // ============================================
 // Sync API — stage 2: content-addressed image blobs
@@ -21,6 +22,8 @@ export interface SyncRoutesOptions {
   maxBlobBytes: number;
   /** Max. size of a project document request in bytes (default 2 MB) */
   maxDocumentBytes?: number;
+  /** Previews and HEIC conversion (stage 5) */
+  derivatives: ImageDerivatives;
 }
 
 /** Parse `If-Match` / `If-None-Match` with a single revision ("3", W/"3" or 3) */
@@ -110,7 +113,7 @@ function sendError(reply: FastifyReply, err: HttpError) {
 }
 
 export async function syncRoutes(fastify: FastifyInstance, opts: SyncRoutesOptions) {
-  const { blobStore, maxBlobBytes } = opts;
+  const { blobStore, maxBlobBytes, derivatives } = opts;
   const maxDocumentBytes = opts.maxDocumentBytes ?? 2 * 1024 * 1024;
 
   // ============================================
@@ -370,4 +373,47 @@ export async function syncRoutes(fastify: FastifyInstance, opts: SyncRoutesOptio
     reply.header('X-Content-Type-Options', 'nosniff');
     return reply.send(file.stream);
   });
+
+  // GET /sync/blobs/:sha256/preview?w=1024 — reduced WebP (EXIF orientation applied, no metadata), cached
+  fastify.get<{ Params: { sha256: string }; Querystring: { w?: string } }>(
+    '/sync/blobs/:sha256/preview',
+    async (request, reply) => {
+      const user = currentUser(request);
+      const { sha256 } = request.params;
+      const record = SHA256_HEX.test(sha256) ? blobs.getBlob(user.id, sha256) : null;
+      if (!record) return reply.status(404).send({ error: 'Not found' });
+
+      const width = previewWidth(request.query.w);
+      const etag = `"${sha256}-w${width}"`;
+      reply.header('ETag', etag);
+      reply.header('Cache-Control', 'private, max-age=31536000, immutable');
+      const ifNoneMatch = request.headers['if-none-match'];
+      if (typeof ifNoneMatch === 'string' && ifNoneMatch.split(',').some((t) => t.trim() === etag)) {
+        return reply.status(304).send();
+      }
+
+      let file: string | null;
+      try {
+        file = await derivatives.preview(sha256, record.mimeType, width);
+      } catch (err) {
+        if (err instanceof UnsupportedImageError) {
+          reply.removeHeader('ETag');
+          reply.removeHeader('Cache-Control');
+          return reply
+            .status(err.code === 'heic_unsupported' ? 415 : 422)
+            .send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+      if (!file) {
+        request.log.error({ sha256 }, 'Blob in der Datenbank, aber nicht im Speicher');
+        return reply.status(404).send({ error: 'Not found' });
+      }
+      const stat = await fsp.stat(file);
+      reply.header('Content-Type', 'image/webp');
+      reply.header('Content-Length', String(stat.size));
+      reply.header('X-Content-Type-Options', 'nosniff');
+      return reply.send(fs.createReadStream(file));
+    },
+  );
 }
