@@ -44,7 +44,7 @@ memoryink/
 
 ### Voraussetzungen
 
-- Node.js 20+
+- Node.js 20+ (empfohlen: 24 LTS, wie in Docker und CI)
 - pnpm 9+
 
 ### Installation
