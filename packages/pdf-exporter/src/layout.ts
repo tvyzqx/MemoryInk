@@ -234,6 +234,52 @@ export async function layoutContentPage(
   };
 }
 
+/**
+ * Layout a spread (layflat): left and right book page on one PDF page.
+ * Trim = 2 × page width; bleed only on the outer edges, never at the fold.
+ * An empty side (page 1 on the left, an even last page on the right) stays blank.
+ */
+export async function layoutSpread(
+  left: { page: Page; pageNumber: number } | null,
+  right: { page: Page; pageNumber: number } | null,
+  ctx: LayoutContext,
+): Promise<RenderPage> {
+  const { width, height } = sizeToMm(ctx.project.size);
+  const geometry = computePageGeometry(2 * width, height, ctx.project.bleed, ctx.cropMarks);
+  const elements: RenderElement[] = [];
+  const bleed = ctx.project.bleed;
+  const sides = [
+    { side: left, area: { ...geometry.trimBox, width }, edges: { left: true, top: true, right: false, bottom: true } },
+    {
+      side: right,
+      area: { ...geometry.trimBox, x: geometry.trimBox.x + width, width },
+      edges: { left: false, top: true, right: true, bottom: true },
+    },
+  ];
+
+  for (const [i, { side, area, edges }] of sides.entries()) {
+    if (!side) continue;
+    const template = ctx.templates.get(side.page.templateId);
+    if (!template) {
+      missingTemplate(ctx, side.page.templateId, side.pageNumber);
+      continue;
+    }
+    if (template.background && template.background !== '#ffffff') {
+      // page colour incl. its outer bleed, up to the fold
+      const x = i === 0 ? geometry.bleedBox.x : area.x;
+      elements.push({
+        kind: 'rect',
+        rect: { x, y: geometry.bleedBox.y, width: area.width + bleed, height: geometry.bleedBox.height },
+        color: template.background,
+      });
+    }
+    elements.push(...(await layoutSlots(side.page, template, area, bleed, edges, area, ctx, side.pageNumber)));
+  }
+
+  const fold = geometry.trimBox.x + width;
+  return { geometry, background: '#ffffff', elements, cropMarks: ctx.cropMarks, foldMarksX: [fold] };
+}
+
 export interface CoverOptions {
   paperStock?: import('@memoryink/core').PaperStock;
   coverType?: 'softcover' | 'hardcover';

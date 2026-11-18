@@ -320,6 +320,11 @@ export interface ExportSettings {
   spineText?: string;
   /** Print service preset ID — enables page count and resolution checks */
   printServiceId?: string;
+  /**
+   * Content PDF layout: one PDF page per book page (default) or one PDF page per
+   * spread (layflat binding: 1 | 2-3 | … , bleed only on the outer edges).
+   */
+  pageLayout?: 'single' | 'spreads';
 }
 
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {

@@ -67,6 +67,7 @@ export function sanitizeSettings(input: unknown): Partial<ExportSettings> {
         ? s.outputConditionIdentifier
         : undefined,
     spineText: typeof s.spineText === 'string' ? s.spineText.slice(0, 200) : undefined,
+    pageLayout: pick(s.pageLayout, ['single', 'spreads'] as const),
   };
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
 }

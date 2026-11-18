@@ -74,7 +74,7 @@
 - [x] Preflight-Prüfbericht (Auflösung, leere Slots, Sicherheitsabstand, Seitenzahl)
 - [ ] PDF/X-4 nativ — Ghostscript 10.0/10.02 kann es nicht (geprüft, siehe README „PDF/X-4“); nächster Schritt: Docker-Image auf trixie (gs 10.05) umstellen und mit `-dPDFX=4` validieren
 - [x] Rückseite des Umschlags gestaltbar (eigenes Template)
-- [ ] Doppelseiten-Export (Spreads) für Layflat-Bindung
+- [x] Doppelseiten-Export (Spreads) für Layflat-Bindung (1 | 2–3 | …, Beschnitt nur außen)
 - [x] Schriften selbst gehostet (@fontsource) und ins PDF eingebettet
 - [x] Editor maßstabsgetreu (Seitenformat, Schriftgröße in pt, gleiche Ausrichtung wie im PDF)
 - [ ] Direkte Bestellung bei Druckereien (API)

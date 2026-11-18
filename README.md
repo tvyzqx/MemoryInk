@@ -246,6 +246,8 @@ Der Export (`packages/pdf-exporter`) erzeugt pro Buch bis zu drei Dateien:
 | `<Name>-cover.pdf` | Umschlag als Druckbogen: Rückseite \| Buchrücken \| Vorderseite |
 | `<Name>-report.json` | Prüfbericht (Preflight) mit Fehlern, Warnungen und Hinweisen |
 
+**Doppelseiten (Layflat):** Mit `"pageLayout": "spreads"` (UI: „Innenseiten → Doppelseiten“) enthält `<Name>-content.pdf` eine PDF-Seite pro aufgeschlagener Doppelseite: 1 rechts allein, dann 2|3, 4|5 … Endformat = 2 × Seitenbreite. Der Beschnitt liegt nur an den Außenkanten, nicht im Falz. Freie Hälften bleiben weiß. Der Prüfbericht nennt `pageLayout` und `contentPdfPageCount`.
+
 **Pipeline**
 
 1. **Layout:** Slots werden in mm umgerechnet. Bilder, die an den Seitenrand stoßen, werden automatisch in den Beschnitt verlängert. Texte bleiben immer im Endformat.

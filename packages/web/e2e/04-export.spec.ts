@@ -84,4 +84,18 @@ test.describe('PDF exportieren', () => {
     await expect(result).toBeVisible({ timeout: 150_000 });
     await expect(result.getByRole('link', { name: /Innenteil/ })).toBeVisible();
   });
+
+  test('exportiert Doppelseiten für Layflat über die API', async ({ page }) => {
+    test.skip(!process.env.E2E_API, 'benötigt laufende API (E2E_API=1)');
+    test.setTimeout(180_000);
+    await goToExportStep(page, tmpDir, 3);
+    await page.getByLabel('Innenseiten').selectOption('spreads');
+    await page.getByRole('button', { name: 'PDF exportieren' }).click();
+    const result = page.getByTestId('export-result');
+    await expect(result).toBeVisible({ timeout: 150_000 });
+    const href = await result.getByRole('link', { name: /Prüfbericht|Bericht|report/i }).getAttribute('href');
+    const report = await (await page.request.get(href!)).json();
+    expect(report.pageLayout).toBe('spreads');
+    expect(report.contentPdfPageCount).toBe(Math.floor(report.contentPageCount / 2) + 1);
+  });
 });

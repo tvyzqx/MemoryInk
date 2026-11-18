@@ -145,6 +145,42 @@ describe.skipIf(!chromeAvailable)('exportToPdf (integration)', () => {
     expect(report.ok).toBe(false);
   }, 120_000);
 
+  it('writes layflat spreads: 1 | 2-3, bleed only on the outer edges', async () => {
+    const out = path.join(dir, 'spreads');
+    const r = await exportToPdf(project, templates, out, { target: 'content', pageLayout: 'spreads', includeCropMarks: false });
+    const content = await fs.readFile(r.contentPath!);
+    const boxes = await readPageBoxes(content);
+    // 3 pages → [_ | 1], [2 | 3]
+    expect(boxes).toHaveLength(2);
+    for (const b of boxes) {
+      expect(b.trim!.width).toBeCloseTo(400, 1);
+      expect(b.trim!.height).toBeCloseTo(200, 1);
+      expect(b.bleed!.width).toBeCloseTo(406, 1);
+      expect(b.media.width).toBeCloseTo(406, 0);
+    }
+    const report = JSON.parse(await fs.readFile(r.reportPath, 'utf-8'));
+    expect(report.pageLayout).toBe('spreads');
+    expect(report.contentPdfPageCount).toBe(2);
+    expect(report.contentPageCount).toBe(3);
+    expect(report.issues.map((i: { code: string }) => i.code)).toContain('SPREAD_LAYOUT');
+
+    if (gsAvailable) {
+      // first spread: left half blank (white), right half = page 1 (red photo)
+      const { execFileSync } = await import('node:child_process');
+      const png = path.join(dir, 'spread1.png');
+      execFileSync('gs', ['-q', '-dNOPAUSE', '-dBATCH', '-sDEVICE=png16m', '-r10', '-dFirstPage=1', '-dLastPage=1', '-dUseTrimBox', `-sOutputFile=${png}`, r.contentPath!]);
+      const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+      const px = (fx: number, fy: number) => {
+        const i = (Math.floor(fy * info.height) * info.width + Math.floor(fx * info.width)) * info.channels;
+        return [data[i]!, data[i + 1]!, data[i + 2]!];
+      };
+      expect(px(0.25, 0.5)).toEqual([255, 255, 255]);
+      const [r1, g1] = px(0.75, 0.5);
+      expect(r1).toBeGreaterThan(150);
+      expect(g1).toBeLessThan(100);
+    }
+  }, 120_000);
+
   it('aborts before writing PDFs when failOnErrors is set', async () => {
     const out = path.join(dir, 'strict');
     await expect(exportToPdf(project, templates, out, {}, { failOnErrors: true })).rejects.toBeInstanceOf(

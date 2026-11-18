@@ -17,9 +17,10 @@ import {
   type PageTemplate,
   type PreflightIssue,
   MIN_RECOMMENDED_DPI,
+  allSpreads,
 } from '@memoryink/core';
 import { ImagePreparer } from './images.js';
-import { layoutContentPage, layoutCover, type LayoutContext, type RenderPage } from './layout.js';
+import { layoutContentPage, layoutCover, layoutSpread, type LayoutContext, type RenderPage } from './layout.js';
 import { renderDocument } from './html.js';
 import { applyPageBoxes } from './boxes.js';
 import { fontCssForPages } from './fonts.js';
@@ -32,7 +33,7 @@ import {
 } from './ghostscript.js';
 
 export { escapeHtml, renderDocument, renderPage } from './html.js';
-export { layoutContentPage, layoutCover, resolveImagePath } from './layout.js';
+export { layoutContentPage, layoutCover, layoutSpread, resolveImagePath } from './layout.js';
 export type { RenderPage, RenderElement } from './layout.js';
 export { applyPageBoxes, readPageBoxes, readInfo, readFontNames } from './boxes.js';
 export {
@@ -293,7 +294,22 @@ export async function exportToPdf(
       });
     }
     const contentPages: RenderPage[] = [];
-    if (wantContent) {
+    const spreads = opts.pageLayout === 'spreads';
+    if (wantContent && spreads) {
+      const n = project.pages.length;
+      const at = (s: number | null) => (s !== null && s >= 1 && s <= n ? { page: project.pages[s - 1]!, pageNumber: s } : null);
+      for (const spread of allSpreads(n).filter((sp) => sp.kind === 'pages')) {
+        contentPages.push(await layoutSpread(at(spread.left), at(spread.right), ctx));
+      }
+      issues.push({
+        severity: 'info',
+        code: 'SPREAD_LAYOUT',
+        message:
+          n % 2 === 0
+            ? `Doppelseiten-Export: Seite 1 steht allein rechts, Seite ${n} allein links; die freie Hälfte bleibt weiß (wird bei Layflat meist auf den Umschlag kaschiert).`
+            : `Doppelseiten-Export: Seite 1 steht allein rechts; die linke Hälfte bleibt weiß (wird bei Layflat meist auf den Umschlag kaschiert).`,
+      });
+    } else if (wantContent) {
       for (const [i, page] of project.pages.entries()) {
         contentPages.push(await layoutContentPage(page, i + 1, ctx));
       }
@@ -307,6 +323,8 @@ export async function exportToPdf(
       trimSize: { width: round2(trim.width), height: round2(trim.height) },
       bleedMm: project.bleed,
       contentPageCount: project.pages.length,
+      pageLayout: spreads ? 'spreads' : 'single',
+      contentPdfPageCount: contentPages.length,
       cover: coverLayout
         ? {
             spineWidthMm: coverLayout.geometry.spineWidth,

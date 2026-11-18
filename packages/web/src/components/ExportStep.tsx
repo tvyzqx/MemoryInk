@@ -262,6 +262,23 @@ export function ExportStep() {
           <p style={hintStyle}>Viele Fotobuch-Dienste möchten PDFs ohne Schnittmarken — im Zweifel deaktivieren.</p>
         </div>
 
+        {/* Seitenanordnung */}
+        <div style={{ marginBottom: 'var(--spacing-lg)' }}>
+          <label className="section-title" htmlFor="export-layout">Innenseiten</label>
+          <select
+            id="export-layout"
+            value={exportSettings.pageLayout ?? 'single'}
+            onChange={(e) => setExportSettings({ pageLayout: e.target.value as 'single' | 'spreads' })}
+            style={selectStyle}
+          >
+            <option value="single">Einzelseiten (Standard)</option>
+            <option value="spreads">Doppelseiten (Layflat-Bindung)</option>
+          </select>
+          <p style={hintStyle}>
+            Doppelseiten: eine PDF-Seite pro aufgeschlagener Doppelseite (1 | 2–3 | …), Beschnitt nur außen. Nur wählen, wenn die Druckerei das verlangt.
+          </p>
+        </div>
+
         {/* Umschlag */}
         <div style={{ marginBottom: 'var(--spacing-lg)' }}>
           <label className="section-title">Umschlag &amp; Buchrücken</label>

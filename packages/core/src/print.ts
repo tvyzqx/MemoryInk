@@ -439,7 +439,8 @@ export type PreflightCode =
   | 'SPINE_TEXT_SKIPPED'
   | 'COLOR_CONVERSION_UNAVAILABLE'
   | 'ICC_PROFILE_FALLBACK'
-  | 'PDFX_VERSION_FALLBACK';
+  | 'PDFX_VERSION_FALLBACK'
+  | 'SPREAD_LAYOUT';
 
 export interface PreflightIssue {
   severity: PreflightSeverity;
@@ -511,6 +512,10 @@ export interface ExportReport {
   trimSize: { width: number; height: number };
   bleedMm: number;
   contentPageCount: number;
+  /** Layout of the content PDF: single pages or layflat spreads */
+  pageLayout?: 'single' | 'spreads';
+  /** Number of PDF pages in the content PDF (= spreads in spread layout) */
+  contentPdfPageCount?: number;
   cover?: {
     spineWidthMm: number;
     /** Cover trim size incl. spine (without bleed/wrap) */
