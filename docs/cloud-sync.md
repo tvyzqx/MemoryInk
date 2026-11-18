@@ -264,9 +264,15 @@ Unabhängig von der gewählten Option:
 | 7 | Lokale Kopien auf Zweitgeräten | **Originale bei Bedarf laden:** Das Dokument kommt sofort, die Originale werden geladen, wenn das Projekt geöffnet wird (im Hintergrund). Vorschau-Route und „Offline verfügbar halten“ folgen in Etappe 5. |
 | 10 | Feingranulare `/projects`-Endpunkte | **Lesend und Export bleiben**, schreibende Einzelendpunkte sind *deprecated* (Header `Deprecation: true`). Für synchronisierte Projekte lehnen sie Schreibzugriffe mit `409` ab, damit es nur einen Schreibweg mit Revisionslogik gibt. Entfernt werden sie in einer späteren Version. |
 
+### Getroffen (18. November 2026, nach Etappe 3)
+
+| # | Thema | Entscheidung |
+|---|-------|--------------|
+| 4 | Konfliktverhalten | **Automatisch „zuletzt gespeichert gewinnt“ pro Einheit** (Abschnitt 6) plus unaufdringlicher Hinweis „N Änderungen von einem anderen Gerät wurden überschrieben – ansehen“, dort einzeln zurückholbar. Die Konfliktkopie aus Etappe 3 entfällt damit. |
+
 ### Noch offen
 
-4 (Konfliktverhalten, Etappe 4), 13 (Kontingent und Aufbewahrung), 14 (Teilen und Kollaboration). Die Vorschläge stehen jeweils in den Abschnitten oben.
+13 (Kontingent und Aufbewahrung), 14 (Teilen und Kollaboration). Die Vorschläge stehen jeweils in den Abschnitten oben.
 
 <details><summary>Ursprüngliche Liste</summary>
 
