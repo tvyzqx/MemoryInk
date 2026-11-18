@@ -13,6 +13,7 @@ export function Sidebar() {
     movePage,
     duplicatePage,
     ensureBackCover,
+    removeBackCover,
   } = useAppStore();
 
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -156,6 +157,19 @@ export function Sidebar() {
         </button>
       </div>
 
+      {selectedPageIndex < 0 && project.backCover && (
+        <div style={{ marginTop: 'var(--spacing-sm)' }}>
+          <button
+            className="btn btn-secondary"
+            style={{ width: '100%', color: 'var(--color-danger)' }}
+            data-testid="remove-back-cover"
+            onClick={removeBackCover}
+            title="Die Rückseite bekommt dann nur die Umschlagfarbe"
+          >
+            Rückseite entfernen
+          </button>
+        </div>
+      )}
       {selectedPageIndex > 0 && (
         <div style={{ marginTop: 'var(--spacing-sm)', display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)' }}>
           <button

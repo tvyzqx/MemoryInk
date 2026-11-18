@@ -30,6 +30,7 @@ import {
   availablePageTemplates,
   sanitizeBookTemplate,
   sanitizePageTemplate,
+  resolveLibraryConflict,
   type TemplateLibrary,
   putProjectTemplate,
   syncProjectTemplates,
@@ -171,6 +172,8 @@ export interface AppState {
   saveCustomTemplate: (template: PageTemplate, options?: { applyToPageIndex?: number }) => void;
   /** Remove an own template from the library (projects keep their copies) */
   deleteCustomTemplate: (templateId: string) => void;
+  /** Resolve a library conflict copy by keeping one version (under the original id) */
+  resolveTemplateConflict: (kind: 'page' | 'book', copyId: string, keep: 'original' | 'copy') => void;
   /** Replace both libraries (sync with the account); projects keep their copies */
   setTemplateLibrary: (library: TemplateLibrary) => void;
   /** Open template editor: template to edit (null = new) and the step to return to */
@@ -208,6 +211,8 @@ export interface AppState {
   changePageTemplate: (pageIndex: number, templateId: string) => void;
   /** Create the back cover page if it does not exist yet */
   ensureBackCover: () => void;
+  /** Remove the designed back cover (it then only gets the cover colour); undoable */
+  removeBackCover: () => void;
   addPage: (position: number, templateId: string) => void;
   removePage: (index: number) => void;
   movePage: (fromIndex: number, toIndex: number) => void;
@@ -424,9 +429,12 @@ export const useAppStore = create<AppState>()(
     setSelectedBookTemplateId: (id) => set({ selectedBookTemplateId: id }),
 
     customTemplates: readCustomTemplates(),
-    saveCustomTemplate: (template, options = {}) =>
+    saveCustomTemplate: (input, options = {}) =>
       set((state) => {
-        const at = state.customTemplates.findIndex((t) => t.id === template.id);
+        const at = state.customTemplates.findIndex((t) => t.id === input.id);
+        // the editor does not know the conflict mark of a library copy: keep it
+        const previous = state.customTemplates[at];
+        const template = previous?.conflictOf && !input.conflictOf ? { ...input, conflictOf: previous.conflictOf } : input;
         const customTemplates =
           at >= 0 ? state.customTemplates.map((t, i) => (i === at ? template : t)) : [...state.customTemplates, template];
         writeCustomTemplates(customTemplates);
@@ -449,6 +457,19 @@ export const useAppStore = create<AppState>()(
         const customTemplates = state.customTemplates.filter((t) => t.id !== templateId);
         writeCustomTemplates(customTemplates);
         return { customTemplates };
+      }),
+
+    resolveTemplateConflict: (kind, copyId, keep) =>
+      set((state) => {
+        const library = resolveLibraryConflict(
+          { pageTemplates: state.customTemplates, bookTemplates: state.customBookTemplates },
+          kind,
+          copyId,
+          keep,
+        );
+        writeCustomTemplates(library.pageTemplates);
+        writeCustomBookTemplates(library.bookTemplates);
+        return { customTemplates: library.pageTemplates, customBookTemplates: library.bookTemplates };
       }),
 
     setTemplateLibrary: (library) =>
@@ -678,6 +699,17 @@ export const useAppStore = create<AppState>()(
             backCover: { id: generateId(), templateId: DEFAULT_BACK_COVER_TEMPLATE, content: [] },
             updatedAt: new Date(),
           },
+        };
+      }),
+
+    removeBackCover: () =>
+      set((state) => {
+        if (!state.project?.backCover) return state;
+        pushHistory(state.project);
+        const { backCover: _removed, ...project } = state.project;
+        return {
+          project: { ...project, updatedAt: new Date() },
+          selectedPageIndex: state.selectedPageIndex < 0 ? 0 : state.selectedPageIndex,
         };
       }),
 

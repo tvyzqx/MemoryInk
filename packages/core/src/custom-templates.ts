@@ -167,5 +167,6 @@ export function sanitizePageTemplate(input: unknown): PageTemplate | null {
   if (background) template.background = background;
   const margin = sanitizeTemplateMargin(t.margin);
   if (margin !== undefined) template.margin = margin;
+  if (typeof t.conflictOf === 'string' && TEMPLATE_ID.test(t.conflictOf) && t.conflictOf !== t.id) template.conflictOf = t.conflictOf;
   return template;
 }

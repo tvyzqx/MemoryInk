@@ -101,6 +101,7 @@ export function sanitizeBookTemplate(input: unknown): BookTemplate | null {
   if (typeof t.description === 'string' && t.description.trim()) book.description = t.description.trim().slice(0, 500);
   if (fonts.length > 0) book.fonts = fonts;
   if (colorScheme) book.colorScheme = colorScheme;
+  if (typeof t.conflictOf === 'string' && ID.test(t.conflictOf) && t.conflictOf !== t.id) book.conflictOf = t.conflictOf;
   return book;
 }
 

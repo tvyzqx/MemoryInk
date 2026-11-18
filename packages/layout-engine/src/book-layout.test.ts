@@ -128,9 +128,18 @@ describe('generateBookLayout', () => {
     expect(empty.backCover).toBeUndefined();
   });
 
-  it('adds an empty back cover with the template of the book template (only if the template exists)', () => {
+  it('adds a back cover with the template of the book template (only if the template exists)', () => {
     const withBack = generateBookLayout({ images, bookTemplate: { ...book, backCoverTemplateId: 'title' }, pageTemplates: templates, pageWidth: 210, pageHeight: 210 });
-    expect(withBack.backCover).toMatchObject({ templateId: 'title', content: [] });
+    // every photo is inside the book: the last one that is not the cover photo (l3)
+    expect(withBack.cover.content).toContainEqual(expect.objectContaining({ imageId: 'l3' }));
+    expect(withBack.backCover).toMatchObject({ templateId: 'title', content: [{ slotId: 'i', type: 'image', imageId: 'p3' }] });
+    // photos left over: one of them with a fitting orientation, texts stay empty
+    const short = { ...book, backCoverTemplateId: 'title', pageSequence: [{ templateId: 'title', repeat: 'once' as const }] };
+    const leftover = generateBookLayout({ images, bookTemplate: short, pageTemplates: templates, pageWidth: 210, pageHeight: 210 });
+    expect(leftover.backCover!.content).toEqual([expect.objectContaining({ slotId: 'i', imageId: 'l2' })]);
+    expect(leftover.usedImageIds).toContain('l2');
+    const noImages = generateBookLayout({ images: [], bookTemplate: { ...book, backCoverTemplateId: 'title' }, pageTemplates: templates, pageWidth: 210, pageHeight: 210 });
+    expect(noImages.backCover).toMatchObject({ templateId: 'title', content: [] });
     const unknown = generateBookLayout({ images, bookTemplate: { ...book, backCoverTemplateId: 'gibt-es-nicht' }, pageTemplates: templates, pageWidth: 210, pageHeight: 210 });
     expect(unknown.backCover).toBeUndefined();
   });

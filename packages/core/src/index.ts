@@ -142,6 +142,8 @@ export interface PageTemplate {
   margin?: number;
   /** Slot definitions */
   slots: SlotDefinition[];
+  /** Library conflict copy: id of the template another device changed at the same time */
+  conflictOf?: string;
 }
 
 export interface BookTemplate {
@@ -169,6 +171,8 @@ export interface BookTemplate {
   fonts?: string[];
   /** Color scheme */
   colorScheme?: ColorScheme;
+  /** Library conflict copy: id of the book template another device changed at the same time */
+  conflictOf?: string;
 }
 
 export interface PageSequenceItem {

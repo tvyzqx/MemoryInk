@@ -1,4 +1,4 @@
-import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import path from 'node:path';
@@ -18,6 +18,20 @@ async function login(context: BrowserContext) {
     data: { token: TOKEN },
   });
   expect(res.ok(), 'Anmeldung an der Token-API').toBe(true);
+}
+
+type Session = Awaited<ReturnType<BrowserContext['storageState']>>;
+let session: Session | null = null;
+
+/** A logged-in "device": one login per worker (the API allows 10 logins per minute and IP) */
+async function device(browser: Browser): Promise<BrowserContext> {
+  if (!session) {
+    const first = await browser.newContext();
+    await login(first);
+    session = await first.storageState();
+    await first.close();
+  }
+  return browser.newContext({ storageState: { cookies: session.cookies, origins: [] } });
 }
 
 function stored<T>(page: Page, key: string): Promise<T[]> {
@@ -43,8 +57,7 @@ test.describe('Vorlagen-Bibliothek mit dem Konto (MEMORYINK_AUTH=token)', () => 
     const bookName = `Buch mit Rückseite ${stamp}`;
 
     // ---- Gerät A: Seitenvorlage mit Seitenfarbe und Rand
-    const deviceA = await browser.newContext();
-    await login(deviceA);
+    const deviceA = await device(browser);
     const a = await deviceA.newPage();
     a.on('dialog', (d) => d.accept());
     await goToTemplateStep(a, tmpDir, 3);
@@ -85,7 +98,8 @@ test.describe('Vorlagen-Bibliothek mit dem Konto (MEMORYINK_AUTH=token)', () => 
     await a.getByRole('button', { name: '← Zurück' }).click();
     await a.locator('.template-card', { hasText: 'Reise Klassik' }).getByRole('button', { name: 'Anpassen' }).click();
     await a.getByTestId('book-template-name').fill(bookName);
-    await expect(a.getByTestId('book-template-back-cover')).toContainText('Keine');
+    // built-in book templates have the back cover „Rückseite“; replace it with the own template
+    await expect(a.getByTestId('book-template-back-cover')).toContainText('Rückseite ändern');
     await a.getByTestId('book-template-pick-back-cover').click();
     await a.getByTestId('book-template-palette-item').filter({ hasText: pageName }).click();
     await expect(a.getByTestId('book-template-back-cover')).toContainText(pageName);
@@ -104,8 +118,7 @@ test.describe('Vorlagen-Bibliothek mit dem Konto (MEMORYINK_AUTH=token)', () => 
       .toMatch(/^custom-/);
 
     // ---- Gerät B: bekommt beide Vorlagen
-    const deviceB = await browser.newContext();
-    await login(deviceB);
+    const deviceB = await device(browser);
     const b = await deviceB.newPage();
     b.on('dialog', (d) => d.accept());
     await b.goto('/');
@@ -147,6 +160,89 @@ test.describe('Vorlagen-Bibliothek mit dem Konto (MEMORYINK_AUTH=token)', () => 
       })
       .toBe(false);
 
+    await deviceA.close();
+    await deviceB.close();
+  });
+
+  test('Konflikt-Kopie: auf zwei Geräten geändert, im Konto eine Fassung wählen', async ({ browser }) => {
+    test.setTimeout(120_000);
+    const stamp = Date.now();
+    const id = `custom-conflict-${stamp}`;
+    const name = `Konflikt ${stamp}`;
+    const template = (x: number) => ({
+      id,
+      name,
+      category: 'custom',
+      slots: [{ id: 's', type: 'image', x, y: 0, width: 50, height: 50 }],
+    });
+    type Lib = { library: { pageTemplates: Array<{ id: string; name: string; conflictOf?: string; slots: Array<{ x: number }> }> } };
+    const serverLibrary = async (context: BrowserContext) => ((await (await context.request.get(`${API}/sync/library`)).json()) as Lib).library;
+    const setLocal = (p: Page, x: number) =>
+      p.evaluate(
+        ({ t, key }) => {
+          const list = JSON.parse(localStorage.getItem(key) ?? '[]') as Array<{ id: string }>;
+          localStorage.setItem(key, JSON.stringify([...list.filter((e) => e.id !== t.id), t]));
+        },
+        { t: template(x), key: 'memoryink:templates' },
+      );
+
+    const deviceA = await device(browser);
+    const deviceB = await device(browser);
+    const a = await deviceA.newPage();
+    const b = await deviceB.newPage();
+    b.on('dialog', (d) => d.accept());
+
+    // wait for the first library sync of a page (it writes the library and would undo a change)
+    const firstSync = (p: Page) =>
+      expect.poll(() => p.evaluate(() => localStorage.getItem('memoryink:library-sync') !== null), { timeout: 15_000 }).toBe(true);
+
+    // A creates the template, B gets it (both now share the same base)
+    await a.goto('/');
+    await firstSync(a);
+    await setLocal(a, 0);
+    await a.reload();
+    await expect.poll(async () => (await serverLibrary(deviceA)).pageTemplates.some((t) => t.id === id), { timeout: 15_000 }).toBe(true);
+    await b.goto('/');
+    await expect.poll(async () => (await stored<{ id: string }>(b, 'memoryink:templates')).some((t) => t.id === id), { timeout: 15_000 }).toBe(true);
+
+    // B changes it offline, A changes it differently and syncs
+    await b.route('**/sync/library', (route) => route.abort());
+    await setLocal(b, 10);
+    await b.reload();
+    await setLocal(a, 20);
+    await a.reload();
+    await expect
+      .poll(async () => (await serverLibrary(deviceA)).pageTemplates.find((t) => t.id === id)?.slots[0]?.x, { timeout: 15_000 })
+      .toBe(20);
+
+    // B comes back online: its version is kept as a conflict copy
+    await b.unroute('**/sync/library');
+    await b.reload();
+    await expect(b.getByTestId('sync-notice')).toContainText('Eigene Vorlagen', { timeout: 15_000 });
+    await expect(b.getByTestId('account-templates-conflicts')).toBeVisible({ timeout: 15_000 });
+    await b.getByTestId('account-templates-manage').click();
+    const dialog = b.getByTestId('template-library');
+    const conflict = dialog.getByTestId('template-conflict').filter({ hasText: name });
+    await expect(conflict).toHaveCount(1);
+    await expect(conflict).toContainText('Fassung des anderen Geräts');
+    await conflict.getByTestId('conflict-keep-copy').click();
+    await expect(conflict).toHaveCount(0);
+    await expect(dialog.getByTestId('library-page-template').filter({ hasText: name })).toHaveCount(1);
+
+    // the chosen version keeps the id on the server, the copy is gone
+    await expect
+      .poll(
+        async () =>
+          (await serverLibrary(deviceA)).pageTemplates
+            .filter((t) => t.name.startsWith(name))
+            .map((t) => [t.id, t.slots[0]?.x, t.conflictOf ?? null]),
+        { timeout: 15_000 },
+      )
+      .toEqual([[id, 10, null]]);
+
+    // clean up
+    await dialog.getByRole('button', { name: `„${name}“ löschen` }).click();
+    await expect.poll(async () => (await serverLibrary(deviceA)).pageTemplates.some((t) => t.id === id), { timeout: 15_000 }).toBe(false);
     await deviceA.close();
     await deviceB.close();
   });

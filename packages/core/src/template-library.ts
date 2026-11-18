@@ -123,7 +123,7 @@ function mergeList<T extends { id: string; name: string }>(
     } else {
       // both changed differently: theirs keeps the id, ours becomes a copy
       list.push(r);
-      const copy = { ...l, id: newId(), name: `${l.name}${LIBRARY_CONFLICT_SUFFIX}`.slice(0, 120) };
+      const copy = { ...l, id: newId(), name: `${l.name}${LIBRARY_CONFLICT_SUFFIX}`.slice(0, 120), conflictOf: id };
       list.push(copy);
       copies.push({ id, copy });
     }
@@ -178,4 +178,76 @@ export function addMissingTemplates(
   };
   const skipped = incoming.pageTemplates.length + incoming.bookTemplates.length - added.pages - added.books;
   return { library: { pageTemplates, bookTemplates }, added, skipped };
+}
+
+/** A conflict copy in the library together with the version that kept the id */
+export interface LibraryConflict<T> {
+  kind: 'page' | 'book';
+  /** The other device's version (absent: it was deleted in the meantime) */
+  original?: T;
+  /** This device's version, kept as a copy */
+  copy: T;
+}
+
+/** Conflict copies of a library (templates with `conflictOf`), page templates first */
+export function libraryConflicts(
+  library: TemplateLibrary,
+): Array<LibraryConflict<PageTemplate> | LibraryConflict<BookTemplate>> {
+  const find = <T extends { id: string; conflictOf?: string }>(list: readonly T[], kind: 'page' | 'book') =>
+    list
+      .filter((t) => t.conflictOf)
+      .map((copy) => {
+        const original = list.find((t) => t.id === copy.conflictOf);
+        return { kind, copy, ...(original && { original }) };
+      });
+  return [...find(library.pageTemplates, 'page'), ...find(library.bookTemplates, 'book')];
+}
+
+/** Name of a conflict copy without the suffix the merge added */
+export function conflictCopyBaseName(name: string): string {
+  return name.endsWith(LIBRARY_CONFLICT_SUFFIX) ? name.slice(0, -LIBRARY_CONFLICT_SUFFIX.length).trim() || name : name;
+}
+
+/**
+ * Resolve a conflict copy by choosing one version. The chosen version always ends up under the
+ * original id (projects and book templates refer to it), the copy disappears and references of
+ * book templates to the copy are moved to the original id. Without an original the copy simply
+ * becomes a normal template under its own id again.
+ */
+export function resolveLibraryConflict(
+  library: TemplateLibrary,
+  kind: 'page' | 'book',
+  copyId: string,
+  keep: 'original' | 'copy',
+): TemplateLibrary {
+  const list: Array<PageTemplate | BookTemplate> = kind === 'page' ? library.pageTemplates : library.bookTemplates;
+  const copy = list.find((t) => t.id === copyId);
+  if (!copy?.conflictOf) return library;
+  const originalId = copy.conflictOf;
+  const hasOriginal = list.some((t) => t.id === originalId);
+  const { conflictOf: _drop, ...plain } = copy;
+  const renamed = { ...plain, name: conflictCopyBaseName(copy.name) };
+
+  const resolve = <T extends { id: string }>(items: readonly T[]): T[] => {
+    if (!hasOriginal) return items.map((t) => (t.id === copyId ? (renamed as unknown as T) : t));
+    return items
+      .filter((t) => t.id !== copyId)
+      .map((t) => (t.id === originalId && keep === 'copy' ? ({ ...renamed, id: originalId } as unknown as T) : t));
+  };
+
+  if (kind === 'book') return { pageTemplates: library.pageTemplates, bookTemplates: resolve(library.bookTemplates) };
+  const pageTemplates = resolve(library.pageTemplates);
+  if (!hasOriginal) return { pageTemplates, bookTemplates: library.bookTemplates };
+  const mapId = (id: string) => (id === copyId ? originalId : id);
+  const bookTemplates = library.bookTemplates.map((b) =>
+    [b.coverTemplateId, b.backCoverTemplateId, ...b.pageSequence.map((s) => s.templateId)].includes(copyId)
+      ? {
+          ...b,
+          coverTemplateId: mapId(b.coverTemplateId),
+          ...(b.backCoverTemplateId && { backCoverTemplateId: mapId(b.backCoverTemplateId) }),
+          pageSequence: b.pageSequence.map((s) => ({ ...s, templateId: mapId(s.templateId) })),
+        }
+      : b,
+  );
+  return { pageTemplates, bookTemplates };
 }

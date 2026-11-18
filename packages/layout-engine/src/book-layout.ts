@@ -215,10 +215,30 @@ export function generateBookLayout(input: BookLayoutInput): BookLayoutOutput {
     rotation = (rotation + 1) % autoTemplates.length;
   }
 
-  // ---- Back cover (designed by the user later; only the template is set) ----
+  // ---- Back cover: the largest image slot gets a photo no page uses (best orientation),
+  // otherwise the last photo of the book other than the cover photo; texts stay for the user ----
   const backTemplateId = bookTemplate.backCoverTemplateId;
-  const backCover: Page | undefined =
-    backTemplateId && pageTemplates.has(backTemplateId) ? { id: generateId(), templateId: backTemplateId, content: [] } : undefined;
+  const backTemplate = backTemplateId ? pageTemplates.get(backTemplateId) : undefined;
+  let backCover: Page | undefined;
+  if (backTemplateId && backTemplate) {
+    const content: AnySlotContent[] = [];
+    const slot = backTemplate.slots
+      .filter((s) => s.type === 'image')
+      .sort((a, b) => b.width * b.height - a.width * a.height)[0];
+    if (slot && input.images.length > 0) {
+      const so = slotOrientation(slot, pageWidth, pageHeight);
+      const coverImageId = coverContent.find((c) => c.type === 'image')?.imageId;
+      const unused = queue.length > 0
+        ? [...queue].sort((a, b) => orientationScore(imageOrientation(b), so) - orientationScore(imageOrientation(a), so))[0]
+        : undefined;
+      const chronological = sortChronologically(input.images);
+      const pick =
+        unused ?? [...chronological].reverse().find((img) => img.id !== coverImageId) ?? chronological[chronological.length - 1]!;
+      content.push({ slotId: slot.id, type: 'image', imageId: pick.id, panX: 0.5, panY: 0.5, zoom: 1 });
+      used.add(pick.id);
+    }
+    backCover = { id: generateId(), templateId: backTemplateId, content };
+  }
 
   return { cover, ...(backCover && { backCover }), pages, usedImageIds: [...used] };
 }

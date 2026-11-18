@@ -27,8 +27,8 @@ test.describe('Blättervorschau und Korrekturabzug', () => {
     await page.locator('[data-page="cover"]').click();
     await page.keyboard.press('b');
     await expect(page.getByTestId('book-preview-label')).toContainText('Umschlag');
-    // cover: back cover not designed → one page (the front)
-    await expect(preview.getByTestId('book-preview-page')).toHaveCount(1);
+    // cover: the built-in book template designs the back cover → back and front
+    await expect(preview.getByTestId('book-preview-page')).toHaveCount(2);
 
     await page.keyboard.press('ArrowRight');
     await expect(page.getByTestId('book-preview-label')).toContainText('Seite 1');

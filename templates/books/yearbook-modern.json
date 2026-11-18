@@ -10,6 +10,7 @@
   },
   "bleed": 3,
   "coverTemplateId": "full-bleed",
+  "backCoverTemplateId": "back-cover",
   "pageSequence": [
     { "templateId": "title-page", "repeat": "once" },
     { "templateId": "grid-3x3", "repeat": "auto" },

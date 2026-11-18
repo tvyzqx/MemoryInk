@@ -31,9 +31,25 @@ test.describe('Umschlag (Cover & Rückseite)', () => {
     await expect(preview.locator('.slot-container').first().locator('img')).toHaveCount(1);
   });
 
+  test('Rückseite entfernen und neu gestalten', async ({ page }) => {
+    await goToEditStep(page, tmpDir, 2);
+    // built-in book templates come with a back cover; its photo is filled in automatically
+    await page.locator('[data-page="back"]').click();
+    const preview = page.getByTestId('page-preview');
+    await expect(preview.locator('.slot-container').first().locator('img')).toHaveCount(1);
+    await page.getByTestId('remove-back-cover').click();
+    await expect(page.locator('[data-page="cover"]')).toHaveClass(/selected/);
+    await page.getByRole('button', { name: '+ Rückseite gestalten' }).click();
+    await expect(page.getByText('Rückseite', { exact: true }).last()).toBeVisible();
+    await expect(preview.locator('.slot-container').first().locator('img')).toHaveCount(0);
+    // undo takes the new back cover away again
+    await page.keyboard.press('Control+z');
+    await expect(page.getByRole('button', { name: '+ Rückseite gestalten' })).toBeVisible();
+  });
+
   test('Rückseite gestalten und mit Umschlag exportieren', async ({ page }) => {
     await goToEditStep(page, tmpDir, 2);
-    await page.getByRole('button', { name: '+ Rückseite gestalten' }).click();
+    await page.locator('[data-page="back"]').click();
     await expect(page.getByText('Rückseite', { exact: true }).last()).toBeVisible();
 
     const preview = page.getByTestId('page-preview');

@@ -17,6 +17,7 @@ import {
   syncLibraryNow,
   useSyncStore,
 } from '../sync/runtime';
+import { TemplateLibraryDialog, useTemplateLibraryCounts } from './TemplateLibraryDialog';
 
 const backdropStyle = {
   position: 'fixed',
@@ -39,6 +40,8 @@ export function AccountPanel() {
   const [authMode, setAuthMode] = useState<AuthMode | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const libraryCounts = useTemplateLibraryCounts();
   const fileInput = useRef<HTMLInputElement>(null);
   const syncedCount = useSyncStore((s) => s.syncedIds.length);
   // Template counts change with the library sync
@@ -115,6 +118,27 @@ export function AccountPanel() {
         >
           Cloud-Daten löschen …
         </button>
+        {libraryCounts.templates > 0 && (
+          <button className="btn btn-secondary" onClick={() => setLibraryOpen(true)} data-testid="account-templates-manage">
+            Eigene Vorlagen …
+            {libraryCounts.conflicts > 0 && (
+              <span
+                style={{
+                  marginLeft: 'var(--spacing-xs)',
+                  padding: '0 0.4em',
+                  borderRadius: '0.6em',
+                  background: 'var(--color-danger)',
+                  color: '#fff',
+                  fontSize: '0.75rem',
+                }}
+                title="Auf zwei Geräten geändert"
+                data-testid="account-templates-conflicts"
+              >
+                {libraryCounts.conflicts}
+              </span>
+            )}
+          </button>
+        )}
         <button className="btn btn-secondary" onClick={() => fileInput.current?.click()} data-testid="account-import">
           Aus ZIP wiederherstellen …
         </button>
@@ -131,6 +155,7 @@ export function AccountPanel() {
           }}
         />
       </div>
+      {libraryOpen && <TemplateLibraryDialog onClose={() => setLibraryOpen(false)} />}
       {importFile && (
         <ImportAccountDialog
           file={importFile}

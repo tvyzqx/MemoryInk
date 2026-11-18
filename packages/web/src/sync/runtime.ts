@@ -160,8 +160,8 @@ export const librarySync = new LibrarySync({
     useSyncStore.setState({
       notice:
         copies.length === 1
-          ? `Eine Vorlage wurde auch auf einem anderen Gerät geändert. Deine Fassung ist als ${names} gespeichert.`
-          : `${copies.length} Vorlagen wurden auch auf einem anderen Gerät geändert. Deine Fassungen sind gespeichert als ${names}.`,
+          ? `Eine Vorlage wurde auch auf einem anderen Gerät geändert. Deine Fassung ist als ${names} gespeichert – unter „Eigene Vorlagen …“ im Cloud-Konto wählst du, welche bleibt.`
+          : `${copies.length} Vorlagen wurden auch auf einem anderen Gerät geändert. Deine Fassungen sind gespeichert als ${names} – unter „Eigene Vorlagen …“ im Cloud-Konto wählst du, welche bleiben.`,
     });
   },
 });

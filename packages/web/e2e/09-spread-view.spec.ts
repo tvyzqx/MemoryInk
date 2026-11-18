@@ -51,6 +51,9 @@ test.describe('Doppelseiten-Ansicht', () => {
 
   test('Umschlag als Rückseite | Rücken | Vorderseite', async ({ page }) => {
     await goToEditStep(page, tmpDir, 3);
+    // remove the back cover of the built-in book template first
+    await page.locator('[data-page="back"]').click();
+    await page.getByTestId('remove-back-cover').click();
     await page.getByRole('button', { name: 'Doppelseite' }).click();
     await page.locator('[data-page="cover"]').click();
     const spread = page.getByTestId('page-spread');

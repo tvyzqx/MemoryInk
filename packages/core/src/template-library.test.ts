@@ -3,7 +3,10 @@ import type { BookTemplate, PageTemplate } from './index.js';
 import {
   LIBRARY_CONFLICT_SUFFIX,
   addMissingTemplates,
+  conflictCopyBaseName,
   emptyLibrary,
+  libraryConflicts,
+  resolveLibraryConflict,
   libraryEquals,
   mergeLibraries,
   sanitizeLibrary,
@@ -129,5 +132,60 @@ describe('page background, margin and back cover', () => {
       pages: [],
     });
     expect(fromProject.backCoverTemplateId).toBe('back-cover');
+  });
+});
+
+describe('conflict copies', () => {
+  const merged = () => {
+    n = 0;
+    const base = lib([page('a')], [book('x')]);
+    const local = lib([page('a', 'A', 10)], [{ ...book('x', 'X'), coverTemplateId: 'a' }]);
+    const remote = lib([page('a', 'A', 20)], [book('x', 'X')]);
+    const result = mergeLibraries(base, local, remote, ids).library;
+    // a book template that uses the page copy
+    result.bookTemplates.push({ ...book('y'), coverTemplateId: 'custom-copy-1', pageSequence: [{ templateId: 'custom-copy-1', repeat: 'auto' }] });
+    return result;
+  };
+
+  it('marks the copy with the id of the other version and keeps the mark through sanitizing', () => {
+    const library = merged();
+    expect(library.pageTemplates[1]).toMatchObject({ id: 'custom-copy-1', conflictOf: 'a' });
+    expect(sanitizeLibrary(library).library).toEqual(library);
+    expect(sanitizePageTemplate({ ...page('q'), conflictOf: 'q' })?.conflictOf).toBeUndefined();
+    const conflicts = libraryConflicts(library);
+    expect(conflicts.map((c) => [c.kind, c.original?.id, c.copy.id])).toEqual([
+      ['page', 'a', 'custom-copy-1'],
+      ['book', 'x', 'custom-book-copy-2'],
+    ]);
+    expect(conflictCopyBaseName(`A${LIBRARY_CONFLICT_SUFFIX}`)).toBe('A');
+  });
+
+  it('keeping the other version removes the copy and moves references to the original id', () => {
+    const library = resolveLibraryConflict(merged(), 'page', 'custom-copy-1', 'original');
+    expect(library.pageTemplates.map((t) => t.id)).toEqual(['a']);
+    expect(library.pageTemplates[0]!.slots[0]!.x).toBe(20);
+    const y = library.bookTemplates.find((b) => b.id === 'y')!;
+    expect(bookTemplatePageIds(y)).toEqual(['a']);
+  });
+
+  it('keeping this version puts it under the original id without the suffix', () => {
+    const library = resolveLibraryConflict(merged(), 'page', 'custom-copy-1', 'copy');
+    expect(library.pageTemplates).toEqual([{ ...page('a', 'A', 10) }]);
+    const books = resolveLibraryConflict(library, 'book', 'custom-book-copy-2', 'copy').bookTemplates;
+    expect(books.map((b) => [b.id, b.name, b.coverTemplateId, b.conflictOf])).toEqual([
+      ['x', 'X', 'a', undefined],
+      ['y', 'y', 'a', undefined],
+    ]);
+    expect(libraryConflicts({ pageTemplates: library.pageTemplates, bookTemplates: books })).toEqual([]);
+  });
+
+  it('a copy whose original is gone becomes a normal template', () => {
+    const library = merged();
+    library.pageTemplates = library.pageTemplates.filter((t) => t.id !== 'a');
+    expect(libraryConflicts(library)[0]).toMatchObject({ kind: 'page', copy: { id: 'custom-copy-1' } });
+    expect(libraryConflicts(library)[0]!.original).toBeUndefined();
+    const resolved = resolveLibraryConflict(library, 'page', 'custom-copy-1', 'copy');
+    expect(resolved.pageTemplates).toEqual([{ ...page('custom-copy-1', 'A', 10) }]);
+    expect(resolveLibraryConflict(resolved, 'page', 'custom-copy-1', 'copy')).toBe(resolved);
   });
 });
