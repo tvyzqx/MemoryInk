@@ -1,17 +1,19 @@
 /**
- * Sync worker (stage 3): fast-forward push and pull of whole project documents.
+ * Sync worker (stages 3 and 4): push and pull of whole project documents.
  *
- * IndexedDB stays the source of the editor; the engine reads the auto-saved project from there,
- * uploads missing originals via the outbox, then writes the document with optimistic concurrency.
- * A 409 creates a local copy of this device's version and takes over the server state
- * (the three-way merge follows in stage 4). All dependencies are injected for the unit tests.
+ * IndexedDB stays the source of the editor; the engine reads the project (the editor state if it is
+ * open — it may be ahead of the auto-save), uploads missing originals via the outbox, then writes the
+ * document with optimistic concurrency. A 409 is merged three-way (`merge3` of @memoryink/core,
+ * this device wins conflicting units — "last saved wins"), the result is stored locally and written
+ * again. Overwritten values of the other device are kept in the `overwritten` store for the notice
+ * in the editor. All dependencies are injected for the unit tests.
  */
-import type { BookProject } from '@memoryink/core';
+import { merge3, type BookProject, type MergeConflict } from '@memoryink/core';
 import type * as LocalDb from '../store/local-db.js';
 import type * as SyncApi from '../api/sync.js';
 import { AuthRequiredError } from '../api/client.js';
 import { BlobRejectedError, DocumentRejectedError } from '../api/sync.js';
-import { canonicalJson, copyWithNewIds, documentHashes, fromSyncDocument, toSyncDocument } from './document.js';
+import { canonicalJson, documentHashes, fromSyncDocument, toSyncDocument } from './document.js';
 
 export type SyncPhase = 'off' | 'idle' | 'syncing' | 'pending' | 'error';
 
@@ -25,8 +27,8 @@ export interface SyncInfo {
   pendingUploads: number;
   /** Images without original (cloud imports that could not be loaded) — missing on other devices */
   unavailableImages: number;
-  /** Local copy created after a conflict */
-  conflictCopy?: { id: string; name: string };
+  /** Units of another device overwritten by merges and not yet restored or dismissed */
+  overwritten: number;
   lastSyncAt: string | null;
   remoteRevision: number;
 }
@@ -45,6 +47,8 @@ export type LocalDbDeps = Pick<
   | 'listOutbox'
   | 'removeOutbox'
   | 'markOutboxFailed'
+  | 'addOverwritten'
+  | 'listOverwritten'
 >;
 
 export type SyncApiDeps = Pick<
@@ -62,7 +66,7 @@ export interface SyncEngineDeps {
   now?: () => number;
   /** The project as currently shown in the editor (may be ahead of IndexedDB) */
   getOpenProject?: () => BookProject | null;
-  /** A newer server state was stored locally — replace the editor state if the project is open */
+  /** A newer server state or a merge result was stored locally — replace the editor state if the project is open */
   onRemoteApplied?: (project: BookProject) => void;
   /** An original was downloaded (decision 7: when the project is opened) */
   onImageDownloaded?: (projectId: string, imageId: string, blob: Blob) => void;
@@ -71,10 +75,11 @@ export interface SyncEngineDeps {
   scheduleRetry?: (projectId: string, delayMs: number) => void;
 }
 
-const MAX_PUT_ATTEMPTS = 3;
+/** PUT attempts per run (each 409 merges once more) */
+const MAX_PUT_ATTEMPTS = 5;
 
 function emptyInfo(): SyncInfo {
-  return { phase: 'off', pendingUploads: 0, unavailableImages: 0, lastSyncAt: null, remoteRevision: 0 };
+  return { phase: 'off', pendingUploads: 0, unavailableImages: 0, overwritten: 0, lastSyncAt: null, remoteRevision: 0 };
 }
 
 function errorText(err: unknown): string {
@@ -114,6 +119,7 @@ export class SyncEngine {
     const state = await this.deps.db.getSyncState(projectId);
     if (!state?.enabled) return this.report(projectId, { ...emptyInfo(), phase: 'off' });
     return this.report(projectId, {
+      overwritten: (await this.deps.db.listOverwritten(projectId)).length,
       phase: state.status === 'error' ? 'error' : state.status === 'pending' ? 'pending' : 'idle',
       message: state.error,
       lastSyncAt: state.lastSyncAt,
@@ -152,7 +158,7 @@ export class SyncEngine {
       lastSyncAt: null,
       status: 'pending',
     });
-    const project = await this.applyRemote(doc.id, doc.document, doc.revision, false);
+    const project = await this.applyRemote(doc.id, doc.document, doc.revision, { guard: 'none' });
     return project!;
   }
 
@@ -187,13 +193,15 @@ export class SyncEngine {
 
     this.report(projectId, { phase: 'syncing', message: undefined, needsLogin: false, remoteRevision: state.remoteRevision });
     try {
-      const local = JSON.parse(stored.data) as BookProject;
+      // The editor state if the project is open (may be ahead of the auto-save, decision in §16)
+      const open = this.deps.getOpenProject?.();
+      const local = open && open.id === projectId ? (structuredClone(open) as BookProject) : (JSON.parse(stored.data) as BookProject);
       const { hashes, unavailable } = await this.prepareImages(local);
       const doc = this.withoutRejected(toSyncDocument(local, hashes));
       const json = canonicalJson(doc);
       this.report(projectId, { unavailableImages: unavailable + this.rejectedCount(local, hashes) });
 
-      if (json !== state.base) return await this.push(projectId, local, doc, json, state.base);
+      if (json !== state.base) return await this.push(projectId, doc, json, state.base);
       return await this.pull(projectId);
     } catch (err) {
       const needsLogin = err instanceof AuthRequiredError;
@@ -314,13 +322,7 @@ export class SyncEngine {
   // Push / pull
   // ============================================
 
-  private async push(
-    projectId: string,
-    local: BookProject,
-    doc: Record<string, unknown>,
-    json: string,
-    base: string | null,
-  ): Promise<SyncInfo> {
+  private async push(projectId: string, doc: Record<string, unknown>, json: string, base: string | null): Promise<SyncInfo> {
     const { db, api } = this.deps;
     // Only ask for images that are new since the last synced state (a 422 covers the rest)
     const synced = new Set(base ? documentHashes(JSON.parse(base) as { images?: unknown }) : []);
@@ -352,19 +354,33 @@ export class SyncEngine {
             });
           }
           if (!result.document) continue;
-          if (canonicalJson(toSyncDocument(fromSyncDocument(result.document), new Map())) === json) {
-            return this.markSynced(projectId, json, result.revision); // same content already there
-          }
-          // Stage 3: keep this device's version as a copy (the editor state if it is ahead of the
-          // auto-save), then take over the server state
-          const open = this.deps.getOpenProject?.();
-          const copy = await this.createConflictCopy(open && open.id === projectId ? open : local);
-          await this.applyRemote(projectId, result.document, result.revision, false);
-          return this.report(projectId, {
-            phase: 'idle',
-            conflictCopy: copy,
-            message: `Auf einem anderen Gerät geändert. Ihre Version wurde als „${copy.name}“ gespeichert.`,
+          const remoteDoc = toSyncDocument(fromSyncDocument(result.document), new Map());
+          const remoteJson = canonicalJson(remoteDoc);
+          if (remoteJson === json) return this.markSynced(projectId, json, result.revision); // same content already there
+
+          // Three-way merge; this device pushes now, so its units win ("last saved wins")
+          const baseDoc = state.base ? (JSON.parse(state.base) as BookProject) : null;
+          const { merged, conflicts } = merge3<Record<string, unknown>>(
+            baseDoc as Record<string, unknown> | null,
+            doc,
+            remoteDoc,
+          );
+          // Store the result locally with the server state as the new base, then write it
+          const applied = await this.applyRemote(projectId, merged, result.revision, {
+            guard: { localJson: json },
+            base: remoteJson,
           });
+          if (!applied) {
+            // The editor changed meanwhile: start over with its state
+            this.again.add(projectId);
+            return this.report(projectId, { phase: 'pending' });
+          }
+          await this.recordOverwritten(projectId, conflicts);
+          const hashes = await db.ensureImageHashes(projectId, this.deps.hash);
+          doc = this.withoutRejected(toSyncDocument(applied, hashes));
+          json = canonicalJson(doc);
+          if (json === remoteJson) return this.markSynced(projectId, json, result.revision);
+          continue;
         }
       }
     }
@@ -380,9 +396,9 @@ export class SyncEngine {
         return this.markSynced(projectId, state.base, state.remoteRevision);
       case 'ok':
         if (result.doc.revision > state.remoteRevision) {
-          const applied = await this.applyRemote(projectId, result.doc.document, result.doc.revision, true);
+          const applied = await this.applyRemote(projectId, result.doc.document, result.doc.revision, { guard: 'editor' });
           if (!applied) {
-            // Unsaved edits in the editor: the next run pushes them (and gets the 409)
+            // The editor changed during this run: the next run pushes (and merges) its state
             this.deps.scheduleRetry?.(projectId, 1000);
             return this.report(projectId, { phase: 'pending' });
           }
@@ -409,7 +425,7 @@ export class SyncEngine {
     await db.putSyncState({ ...state, base, remoteRevision: revision, lastSyncAt, status: 'idle', error: undefined });
     return this.report(projectId, {
       phase: 'idle',
-      message: this.info(projectId).conflictCopy ? this.info(projectId).message : undefined,
+      message: undefined,
       needsLogin: false,
       lastSyncAt,
       remoteRevision: revision,
@@ -425,26 +441,30 @@ export class SyncEngine {
   }
 
   /**
-   * Store a server state locally (fast-forward). With `checkEditor`, refuses (returns null) if the
-   * editor holds edits that are not in the synced base yet.
+   * Store a server state or a merge result locally. Guards against overwriting editor edits made
+   * meanwhile: `editor` refuses (returns null) if the open editor holds edits that are neither in
+   * IndexedDB nor in the synced base; `{ localJson }` refuses if the editor no longer matches the
+   * state that was merged. `base` is the new synced base (default: the stored document itself).
    */
   private async applyRemote(
     projectId: string,
     document: Record<string, unknown>,
     revision: number,
-    checkEditor: boolean,
+    options: { guard: 'none' | 'editor' | { localJson: string }; base?: string },
   ): Promise<BookProject | null> {
     const { db } = this.deps;
     const state = (await db.getSyncState(projectId))!;
-    if (checkEditor) {
-      const open = this.deps.getOpenProject?.();
-      if (open && open.id === projectId) {
-        const hashes = await db.ensureImageHashes(projectId, this.deps.hash);
+    const open = this.deps.getOpenProject?.();
+    if (options.guard !== 'none' && open && open.id === projectId) {
+      const hashes = await db.ensureImageHashes(projectId, this.deps.hash);
+      const openJson = canonicalJson(this.withoutRejected(toSyncDocument(open, hashes)));
+      if (options.guard === 'editor') {
         const stored = await db.loadProject(projectId);
-        const storedJson = stored ? canonicalJson(toSyncDocument(JSON.parse(stored.data), hashes)) : null;
-        const openJson = canonicalJson(toSyncDocument(open, hashes));
-        // Editor ahead of IndexedDB and of the base: don't overwrite (not after a conflict copy either)
+        const storedJson = stored ? canonicalJson(this.withoutRejected(toSyncDocument(JSON.parse(stored.data), hashes))) : null;
+        // Editor ahead of IndexedDB and of the base: don't overwrite
         if (openJson !== storedJson && openJson !== state.base) return null;
+      } else if (openJson !== options.guard.localJson) {
+        return null;
       }
     }
 
@@ -458,7 +478,7 @@ export class SyncEngine {
     }
     await db.saveProject(project);
     const hashes = await db.ensureImageHashes(projectId, this.deps.hash);
-    const base = canonicalJson(toSyncDocument(project, hashes));
+    const base = options.base ?? canonicalJson(toSyncDocument(project, hashes));
     await db.putSyncState({
       ...state,
       enabled: true,
@@ -472,17 +492,12 @@ export class SyncEngine {
     return project;
   }
 
-  /** Save this device's version under new ids (not synced) — returns its id and name */
-  private async createConflictCopy(local: BookProject): Promise<{ id: string; name: string }> {
+  /** Remember the values of the other device that the merge overwrote (notice in the editor) */
+  private async recordOverwritten(projectId: string, conflicts: MergeConflict[]): Promise<void> {
+    if (conflicts.length === 0) return;
     const { db } = this.deps;
-    const stamp = new Date(this.now()).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
-    const { project, imageIds } = copyWithNewIds(local, `${local.name} (Konflikt ${stamp})`);
-    for (const [oldId, newId] of imageIds) {
-      const stored = await db.getImageBlob(oldId);
-      if (stored) await db.saveImageBlob({ ...stored, id: newId, projectId: project.id });
-    }
-    await db.saveProject(project);
-    return { id: project.id, name: project.name };
+    await db.addOverwritten(projectId, conflicts, new Date(this.now()).toISOString());
+    this.report(projectId, { overwritten: (await db.listOverwritten(projectId)).length });
   }
 
   /**

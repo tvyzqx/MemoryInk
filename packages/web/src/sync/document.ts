@@ -1,8 +1,7 @@
 /**
  * Conversion between the local project (editor/IndexedDB) and the document stored on the sync server.
  */
-import type { BookProject, Page, ProjectImage } from '@memoryink/core';
-import { generateId } from '@memoryink/core';
+import type { BookProject, ProjectImage } from '@memoryink/core';
 
 /** URLs that only exist in this browser session (object URLs) */
 function isSessionUrl(url: string | undefined): boolean {
@@ -53,34 +52,4 @@ export function documentHashes(doc: { images?: unknown }): string[] {
 /** Project from a server document (dates stay ISO strings, as after loading from IndexedDB) */
 export function fromSyncDocument(doc: Record<string, unknown>): BookProject {
   return structuredClone(doc) as unknown as BookProject;
-}
-
-function remapPage(page: Page, imageIds: Map<string, string>): Page {
-  return {
-    ...page,
-    id: generateId(),
-    content: page.content.map((c) =>
-      c.type === 'image' ? { ...c, imageId: imageIds.get(c.imageId) ?? c.imageId } : { ...c },
-    ),
-  };
-}
-
-/**
- * A copy of the project with new ids for the project, its pages and images (slot references
- * are rewritten). Used for the conflict copy: image ids are global keys of the local image store.
- */
-export function copyWithNewIds(project: BookProject, name: string): { project: BookProject; imageIds: Map<string, string> } {
-  const imageIds = new Map(project.images.map((img) => [img.id, generateId()]));
-  const copy: BookProject = {
-    ...structuredClone(project),
-    id: generateId(),
-    name,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
-  copy.images = copy.images.map((img) => ({ ...img, id: imageIds.get(img.id)! }));
-  copy.cover = remapPage(copy.cover, imageIds);
-  if (copy.backCover) copy.backCover = remapPage(copy.backCover, imageIds);
-  copy.pages = copy.pages.map((p) => remapPage(p, imageIds));
-  return { project: copy, imageIds };
 }

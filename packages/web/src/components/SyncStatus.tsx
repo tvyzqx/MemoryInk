@@ -1,14 +1,24 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAppStore } from '../store';
-import { useSyncStore, enableSync, disableSync, syncNow } from '../sync/runtime';
+import {
+  useSyncStore,
+  enableSync,
+  disableSync,
+  syncNow,
+  listOverwritten,
+  restoreOverwritten,
+  dismissOverwritten,
+  type OverwrittenEntry,
+} from '../sync/runtime';
+import { describeConflict } from '../sync/describe';
 import { getSession, type AuthMode } from '../api/client';
 import { LoginDialog } from './LoginDialog';
 
 const timeFormat = new Intl.DateTimeFormat('de-DE', { timeStyle: 'short' });
 
 /**
- * Cloud status of the open project in the header (stage 3, minimal):
- * opt-in per project, progress, errors with login/retry, hint about a conflict copy.
+ * Cloud status of the open project in the header: opt-in per project, progress, errors with
+ * login/retry, and the notice about units of another device overwritten by a merge (stage 4).
  */
 export function SyncStatus() {
   const project = useAppStore((s) => s.project);
@@ -16,6 +26,11 @@ export function SyncStatus() {
   const [loginMode, setLoginMode] = useState<AuthMode | null>(null);
   const [busy, setBusy] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  const [showOverwritten, setShowOverwritten] = useState(false);
+  const overwrittenCount = info?.overwritten ?? 0;
+  useEffect(() => {
+    if (overwrittenCount === 0) setShowOverwritten(false);
+  }, [overwrittenCount]);
 
   if (!project) return null;
   const id = project.id;
@@ -67,7 +82,10 @@ export function SyncStatus() {
         data-testid="sync-status"
         data-phase={phase}
         data-revision={info?.remoteRevision ?? 0}
-        onClick={() => setShowDetails((v) => !v)}
+        onClick={() => {
+          setShowDetails((v) => !v);
+          setShowOverwritten(false);
+        }}
         style={{ background: 'none', border: 'none', color: tone, cursor: 'pointer', fontSize: '0.875rem' }}
         title={info?.message ?? label}
       >
@@ -93,10 +111,32 @@ export function SyncStatus() {
         </button>
       )}
 
-      {info?.conflictCopy && (
-        <span data-testid="sync-conflict" style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
-          Konflikt: Kopie „{info.conflictCopy.name}“ angelegt
-        </span>
+      {overwrittenCount > 0 && (
+        <button
+          type="button"
+          data-testid="sync-overwritten"
+          data-count={overwrittenCount}
+          onClick={() => {
+            setShowOverwritten((v) => !v);
+            setShowDetails(false);
+          }}
+          style={{
+            background: 'none',
+            border: 'none',
+            cursor: 'pointer',
+            fontSize: '0.75rem',
+            color: 'var(--color-text-muted)',
+            textDecoration: 'underline',
+          }}
+        >
+          {overwrittenCount === 1
+            ? '1 Änderung von einem anderen Gerät überschrieben – ansehen'
+            : `${overwrittenCount} Änderungen von einem anderen Gerät überschrieben – ansehen`}
+        </button>
+      )}
+
+      {showOverwritten && overwrittenCount > 0 && (
+        <OverwrittenPanel projectId={id} count={overwrittenCount} onClose={() => setShowOverwritten(false)} />
       )}
 
       {showDetails && phase !== 'off' && (
@@ -142,6 +182,85 @@ export function SyncStatus() {
           }}
         />
       )}
+    </div>
+  );
+}
+
+const dateFormat = new Intl.DateTimeFormat('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+
+/** List of overwritten units with „Zurückholen“ per unit */
+function OverwrittenPanel({ projectId, count, onClose }: { projectId: string; count: number; onClose: () => void }) {
+  const project = useAppStore((s) => s.project);
+  const [entries, setEntries] = useState<OverwrittenEntry[]>([]);
+  const [gone, setGone] = useState<Set<number>>(new Set());
+
+  useEffect(() => {
+    let cancelled = false;
+    void listOverwritten(projectId).then((list) => {
+      if (!cancelled) setEntries(list);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, count]);
+
+  return (
+    <div
+      className="card"
+      role="dialog"
+      aria-label="Überschriebene Änderungen"
+      data-testid="sync-overwritten-panel"
+      style={{ position: 'absolute', top: '100%', right: 0, zIndex: 50, width: '360px', fontSize: '0.875rem' }}
+    >
+      <p style={{ marginBottom: '0.5rem' }}>
+        Beide Geräte haben dieselben Stellen geändert. Gespeichert ist die Fassung dieses Geräts; die Fassung des anderen
+        Geräts lässt sich hier zurückholen.
+      </p>
+      <ul style={{ listStyle: 'none', padding: 0, margin: 0, maxHeight: '300px', overflowY: 'auto' }}>
+        {entries.map((entry) => {
+          const d = describeConflict(entry.conflict, project);
+          return (
+            <li
+              key={entry.id}
+              data-testid="sync-overwritten-item"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.375rem 0', borderTop: '1px solid var(--color-border)' }}
+            >
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div>{d.label}</div>
+                <div style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  Anderes Gerät: {d.value} · {dateFormat.format(new Date(entry.at))}
+                  {gone.has(entry.id) && ' · nicht mehr vorhanden'}
+                </div>
+              </div>
+              <button
+                className="btn btn-secondary"
+                disabled={gone.has(entry.id)}
+                onClick={async () => {
+                  if (!(await restoreOverwritten(entry))) setGone((g) => new Set(g).add(entry.id));
+                }}
+              >
+                Zurückholen
+              </button>
+              <button
+                className="btn btn-secondary"
+                title="Ausblenden"
+                aria-label="Ausblenden"
+                onClick={() => void dismissOverwritten(projectId, entry.id)}
+              >
+                ×
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', marginTop: '0.5rem' }}>
+        <button className="btn btn-secondary" onClick={() => void dismissOverwritten(projectId).then(onClose)}>
+          Alle ausblenden
+        </button>
+        <button className="btn btn-secondary" onClick={onClose}>
+          Schließen
+        </button>
+      </div>
     </div>
   );
 }

@@ -11,13 +11,15 @@ export const DB_NAME = 'memoryink';
  * Schema versions:
  * 1 — stores `projects` and `images` (index `projectId`)
  * 2 — cloud sync: `images.sha256` (+ index), stores `sync` and `outbox`
+ * 3 — store `overwritten`: units overwritten by the sync merge (restorable, docs/cloud-sync.md §16)
  */
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 
 const STORE_PROJECTS = 'projects';
 const STORE_IMAGES = 'images';
 const STORE_SYNC = 'sync';
 const STORE_OUTBOX = 'outbox';
+const STORE_OVERWRITTEN = 'overwritten';
 
 // ============================================
 // Database Setup
@@ -44,6 +46,11 @@ function upgrade(db: IDBDatabase, transaction: IDBTransaction, oldVersion: numbe
       const outbox = db.createObjectStore(STORE_OUTBOX, { keyPath: 'id', autoIncrement: true });
       outbox.createIndex('projectId', 'projectId', { unique: false });
     }
+  }
+
+  if (oldVersion < 3 && !db.objectStoreNames.contains(STORE_OVERWRITTEN)) {
+    const store = db.createObjectStore(STORE_OVERWRITTEN, { keyPath: 'id', autoIncrement: true });
+    store.createIndex('projectId', 'projectId', { unique: false });
   }
 }
 
@@ -163,6 +170,7 @@ export async function deleteProjectLocal(id: string): Promise<void> {
   await deleteProjectImages(id);
   await deleteSyncState(id);
   await clearOutbox(id);
+  await clearOverwritten(id);
 }
 
 // ============================================
@@ -335,6 +343,54 @@ export async function removeOutbox(id: number): Promise<void> {
 
 export async function clearOutbox(projectId: string): Promise<void> {
   const store = await tx(STORE_OUTBOX, 'readwrite');
+  const keys: IDBValidKey[] = await req(store.index('projectId').getAllKeys(projectId));
+  for (const key of keys) store.delete(key);
+}
+
+// ============================================
+// Overwritten units: values of another device that a sync merge overwrote (restorable)
+// ============================================
+
+/** Entries kept per project; the oldest are dropped beyond this */
+export const OVERWRITTEN_LIMIT = 50;
+
+export interface OverwrittenEntry<C = unknown> {
+  id: number;
+  projectId: string;
+  /** ISO time of the merge */
+  at: string;
+  /** The merge conflict (`MergeConflict` of @memoryink/core) */
+  conflict: C;
+}
+
+/** Store the conflicts of one merge; keeps at most OVERWRITTEN_LIMIT entries per project */
+export async function addOverwritten<C>(projectId: string, conflicts: C[], at: string): Promise<void> {
+  if (conflicts.length === 0) return;
+  const store = await tx(STORE_OVERWRITTEN, 'readwrite');
+  for (const conflict of conflicts) store.add({ projectId, at, conflict });
+  const keys = (await req(store.index('projectId').getAllKeys(projectId))) as number[];
+  keys.sort((a, b) => a - b);
+  for (const key of keys.slice(0, Math.max(0, keys.length - OVERWRITTEN_LIMIT))) store.delete(key);
+  await new Promise<void>((resolve, reject) => {
+    store.transaction.oncomplete = () => resolve();
+    store.transaction.onerror = () => reject(store.transaction.error);
+  });
+}
+
+/** Entries of a project, newest first */
+export async function listOverwritten<C = unknown>(projectId: string): Promise<OverwrittenEntry<C>[]> {
+  const store = await tx(STORE_OVERWRITTEN, 'readonly');
+  const entries: OverwrittenEntry<C>[] = await req(store.index('projectId').getAll(projectId));
+  return entries.sort((a, b) => b.id - a.id);
+}
+
+export async function removeOverwritten(id: number): Promise<void> {
+  const store = await tx(STORE_OVERWRITTEN, 'readwrite');
+  await req(store.delete(id));
+}
+
+export async function clearOverwritten(projectId: string): Promise<void> {
+  const store = await tx(STORE_OVERWRITTEN, 'readwrite');
   const keys: IDBValidKey[] = await req(store.index('projectId').getAllKeys(projectId));
   for (const key of keys) store.delete(key);
 }

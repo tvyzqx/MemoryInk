@@ -20,6 +20,10 @@ import {
   removeOutbox,
   outboxBackoffMs,
   deleteProjectLocal,
+  addOverwritten,
+  listOverwritten,
+  removeOverwritten,
+  OVERWRITTEN_LIMIT,
 } from './local-db.js';
 import { sha256Hex } from '../utils/hash.js';
 
@@ -105,7 +109,7 @@ describe('IndexedDB migration v1 → v2', () => {
     await closeLocalDb();
     const db = await promisify(indexedDB.open(DB_NAME));
     expect(db.version).toBe(DB_VERSION);
-    expect([...db.objectStoreNames].sort()).toEqual(['images', 'outbox', 'projects', 'sync']);
+    expect([...db.objectStoreNames].sort()).toEqual(['images', 'outbox', 'overwritten', 'projects', 'sync']);
     const tx = db.transaction(['images', 'outbox'], 'readonly');
     expect([...tx.objectStore('images').indexNames].sort()).toEqual(['projectId', 'sha256']);
     expect([...tx.objectStore('outbox').indexNames]).toEqual(['projectId']);
@@ -181,13 +185,37 @@ describe('sync state and outbox', () => {
     await putSyncState({ projectId: 'p1', enabled: true, remoteRevision: 1, base: null, lastSyncAt: null, status: 'idle' });
     await enqueueOutbox({ projectId: 'p1', kind: 'upload-blob', sha256: 'h' });
     await enqueueOutbox({ projectId: 'keep', kind: 'upload-blob', sha256: 'h' });
+    await addOverwritten('p1', [{ n: 1 }], '2026-11-18T10:00:00.000Z');
 
     await deleteProjectLocal('p1');
+    expect(await listOverwritten('p1')).toEqual([]);
     expect(await loadProject('p1')).toBeNull();
     expect(await getProjectImageBlobs('p1')).toEqual([]);
     expect(await getImageBlob('k1')).not.toBeNull();
     expect(await getSyncState('p1')).toBeNull();
     expect(await listOutbox('p1')).toEqual([]);
     expect(await listOutbox('keep')).toHaveLength(1);
+  });
+});
+
+describe('overwritten units (v3)', () => {
+  it('stores merge conflicts per project, newest first, and removes them one by one', async () => {
+    await addOverwritten('p1', [{ n: 1 }, { n: 2 }], '2026-11-18T10:00:00.000Z');
+    await addOverwritten('p2', [{ n: 9 }], '2026-11-18T10:00:00.000Z');
+    await addOverwritten('p1', [], '2026-11-18T11:00:00.000Z');
+    const list = await listOverwritten<{ n: number }>('p1');
+    expect(list.map((e) => e.conflict.n)).toEqual([2, 1]);
+    expect(list[0]).toMatchObject({ projectId: 'p1', at: '2026-11-18T10:00:00.000Z' });
+    await removeOverwritten(list[0]!.id);
+    expect((await listOverwritten<{ n: number }>('p1')).map((e) => e.conflict.n)).toEqual([1]);
+    expect(await listOverwritten('p2')).toHaveLength(1);
+  });
+
+  it(`keeps at most ${OVERWRITTEN_LIMIT} entries per project (oldest dropped)`, async () => {
+    const many = Array.from({ length: OVERWRITTEN_LIMIT + 5 }, (_, n) => ({ n }));
+    await addOverwritten('p1', many, '2026-11-18T10:00:00.000Z');
+    const list = await listOverwritten<{ n: number }>('p1');
+    expect(list).toHaveLength(OVERWRITTEN_LIMIT);
+    expect(list.at(-1)!.conflict.n).toBe(5);
   });
 });

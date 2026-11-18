@@ -54,7 +54,7 @@ test.describe('Bilder importieren', () => {
     await expect(page.getByRole('button', { name: /Weiter/i })).toBeVisible();
   });
 
-  test('speichert den SHA-256 des Originals in IndexedDB (Schema v2)', async ({ page }) => {
+  test('speichert den SHA-256 des Originals in IndexedDB (Schema v3)', async ({ page }) => {
     const [file] = writeTestImages(tmpDir, 1, 'hash');
     const expected = crypto.createHash('sha256').update(fs.readFileSync(file!)).digest('hex');
     await importImages(page, [file!]);
@@ -78,8 +78,8 @@ test.describe('Bilder importieren', () => {
           };
         }),
     );
-    expect(stored.version).toBe(2);
-    expect(stored.stores).toEqual(['images', 'outbox', 'projects', 'sync']);
+    expect(stored.version).toBe(3);
+    expect(stored.stores).toEqual(['images', 'outbox', 'overwritten', 'projects', 'sync']);
     expect(stored.hashes).toEqual([expected]);
   });
 });

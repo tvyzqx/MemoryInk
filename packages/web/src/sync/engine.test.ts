@@ -1,10 +1,10 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import type { BookProject } from '@memoryink/core';
+import { applyMergeConflict, type BookProject, type MergeConflict } from '@memoryink/core';
 import * as localDb from '../store/local-db.js';
 import { sha256Hex } from '../utils/hash.js';
 import { SyncEngine, type SyncApiDeps, type SyncEngineDeps } from './engine.js';
-import { canonicalJson, copyWithNewIds, documentHashes, toSyncDocument } from './document.js';
+import { canonicalJson, documentHashes, toSyncDocument } from './document.js';
 import type { PutRemoteResult, GetRemoteResult } from '../api/sync.js';
 import { AuthRequiredError } from '../api/client.js';
 import { BlobRejectedError } from '../api/sync.js';
@@ -18,6 +18,8 @@ class FakeServer {
   docs = new Map<string, { revision: number; document: Record<string, unknown> }>();
   calls: string[] = [];
   failUploads = 0;
+  /** Called before each PUT is evaluated (simulate another device writing in between) */
+  beforePut?: () => void;
 
   api: SyncApiDeps = {
     findMissingBlobs: async (hashes) => {
@@ -43,6 +45,7 @@ class FakeServer {
     },
     putRemoteProject: async (id, document, base): Promise<PutRemoteResult> => {
       this.calls.push(`put:${id}@${base}`);
+      this.beforePut?.();
       const d = this.docs.get(id);
       const current = d?.revision ?? 0;
       if (base !== current) return { kind: 'conflict', revision: current, deleted: false, document: d?.document ?? null };
@@ -149,17 +152,6 @@ describe('toSyncDocument', () => {
     expect(p.images[0]!.metadata.path).toMatch(/^blob:/); // input untouched
     expect(canonicalJson({ b: 1, a: { d: 1, c: 2 } })).toBe('{"a":{"c":2,"d":1},"b":1}');
   });
-
-  it('copyWithNewIds rewrites page, image and slot ids', () => {
-    const p = makeProject('a', [{ id: 'i1' }]);
-    const { project, imageIds } = copyWithNewIds(p, 'Kopie');
-    expect(project.id).not.toBe('a');
-    expect(project.name).toBe('Kopie');
-    expect(project.pages[0]!.id).not.toBe(p.pages[0]!.id);
-    const newImage = imageIds.get('i1')!;
-    expect(project.images[0]!.id).toBe(newImage);
-    expect(project.pages[0]!.content[0]).toMatchObject({ imageId: newImage });
-  });
 });
 
 describe('SyncEngine', () => {
@@ -234,34 +226,135 @@ describe('SyncEngine', () => {
     expect(applied).toEqual(['Urlaub', 'Von A geändert']);
   });
 
-  it('on 409 keeps the local version as a copy and takes over the server state', async () => {
+  /** Server document changed by "another device" (bumps the revision) */
+  function remoteEdit(server: FakeServer, id: string, fn: (d: BookProject) => void) {
+    const d = server.docs.get(id)!;
+    const doc = structuredClone(d.document) as unknown as BookProject;
+    fn(doc);
+    server.docs.set(id, { revision: d.revision + 1, document: doc as unknown as Record<string, unknown> });
+  }
+
+  function twoPages(id: string, images: Array<{ id: string }> = []): BookProject {
+    const p = makeProject(id, images);
+    p.pages.push({ id: `${id}-p2`, templateId: 'single', content: [{ slotId: 't1', type: 'text', text: 'Start' }] });
+    return p;
+  }
+
+  it('on 409 merges edits of different pages and writes the result (both changes kept)', async () => {
     const server = new FakeServer();
-    const e = engine(server);
-    await localDb.saveProject(makeProject('p1', [{ id: 'i1' }]));
+    const applied: BookProject[] = [];
+    const e = engine(server, { onRemoteApplied: (p) => applied.push(p) });
+    await localDb.saveProject(twoPages('p1', [{ id: 'i1' }]));
     await storeImage('p1', 'i1', 'jpeg-1');
     await e.enable('p1');
 
-    // the server moved on (other device), and this device changed the name too
-    const doc = server.docs.get('p1')!;
-    server.docs.set('p1', { revision: 2, document: { ...doc.document, name: 'Andere Version' } });
-    await localDb.saveProject({ ...makeProject('p1', [{ id: 'i1' }]), name: 'Meine Version' });
+    // other device: text on page 2; this device: template of page 1
+    remoteEdit(server, 'p1', (d) => (d.pages[1]!.content = [{ slotId: 't1', type: 'text', text: 'Von B' }]));
+    const local = twoPages('p1', [{ id: 'i1' }]);
+    local.pages[0]!.templateId = 'two';
+    await localDb.saveProject(local);
 
+    server.calls = [];
     const info = await e.sync('p1');
-    expect(info.phase).toBe('idle');
-    expect(info.conflictCopy?.name).toMatch(/^Meine Version \(Konflikt /);
-    expect((await loadLocal('p1')).name).toBe('Andere Version');
-    const copy = await loadLocal(info.conflictCopy!.id);
-    expect(copy.name).toBe(info.conflictCopy!.name);
-    // the copy has its own image record with the same content
-    const copyImage = await localDb.getImageBlob(copy.images[0]!.id);
-    expect(copyImage?.projectId).toBe(copy.id);
-    expect(await localDb.getSyncState(copy.id)).toBeNull();
-    expect(await localDb.getSyncState('p1')).toMatchObject({ remoteRevision: 2, status: 'idle' });
+    expect(server.calls).toEqual(['put:p1@1', 'put:p1@2']);
+    expect(info).toMatchObject({ phase: 'idle', remoteRevision: 3, overwritten: 0 });
+    const remote = server.docs.get('p1')!.document as unknown as BookProject;
+    expect(remote.pages[0]!.templateId).toBe('two');
+    expect(remote.pages[1]!.content[0]).toMatchObject({ text: 'Von B' });
+    const stored = await loadLocal('p1');
+    expect(stored.pages[0]!.templateId).toBe('two');
+    expect(stored.pages[1]!.content[0]).toMatchObject({ text: 'Von B' });
+    expect(applied.at(-1)?.pages[1]!.content[0]).toMatchObject({ text: 'Von B' });
+    expect(await localDb.listOverwritten('p1')).toEqual([]);
+    // no copy is created any more
+    expect((await localDb.listProjects()).map((p) => p.id)).toEqual(['p1']);
 
-    // afterwards everything is in sync again
     server.calls = [];
     await e.sync('p1');
     expect(server.calls).toEqual(['get:p1']);
+  });
+
+  it('on 409 with the same unit this device wins and the other value is remembered', async () => {
+    const server = new FakeServer();
+    const e = engine(server);
+    await localDb.saveProject(twoPages('p1'));
+    await e.enable('p1');
+
+    remoteEdit(server, 'p1', (d) => {
+      d.name = 'Andere Version';
+      d.bleed = 5;
+    });
+    await localDb.saveProject({ ...twoPages('p1'), name: 'Meine Version' });
+
+    const info = await e.sync('p1');
+    expect(info).toMatchObject({ phase: 'idle', remoteRevision: 3, overwritten: 1 });
+    const remote = server.docs.get('p1')!.document as unknown as BookProject;
+    expect(remote.name).toBe('Meine Version');
+    expect(remote.bleed).toBe(5); // the other change of B is kept
+    const entries = await localDb.listOverwritten<MergeConflict>('p1');
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.conflict).toMatchObject({ unit: { kind: 'field', path: ['name'] }, overwritten: 'Andere Version' });
+
+    // restoring it is a normal local change that is pushed as fast-forward
+    const restored = applyMergeConflict(await loadLocal('p1'), entries[0]!.conflict)!;
+    await localDb.saveProject(restored);
+    server.calls = [];
+    await e.sync('p1');
+    expect(server.calls).toEqual(['put:p1@3']);
+    expect((server.docs.get('p1')!.document as { name: string }).name).toBe('Andere Version');
+    expect((await e.refreshInfo('p1')).overwritten).toBe(1); // the entry is removed by the UI
+  });
+
+  it('merges again when the server moves on during the merge', async () => {
+    const server = new FakeServer();
+    const e = engine(server);
+    await localDb.saveProject(twoPages('p1'));
+    await e.enable('p1');
+
+    remoteEdit(server, 'p1', (d) => (d.bleed = 5));
+    let puts = 0;
+    server.beforePut = () => {
+      if (++puts === 2) remoteEdit(server, 'p1', (d) => (d.fonts = ['Lora']));
+    };
+    await localDb.saveProject({ ...twoPages('p1'), name: 'Lokal' });
+
+    server.calls = [];
+    const info = await e.sync('p1');
+    expect(server.calls.filter((c) => c.startsWith('put'))).toEqual(['put:p1@1', 'put:p1@2', 'put:p1@3']);
+    expect(info.remoteRevision).toBe(4);
+    expect(server.docs.get('p1')!.document).toMatchObject({ name: 'Lokal', bleed: 5, fonts: ['Lora'] });
+  });
+
+  it('page added on both devices: both pages are there', async () => {
+    const server = new FakeServer();
+    const e = engine(server);
+    await localDb.saveProject(makeProject('p1'));
+    await e.enable('p1');
+
+    remoteEdit(server, 'p1', (d) => d.pages.push({ id: 'from-b', templateId: 'single', content: [] }));
+    const local = makeProject('p1');
+    local.pages.push({ id: 'from-a', templateId: 'single', content: [] });
+    await localDb.saveProject(local);
+
+    await e.sync('p1');
+    expect((await loadLocal('p1')).pages.map((p) => p.id)).toEqual(['p1-p1', 'from-a', 'from-b']);
+    const remote = server.docs.get('p1')!.document as unknown as BookProject;
+    expect(remote.pages.map((p) => p.id)).toEqual(['p1-p1', 'from-a', 'from-b']);
+  });
+
+  it('a 409 without base (never synced here) keeps everything and reports differences', async () => {
+    const server = new FakeServer();
+    const e = engine(server);
+    await localDb.saveProject({ ...makeProject('p1'), name: 'Hier' });
+    await localDb.putSyncState({ projectId: 'p1', enabled: true, remoteRevision: 0, base: null, lastSyncAt: null, status: 'pending' });
+    server.docs.set('p1', {
+      revision: 4,
+      document: toSyncDocument({ ...makeProject('p1'), name: 'Dort' }, new Map()) as Record<string, unknown>,
+    });
+
+    const info = await e.sync('p1');
+    expect(info).toMatchObject({ phase: 'idle', remoteRevision: 5, overwritten: 1 });
+    expect((server.docs.get('p1')!.document as { name: string }).name).toBe('Hier');
   });
 
   it('uploads blobs reported by a 422 and retries the document', async () => {
@@ -351,19 +444,41 @@ describe('SyncEngine', () => {
     expect(await localDb.getSyncState('p1')).toMatchObject({ base: null, status: 'error' });
   });
 
-  it('does not overwrite unsaved editor edits when pulling', async () => {
+  it('merges unsaved editor edits with a newer server state (the editor state is "local")', async () => {
+    const server = new FakeServer();
+    let open: BookProject | null = null;
+    const applied: BookProject[] = [];
+    const e = engine(server, { getOpenProject: () => open, onRemoteApplied: (p) => applied.push(p) });
+    await localDb.saveProject(twoPages('p1'));
+    await e.enable('p1');
+    remoteEdit(server, 'p1', (d) => (d.name = 'Remote'));
+    open = { ...twoPages('p1'), bleed: 7 }; // not auto-saved yet
+
+    const info = await e.sync('p1');
+    expect(info.phase).toBe('idle');
+    expect(server.docs.get('p1')!.document).toMatchObject({ name: 'Remote', bleed: 7 });
+    expect(await loadLocal('p1')).toMatchObject({ name: 'Remote', bleed: 7 });
+    expect(applied.at(-1)).toMatchObject({ name: 'Remote', bleed: 7 });
+  });
+
+  it('does not overwrite the editor if it changed during the merge', async () => {
     const server = new FakeServer();
     let open: BookProject | null = null;
     const e = engine(server, { getOpenProject: () => open });
-    await localDb.saveProject(makeProject('p1'));
+    await localDb.saveProject(twoPages('p1'));
     await e.enable('p1');
-    const doc = server.docs.get('p1')!;
-    server.docs.set('p1', { revision: 2, document: { ...doc.document, name: 'Remote' } });
-    open = { ...makeProject('p1'), name: 'noch nicht gespeichert' };
+    remoteEdit(server, 'p1', (d) => (d.name = 'Remote'));
+    open = { ...twoPages('p1'), bleed: 7 };
+    // a further edit lands while the first PUT is on its way
+    server.beforePut = () => {
+      server.beforePut = undefined;
+      open = { ...twoPages('p1'), bleed: 8 };
+    };
 
-    const info = await e.sync('p1');
-    expect(info.phase).toBe('pending');
-    expect((await loadLocal('p1')).name).toBe('Urlaub');
+    await e.sync('p1');
+    // the run started over with the newer editor state
+    expect(server.docs.get('p1')!.document).toMatchObject({ name: 'Remote', bleed: 8 });
+    expect(await loadLocal('p1')).toMatchObject({ name: 'Remote', bleed: 8 });
   });
 
   it('serialises runs per project', async () => {

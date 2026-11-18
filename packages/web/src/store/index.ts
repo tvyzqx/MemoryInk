@@ -628,8 +628,22 @@ export const useAppStore = create<AppState>()(
 );
 
 // ============================================
-// Sync (stage 3)
+// Sync (stages 3 and 4)
 // ============================================
+
+/**
+ * Put a value overwritten by a sync merge back („Zurückholen“): a normal, undoable edit.
+ */
+export function restoreProjectFromSync(project: BookProject): void {
+  const current = useAppStore.getState().project;
+  if (!current || current.id !== project.id) return;
+  pushHistory(current);
+  useAppStore.setState((state) => ({
+    project: { ...project, updatedAt: new Date() },
+    selectedPageIndex: Math.min(state.selectedPageIndex, Math.max(project.pages.length - 1, 0)),
+    exportSettings: { ...DEFAULT_EXPORT_SETTINGS, ...project.exportSettings },
+  }));
+}
 
 /**
  * Replace the open project with a state from the sync server (fast-forward) or with

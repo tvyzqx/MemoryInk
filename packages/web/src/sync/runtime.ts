@@ -3,13 +3,13 @@
  * status for the UI and the list of cloud projects that are not on this device.
  */
 import { create } from 'zustand';
-import type { BookProject } from '@memoryink/core';
+import { applyMergeConflict, type BookProject, type MergeConflict } from '@memoryink/core';
 import * as localDb from '../store/local-db.js';
 import * as syncApi from '../api/sync.js';
 import { apiFetch, isApiUrl, AuthRequiredError } from '../api/client.js';
 import { sha256Hex } from '../utils/hash.js';
 import { SyncEngine, type SyncInfo } from './engine.js';
-import { useAppStore, setObjectUrl, getObjectUrl, replaceProjectFromSync } from '../store/index.js';
+import { useAppStore, setObjectUrl, getObjectUrl, replaceProjectFromSync, restoreProjectFromSync } from '../store/index.js';
 
 /** Bundle edits: sync this long after the last change (auto-save runs after 500 ms) */
 const PUSH_DELAY_MS = 2000;
@@ -86,7 +86,6 @@ export const syncEngine = new SyncEngine({
   },
   onInfo: (projectId, info) => {
     useSyncStore.setState((s) => ({ infos: { ...s.infos, [projectId]: info } }));
-    if (info.conflictCopy) void refreshSavedProjects();
   },
   scheduleRetry: (projectId, delayMs) => schedule(projectId, Math.max(delayMs, 250)),
 });
@@ -142,6 +141,53 @@ async function refreshSyncedIds(): Promise<void> {
 async function refreshSavedProjects(): Promise<void> {
   await useAppStore.getState().loadSavedProjects();
   await refreshSyncedIds();
+}
+
+// ============================================
+// Overwritten units (stage 4): notice in the editor, restore one by one
+// ============================================
+
+export type OverwrittenEntry = localDb.OverwrittenEntry<MergeConflict>;
+
+export function listOverwritten(projectId: string): Promise<OverwrittenEntry[]> {
+  return localDb.listOverwritten<MergeConflict>(projectId);
+}
+
+async function updateOverwrittenCount(projectId: string): Promise<void> {
+  const overwritten = (await localDb.listOverwritten(projectId)).length;
+  useSyncStore.setState((s) => {
+    const info = s.infos[projectId];
+    return info ? { infos: { ...s.infos, [projectId]: { ...info, overwritten } } } : s;
+  });
+}
+
+/**
+ * „Zurückholen“: put the overwritten value into the open project (an undoable edit that is synced
+ * like any other). Returns false if the page or image no longer exists (the entry stays).
+ */
+export async function restoreOverwritten(entry: OverwrittenEntry): Promise<boolean> {
+  const open = useAppStore.getState().project;
+  if (!open || open.id !== entry.projectId) return false;
+  const next = applyMergeConflict(open, entry.conflict);
+  if (!next) return false;
+  // Images re-added by the restore: show the local original if there is one
+  for (const img of entry.conflict.images ?? []) {
+    if (getObjectUrl(img.id)) continue;
+    const stored = await localDb.getImageBlob(img.id);
+    if (stored) setObjectUrl(img.id, URL.createObjectURL(stored.blob));
+  }
+  restoreProjectFromSync(withObjectUrls(next));
+  await localDb.removeOverwritten(entry.id);
+  await updateOverwrittenCount(entry.projectId);
+  if (entry.conflict.images?.length) void syncEngine.downloadMissingImages(entry.projectId);
+  return true;
+}
+
+/** Hide one entry (or all entries of the project) without restoring */
+export async function dismissOverwritten(projectId: string, id?: number): Promise<void> {
+  if (id === undefined) await localDb.clearOverwritten(projectId);
+  else await localDb.removeOverwritten(id);
+  await updateOverwrittenCount(projectId);
 }
 
 /** Cloud projects that are not on this device (start screen) */

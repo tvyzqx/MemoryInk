@@ -110,16 +110,83 @@ test.describe('Cloud-Sync zwischen zwei Geräten (MEMORYINK_AUTH=token)', () => 
     await expect(b.locator('.page-thumbnail')).toHaveCount(pagesA + 1, { timeout: 20_000 });
     await expect(b.getByTestId('sync-status')).toHaveAttribute('data-revision', '2');
 
-    // ---- Beide ändern gleichzeitig: B bekommt beim Push einen 409 und legt eine Kopie an
+    // ---- Beide ändern gleichzeitig verschiedene Stellen (je eine neue Seite): wer zuletzt pusht,
+    //      bekommt den 409 und führt zusammen → nach dem Abgleich haben beide beide Seiten
+    const statusB = b.getByTestId('sync-status');
     await b.getByRole('button', { name: '+ Seite hinzufügen' }).click();
     await a.getByRole('button', { name: '+ Seite hinzufügen' }).click();
-    await expect(statusA).toHaveAttribute('data-revision', '3', { timeout: 20_000 });
-    // B may have pushed first — then A is the one with the copy
-    const conflictA = a.getByTestId('sync-conflict');
-    const conflictB = b.getByTestId('sync-conflict');
+    const revision = async (p: Page) => Number(await p.getByTestId('sync-status').getAttribute('data-revision'));
+    // two successful writes: the first push (3) and the merged one (4)
+    await expect.poll(async () => Math.max(await revision(a), await revision(b)), { timeout: 30_000 }).toBe(4);
+    await expect(statusA).toHaveAttribute('data-phase', 'idle', { timeout: 20_000 });
+    await expect(statusB).toHaveAttribute('data-phase', 'idle', { timeout: 20_000 });
+    // different units: nothing was overwritten
+    await expect(a.getByTestId('sync-overwritten')).toHaveCount(0);
+    await expect(b.getByTestId('sync-overwritten')).toHaveCount(0);
+    // no conflict copy any more
+    await expect(a.locator('.header')).not.toContainText('Konflikt');
+
+    const reopen = async (p: Page) => {
+      await p.reload();
+      await p
+        .getByTestId('saved-projects')
+        .getByRole('listitem')
+        .filter({ hasText: projectName })
+        .first()
+        .getByRole('button', { name: 'Öffnen' })
+        .click();
+      await expect(p.getByTestId('sync-status')).toHaveAttribute('data-revision', '4', { timeout: 20_000 });
+      await expect(p.locator('.page-thumbnail')).toHaveCount(pagesA + 3, { timeout: 20_000 });
+    };
+    await reopen(a);
+    await reopen(b);
+    const savedCount = await b.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve) => {
+        const r = indexedDB.open('memoryink');
+        r.onsuccess = () => resolve(r.result);
+      });
+      const n = await new Promise<number>((resolve) => {
+        const r = db.transaction('projects').objectStore('projects').count();
+        r.onsuccess = () => resolve(r.result);
+      });
+      db.close();
+      return n;
+    });
+    expect(savedCount).toBe(1); // no copy
+
+    // ---- Beide ändern dieselbe Einheit (Layout der geöffneten Seite) unterschiedlich:
+    //      zuletzt gespeichert gewinnt, das andere Gerät bekommt den Hinweis und kann zurückholen
+    const cardsA = a.locator('.template-card:not(.selected)');
+    const cardsB = b.locator('.template-card:not(.selected)');
+    expect(await cardsA.count()).toBeGreaterThanOrEqual(2);
+    const titleA = await cardsA.first().getAttribute('title');
+    const titleB = await cardsB.last().getAttribute('title');
+    expect(titleA).not.toBe(titleB);
+    await cardsA.first().click();
+    await cardsB.last().click();
+    await expect.poll(async () => Math.max(await revision(a), await revision(b)), { timeout: 30_000 }).toBe(6);
+
+    const noticeA = a.getByTestId('sync-overwritten');
+    const noticeB = b.getByTestId('sync-overwritten');
     await expect
-      .poll(async () => (await conflictA.count()) + (await conflictB.count()), { timeout: 20_000 })
+      .poll(async () => (await noticeA.count()) + (await noticeB.count()), { timeout: 20_000 })
       .toBe(1);
+    const [merger, mine, theirs] = (await noticeA.count()) === 1 ? [a, titleA, titleB] : [b, titleB, titleA];
+    const notice = merger.getByTestId('sync-overwritten');
+    await expect(notice).toContainText('1 Änderung von einem anderen Gerät überschrieben');
+    await expect(merger.locator('.template-card.selected')).toHaveAttribute('title', mine!);
+
+    await notice.click();
+    const panel = merger.getByTestId('sync-overwritten-panel');
+    const entry = panel.getByTestId('sync-overwritten-item');
+    await expect(entry).toHaveCount(1);
+    await expect(entry).toContainText('Layout');
+    await entry.getByRole('button', { name: 'Zurückholen' }).click();
+    await expect(notice).toHaveCount(0);
+    await expect(panel).toHaveCount(0);
+    await expect(merger.locator('.template-card.selected')).toHaveAttribute('title', theirs!);
+    // the restore is a normal edit that is synced
+    await expect(merger.getByTestId('sync-status')).toHaveAttribute('data-revision', '7', { timeout: 20_000 });
 
     await deviceA.close();
     await deviceB.close();
