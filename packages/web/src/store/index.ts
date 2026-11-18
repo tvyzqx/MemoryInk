@@ -31,6 +31,7 @@ import {
   getProjectImageBlobs,
   type StoredImage,
 } from './local-db.js';
+import { sha256Hex } from '../utils/hash.js';
 
 // ============================================
 // History (Undo/Redo)
@@ -348,7 +349,11 @@ export const useAppStore = create<AppState>()(
       try {
         for (const file of files) {
           const id = generateId();
-          const [dims, exif] = await Promise.all([getImageDimensions(file), readExif(file)]);
+          const [dims, exif, sha256] = await Promise.all([
+            getImageDimensions(file),
+            readExif(file),
+            sha256Hex(file),
+          ]);
 
           // Store blob in IndexedDB
           const storedImage: StoredImage = {
@@ -359,6 +364,7 @@ export const useAppStore = create<AppState>()(
             mimeType: file.type,
             width: dims.width,
             height: dims.height,
+            sha256,
           };
           await saveImageBlob(storedImage);
 
@@ -376,6 +382,7 @@ export const useAppStore = create<AppState>()(
               fileSize: file.size,
               mimeType: file.type,
               exif,
+              sha256,
             },
             used: false,
           });

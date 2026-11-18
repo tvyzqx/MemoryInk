@@ -42,6 +42,8 @@ export interface ImageMetadata {
   exif: ExifData;
   /** Generated thumbnail path */
   thumbnailPath?: string;
+  /** SHA-256 (lower-case hex) of the original file — key of the image on the sync server */
+  sha256?: string;
 }
 
 export interface ExifData {
