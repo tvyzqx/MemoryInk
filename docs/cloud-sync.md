@@ -302,6 +302,15 @@ Details in Abschnitt 18.
 
 Details in Abschnitt 19.
 
+### Getroffen (18. November 2026, Hinweis „überschrieben“ auf allen Geräten)
+
+| Thema | Entscheidung |
+|-------|--------------|
+| Empfänger | **Alle anderen Geräte**, die das Projekt synchronisieren (auch ein drittes). |
+| Aufbewahrung auf dem Server | **30 Tage, höchstens 50 pro Projekt.** |
+
+Details in Abschnitt 20.
+
 ### Noch offen
 
 Keine. (Die Vorschläge der ursprünglichen Liste stehen in den Abschnitten oben.)
@@ -532,7 +541,7 @@ Keine. (Die Vorschläge der ursprünglichen Liste stehen in den Abschnitten oben
 
 **Tests:** core 51 Tests (`merge.test.ts`: Felder, Exporteinstellungen, Seiten, Slots, Titelseite/Rückseite, Reihenfolge, Bilder, Löschen vs. Ändern, ohne `base`, `prefer`, Zurückholen). Web: Engine mit simuliertem Server (verschiedene Seiten → beide Änderungen, dieselbe Einheit → Gewinner + Eintrag, Zurückholen als Fast-Forward, Server zieht während des Merges weiter, Seiten auf beiden Geräten hinzugefügt, ohne `base`, Editor-Stand als „lokal“, Editor ändert sich während des Merges), IndexedDB v3, Beschriftungen. E2E `11-cloud-sync.spec.ts`: beide Geräte fügen gleichzeitig eine Seite hinzu → nach dem Abgleich haben beide alle Seiten, kein Hinweis, keine Kopie; beide ändern das Layout derselben Seite → genau ein Gerät zeigt den Hinweis, „Zurückholen“ setzt das Layout des anderen Geräts und synchronisiert es.
 
-**Umgesetzt (18. November 2026).** Restpunkte: Der Hinweis erscheint nur auf dem zusammenführenden Gerät; das andere Gerät erfährt nicht, dass seine Änderung überschrieben wurde. Bei „Löschen vs. Ändern“ bleibt die Seite ohne Hinweis erhalten.
+**Umgesetzt (18. November 2026).** Restpunkte: ~~Der Hinweis erscheint nur auf dem zusammenführenden Gerät~~ (erledigt, Abschnitt 20). Bei „Löschen vs. Ändern“ bleibt die Seite ohne Hinweis erhalten.
 
 ---
 
@@ -588,7 +597,7 @@ Keine. (Die Vorschläge der ursprünglichen Liste stehen in den Abschnitten oben
 - Sync ausschalten lädt zuerst die fehlenden Originale; fehlen danach noch welche, bleibt der Sync an und die App sagt, wie viele.
 - Tests: API 12 (`sync-preview.test.ts`: Breiten, Ausrichtung, kein EXIF, Transparenz, Cache, gleichzeitige Anfragen, 304, Owner-Isolation, HEIC mit gefälschtem und echtem Konverter, `415`, Export aus Blobs mit eigener Vorlage und ignoriertem Client-Pfad). Web 8 (Engine: Vorschau → Original, Vorschau nie hochladen, Offline, Teil-Download, Tombstone ohne/mit Änderungen, Wiederherstellen, „Überall löschen“ mit `409`, Tombstone aus der Liste). E2E: zweiter Test in `11-cloud-sync.spec.ts` (B hat nur Vorschauen, Export auf dem Server ohne `IMAGE_MISSING`, Offline lädt Originale, B ändert offline während A überall löscht → „Wiederherstellen“, A lädt es wieder, B löscht überall → A entfernt die Kopie mit Hinweis).
 
-**Restpunkte:** ~~Aufräumen von Vorschau-Cache, Tombstones und nicht mehr referenzierten Blobs~~ (erledigt in Etappe 6, Abschnitt 18). Ein Gerät, das „Original bei Bedarf“ nutzt, zeigt beim Zoomen weiterhin die 1024-px-Vorschau. Auf dem importierenden Gerät zeigen Browser außer Safari HEIC-Originale weiterhin nicht an (die Vorschau-Route hilft nur Geräten ohne Original). Aus Etappe 3/4 offen: Originale von Google Photos/immich über deren API holen, Hinweis „überschrieben“ nur auf dem zusammenführenden Gerät, „Löschen vs. Ändern“ ohne Hinweis.
+**Restpunkte:** ~~Aufräumen von Vorschau-Cache, Tombstones und nicht mehr referenzierten Blobs~~ (erledigt in Etappe 6, Abschnitt 18). Ein Gerät, das „Original bei Bedarf“ nutzt, zeigt beim Zoomen weiterhin die 1024-px-Vorschau. Auf dem importierenden Gerät zeigen Browser außer Safari HEIC-Originale weiterhin nicht an (die Vorschau-Route hilft nur Geräten ohne Original). Aus Etappe 3/4 offen: Originale von Google Photos/immich über deren API holen, ~~Hinweis „überschrieben“ nur auf dem zusammenführenden Gerät~~ (Abschnitt 20), „Löschen vs. Ändern“ ohne Hinweis.
 
 ---
 
@@ -675,7 +684,7 @@ DELETE /account/data        — Body {confirm: <Nutzername>} → {projects, blob
 - Web: `SyncInfo.quotaFull` steuert den Status „Cloud-Speicher voll“; die Outbox bricht beim ersten `507` ab (die anderen passen auch nicht) und versucht es mit Backoff erneut. `detach` leert die Outbox des Projekts. Der Konto-Bereich erscheint bei `none` nur, wenn der Server Daten des Nutzers `local` hat.
 - Tests: API 21 (`ops.test.ts`: Konfiguration, Aufräumjob mit Schonfrist, Probelauf, Tombstone-Bilder, geteilter Hash, Wiederherstellen nach dem Aufräumen → `422`, Tombstone-TTL, Vorschau-Cache verwaist und LRU, Zeilen ohne Datei, verwaiste/temporäre Dateien und Sitzungen, Kontingent mit Dedupe und Override, `GET /account`, ZIP-Inhalt mit `unzip`, Owner-Isolation, Löschen mit Bestätigung, `resetAt` in Liste/`404`/`409`, `/health` mit `503`, `/metrics` lokal/Proxy/remote/Token; `cli.test.ts`: `quota`, `export`, `delete --yes`, `gc`, `stats`). Web 4 (Engine: `507` hält die Outbox und endet später, Reset trennt beim Push und beim Pull, verlorenes Projekt wird neu angelegt, älterer Reset trennt nicht). E2E: `12-account.spec.ts` (eigener Nutzer `e2e-konto`: Speicheranzeige, ZIP-Download, Gerät B lädt, A löscht die Cloud-Daten, B trennt sein Projekt mit Hinweis). Nebenbei: Race in `01-import.spec.ts` (IndexedDB wurde vor dem Speichern gelesen) behoben.
 
-**Restpunkte:** ~~Import eines Konto-ZIPs (Wiederherstellen auf einem neuen Server)~~ (erledigt, Abschnitt 19). `memoryink gc` teilt die Sperre nicht mit einer laufenden API (s. o.). OIDC-Anmeldung (Entscheidung 2) und ein S3-Backend (Entscheidung 12) stehen aus. Aus Etappe 5 offen: Zoom zeigt auf Geräten ohne Original die 1024-px-Vorschau, HEIC-Originale auf dem importierenden Gerät (außer Safari) ohne Anzeige; aus Etappe 3/4: Originale von Google Photos/immich über deren API, Hinweis „überschrieben“ nur auf dem zusammenführenden Gerät, „Löschen vs. Ändern“ ohne Hinweis.
+**Restpunkte:** ~~Import eines Konto-ZIPs (Wiederherstellen auf einem neuen Server)~~ (erledigt, Abschnitt 19). `memoryink gc` teilt die Sperre nicht mit einer laufenden API (s. o.). OIDC-Anmeldung (Entscheidung 2) und ein S3-Backend (Entscheidung 12) stehen aus. Aus Etappe 5 offen: Zoom zeigt auf Geräten ohne Original die 1024-px-Vorschau, HEIC-Originale auf dem importierenden Gerät (außer Safari) ohne Anzeige; aus Etappe 3/4: Originale von Google Photos/immich über deren API, ~~Hinweis „überschrieben“ nur auf dem zusammenführenden Gerät~~ (Abschnitt 20), „Löschen vs. Ändern“ ohne Hinweis.
 
 ---
 
@@ -709,3 +718,26 @@ DELETE /account/data        — Body {confirm: <Nutzername>} → {projects, blob
 **Tests:** API 13 (`account-import.test.ts`: Wiederherstellen nach „Cloud-Daten löschen“ mit Revisionen und Bildinhalt, zweiter Import ändert nichts, Tombstone wird wiederbelebt, fremde ID → neue ID, `507` ohne Teilimport, kein Export/kaputtes ZIP/neuere Version/falscher Typ, `401`/`403`, kaputte Einträge und Bilder ohne Original, `IMPORT_MAX_BYTES` ohne Temp-Reste, CLI über dem Kontingent, `user import local`, `detectImage` für AVIF/HEIC/HEIF/PNG). E2E: `12-account.spec.ts` spielt nach dem Löschen das heruntergeladene ZIP wieder ein, verbindet die lokale Kopie wieder und prüft, dass ein zweiter Import nichts ändert. Der Test leert das Konto vorher per API (`E2E_TOKEN_API`, Default `http://localhost:3903`).
 
 **Restpunkte:** Der Import läuft synchron in einer Anfrage; bei sehr großen ZIPs hinter einem Reverse-Proxy dessen Zeitlimits (Upload und Antwort) anheben. Projekte mit neuer ID verlieren die Verbindung zu lokalen Kopien mit der alten ID.
+
+---
+
+## 20. Hinweis „überschrieben“ auf allen Geräten
+
+**Ziel:** Bisher sah nur das Gerät, das zusammengeführt und gewonnen hat, „N Änderungen von einem anderen Gerät überschrieben“ (Entscheidung 4, Abschnitt 16). Das Gerät, dessen Änderung verloren ging, erfuhr davon nichts. Jetzt bekommen alle anderen Geräte den Hinweis über den Server und können die überschriebene Fassung ebenso zurückholen oder ausblenden.
+
+### Server
+
+- Tabelle `sync_conflicts (id, project_id → projects ON DELETE CASCADE, revision, device_id, created_at, conflict)`, eine Zeile pro überschriebener Einheit.
+- `PUT /sync/projects/:id` nimmt optional `overwritten: MergeConflict[]` an. Gespeichert wird nur bei Erfolg, mit der neuen Revision und der `deviceId`. Einträge, die kein Objekt mit `unit` sind oder größer als 64 KB, werden still verworfen (der Hinweis ist eine Hilfe, kein Grund, das Speichern abzulehnen). Höchstens 50 pro Projekt bleiben (die ältesten fallen weg). Das Body-Limit des PUT ist um diesen Platz größer; die Dokumentgrenze (`SYNC_DOC_MAX_BYTES`) gilt unverändert für das Dokument allein.
+- `GET /sync/projects/:id?conflictsAfter=<id>` liefert zusätzlich `conflicts: [{id, revision, deviceId, at, conflict}]` (jünger als 30 Tage, älteste zuerst). Ein `409` mit Dokument enthält alle gespeicherten. `304` bleibt ohne Body: Hinweise entstehen nur mit einer neuen Revision.
+- „Überall löschen“ (Tombstone) entfernt die Hinweise des Projekts, der Aufräumjob die über 30 Tage alten (Bericht: „Alte Überschrieben-Hinweise“).
+
+### Web
+
+- Die Engine sammelt die Konflikte aller Zusammenführungen eines Durchlaufs und schickt sie mit dem erfolgreichen `PUT`.
+- `SyncState.lastConflictId`: die höchste Hinweis-ID, die das Gerät kennt. Beim Pull (`conflictsAfter`) und beim `409` übernimmt es neue Einträge **anderer** Geräte (`deviceId` ≠ eigene) in den Store `overwritten`, markiert mit `remote: true`. Ist `lastConflictId` noch nicht gesetzt (Projekt aus der Zeit vor dieser Funktion, Sync neu eingeschaltet für ein Projekt, das schon in der Cloud ist), setzt die erste Antwort nur die Position; alte Hinweise gelten als Geschichte. Ein Projekt, das das Gerät selbst anlegt, beginnt bei 0; ein aus der Cloud geladenes beim neuesten Hinweis.
+- UI: „N Änderungen auf einem anderen Gerät überschrieben – ansehen“ (nur Hinweise vom Server), „… von einem anderen Gerät …“ (nur eigene Zusammenführungen) bzw. „… beim Zusammenführen …“ (gemischt). In der Liste steht bei Server-Hinweisen „Überschrieben auf einem anderen Gerät: <Wert>“; „Zurückholen“ setzt die überschriebene Fassung (meist die dieses Geräts) wieder ein.
+
+**Tests:** API 2 (`sync-projects.test.ts`: Speichern mit `deviceId`, verworfene ungültige/zu große Einträge, `conflictsAfter`, `409` mit Hinweisen, Owner-Isolation, Grenze 50, Ablauf nach 30 Tagen, Löschen mit dem Projekt). Web 2 (Engine: Hinweis eines anderen Geräts wird übernommen und lässt sich zurückholen, eigene Hinweise kommen nicht doppelt, ein geladenes Projekt startet ohne alte Hinweise). E2E: `11-cloud-sync.spec.ts` prüft, dass das unterlegene Gerät „1 Änderung auf einem anderen Gerät überschrieben“ sieht und ausblenden kann.
+
+**Restpunkte:** Ein Gerät, das länger als 30 Tage nicht abgeglichen hat, bekommt ältere Hinweise nicht mehr. Ein Hinweis bleibt auch dann stehen, wenn die überschriebene Fassung inzwischen auf anderem Weg zurückgekommen ist.
