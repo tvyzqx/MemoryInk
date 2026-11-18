@@ -705,3 +705,4 @@ export type IccProfile = keyof typeof ICC_PROFILES;
 
 export * from './print.js';
 export * from './pages.js';
+export * from './merge.js';
