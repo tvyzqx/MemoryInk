@@ -17,9 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
+      - uses: pnpm/action-setup@v4  # version from packageManager in package.json
 
       - uses: actions/setup-node@v4
         with:
@@ -38,9 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
+      - uses: pnpm/action-setup@v4  # version from packageManager in package.json
 
       - uses: actions/setup-node@v4
         with:
@@ -66,9 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
+      - uses: pnpm/action-setup@v4  # version from packageManager in package.json
 
       - uses: actions/setup-node@v4
         with:
@@ -85,7 +79,7 @@ jobs:
         run: pnpm --filter @memoryink/web exec playwright install --with-deps chromium
 
       - name: Run E2E tests
-        run: pnpm --filter @memoryink/web test:e2e
+        run: pnpm --filter @memoryink/web test:e2e --project=chromium
 
       - uses: actions/upload-artifact@v4
         if: failure()
