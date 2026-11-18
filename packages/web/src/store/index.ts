@@ -260,7 +260,7 @@ export const useAppStore = create<AppState>()(
         images: [],
         fonts: bookTemplate.fonts ?? [],
       };
-      set({ project, step: 'template' });
+      set({ project, step: 'template', exportSettings: DEFAULT_EXPORT_SETTINGS });
     },
 
     // Local project management
@@ -293,7 +293,7 @@ export const useAppStore = create<AppState>()(
         return img;
       });
 
-      set({ project, step: 'edit' });
+      set({ project, step: 'edit', exportSettings: { ...DEFAULT_EXPORT_SETTINGS, ...project.exportSettings } });
     },
 
     deleteProject: async (id: string) => {
@@ -591,7 +591,8 @@ export const useAppStore = create<AppState>()(
         if (history.past.length === 0 || !state.project) return state;
         history.future.push(structuredClone(state.project));
         const previous = history.past.pop()!;
-        return { project: previous };
+        // export settings are not part of the undo history
+        return { project: { ...previous, exportSettings: state.project.exportSettings } };
       }),
 
     redo: () =>
@@ -599,7 +600,7 @@ export const useAppStore = create<AppState>()(
         if (history.future.length === 0 || !state.project) return state;
         history.past.push(structuredClone(state.project));
         const next = history.future.pop()!;
-        return { project: next };
+        return { project: { ...next, exportSettings: state.project.exportSettings } };
       }),
 
     canUndo: () => history.past.length > 0,
@@ -607,10 +608,15 @@ export const useAppStore = create<AppState>()(
 
     // Export
     exportSettings: DEFAULT_EXPORT_SETTINGS,
+    // Stored with the project (no undo step), so the preset survives a reload
     setExportSettings: (settings) =>
-      set((state) => ({
-        exportSettings: { ...state.exportSettings, ...settings },
-      })),
+      set((state) => {
+        const exportSettings = { ...state.exportSettings, ...settings };
+        return {
+          exportSettings,
+          project: state.project ? { ...state.project, exportSettings, updatedAt: new Date() } : state.project,
+        };
+      }),
   })),
 );
 

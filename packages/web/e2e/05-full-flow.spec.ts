@@ -59,4 +59,27 @@ test.describe('Vollständiger User Flow', () => {
       )
       .toBe(true);
   });
+  test('Druckerei-Preset bleibt nach Reload beim Projekt gespeichert', async ({ page }) => {
+    await importImages(page, writeTestImages(tmpDir, 1, 'preset'), 'Preset-Test');
+    await page.getByRole('button', { name: /Layout generieren/i }).click();
+    await page.getByRole('button', { name: 'Exportieren →' }).click();
+    await page.locator('#export-preset').selectOption('druckerei-professional');
+    await page.locator('#export-layout').selectOption('spreads');
+    await page.waitForTimeout(1200); // debounced auto-save
+
+    await page.reload();
+    const saved = page.getByTestId('saved-projects');
+    await saved.getByRole('listitem').filter({ hasText: 'Preset-Test' }).getByRole('button', { name: 'Öffnen' }).click();
+    await page.getByRole('button', { name: 'Exportieren →' }).click();
+    await expect(page.locator('#export-preset')).toHaveValue('druckerei-professional');
+    await expect(page.locator('#export-layout')).toHaveValue('spreads');
+    await expect(page.getByRole('button', { name: 'PDF/X-1a', exact: true })).toHaveClass(/btn-primary/);
+
+    // a new project starts with the defaults again
+    await page.goto('/');
+    await importImages(page, writeTestImages(tmpDir, 1, 'fresh'), 'Neu');
+    await page.getByRole('button', { name: /Layout generieren/i }).click();
+    await page.getByRole('button', { name: 'Exportieren →' }).click();
+    await expect(page.locator('#export-preset')).toHaveValue('');
+  });
 });

@@ -248,6 +248,8 @@ export interface BookProject {
   images: ProjectImage[];
   /** Selected fonts */
   fonts: string[];
+  /** Last used export settings (print service preset, format, …) — restored when the project is opened */
+  exportSettings?: Partial<ExportSettings>;
 }
 
 export interface ProjectImage {
