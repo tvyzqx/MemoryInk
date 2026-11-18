@@ -170,7 +170,7 @@ Zusammengeführt wird aus `base` (letzter gemeinsamer Stand), `local` und `remot
 
 Echte Konflikte (dieselbe Einheit auf beiden Seiten unterschiedlich geändert) sind bei einem Bearbeiter auf zwei Geräten selten. Vorschlag: **automatisch „zuletzt gespeichert gewinnt“ pro Einheit**, plus ein unaufdringlicher Hinweis „2 Änderungen von einem anderen Gerät wurden überschrieben – ansehen“. Dort lässt sich jede Einheit einzeln zurückholen. Alternative: ein modaler Dialog „Meine / Andere Version / Beide behalten (Kopie)“.
 
-Die Zusammenführung ist eine reine Funktion `merge3(base, local, remote) → {merged, conflicts}` in `@memoryink/core` und lässt sich vollständig per Unit-Test prüfen.
+Die Zusammenführung ist eine reine Funktion `merge3(base, local, remote) → {merged, conflicts}` in `@memoryink/core` und lässt sich vollständig per Unit-Test prüfen. Umgesetzt mit Entscheidung 4 in Etappe 4 (Abschnitt 16): „Zuletzt gespeichert“ ist das Gerät, das gerade zusammenführt und schreibt.
 
 ### Löschen
 
@@ -300,8 +300,8 @@ Unabhängig von der gewählten Option:
 
 1. **Absichern ohne Sync** (Detailplan in Abschnitt 13).
 2. **Bilder:** Hash beim Import, IndexedDB v2, `/sync/blobs/*` mit Tests (Hash-Prüfung, Berechtigung, Dedupe).
-3. **Dokument-Sync ohne Konflikte:** `GET/PUT /sync/projects/:id` mit Revision. Push/Pull nur als Fast-Forward, bei 409 vorerst „Kopie anlegen“ (Detailplan in Abschnitt 15).
-4. **`merge3` in core** mit umfangreichen Unit-Tests, dann im Sync-Worker verwenden. Dazu Konflikt-Hinweis in der UI.
+3. **Dokument-Sync ohne Konflikte:** `GET/PUT /sync/projects/:id` mit Revision. Push/Pull nur als Fast-Forward, bei 409 vorerst „Kopie anlegen“ (Detailplan in Abschnitt 15, mit Etappe 4 abgelöst).
+4. **`merge3` in core** mit umfangreichen Unit-Tests, dann im Sync-Worker verwenden. Dazu Konflikt-Hinweis in der UI (Detailplan in Abschnitt 16).
 5. **Zweites Gerät:** Liste „In der Cloud“, Lazy-Load der Bilder, Vorschau-Route.
 6. **Betrieb:** Kontingente, Konto löschen/exportieren, Aufräumjob für Blobs, Monitoring.
 
@@ -399,6 +399,8 @@ Unabhängig von der gewählten Option:
 
 ## 15. Etappe 3 im Detail: Dokument-Sync ohne Konflikte
 
+> Die Konfliktkopie dieser Etappe ist seit Etappe 4 (Abschnitt 16) durch das Zusammenführen ersetzt.
+
 **Ziel:** Ein Projekt lässt sich pro Projekt „In der Cloud sichern“. Änderungen gehen nach dem Autosave als Fast-Forward an den Server, beim Öffnen wird gezogen. Ein zweites Gerät sieht das Projekt in einer Liste „In der Cloud“ und kann es laden. Echte Zusammenführung (`merge3`) kommt erst in Etappe 4: Bei `409` legt der Client vorerst eine **Kopie** seiner Version an und übernimmt den Serverstand.
 
 **Konfiguration**
@@ -450,3 +452,52 @@ Unabhängig von der gewählten Option:
 - Die Liste „In der Cloud“ fragt ohne `since` ab (vollständige Liste). `since` nutzt der Client erst mit dem periodischen Abgleich der Projektliste in Etappe 5.
 - Tests: API 19 neue Tests (`sync-projects.test.ts`) plus Migration, Web 13 Tests (`sync/engine.test.ts`) mit einem simulierten Server, E2E `11-cloud-sync.spec.ts` mit zwei Browser-Kontexten im Token-Modus (A sichert, B lädt mit Originalen, A fügt eine Seite hinzu, B sieht sie beim Öffnen, gleichzeitige Änderung → genau eine Konfliktkopie). Das Test-JPEG der E2E-Fixtures ist für sharp nicht lesbar; der Sync-Test verwendet deshalb PNGs.
 
+---
+
+## 16. Etappe 4 im Detail: Zusammenführen statt Konfliktkopie
+
+**Ziel:** Ändern zwei Geräte dasselbe Projekt gleichzeitig, führt der Sync-Worker die Stände nach Einheiten zusammen (Abschnitt 6, Entscheidung 4). Verschiedene Einheiten (z. B. verschiedene Seiten) kommen ohne Rückfrage zusammen. Hat nur dieselbe Einheit auf beiden Seiten verschiedene Werte, gewinnt „zuletzt gespeichert“, und das Gerät zeigt im Editor-Kopf „N Änderungen von einem anderen Gerät überschrieben – ansehen“. Dort lässt sich jede Einheit einzeln zurückholen. Es wird keine Kopie mehr angelegt.
+
+### Entscheidungen (18. November 2026, vor Etappe 4)
+
+| Thema | Entscheidung |
+|-------|--------------|
+| Was heißt „zuletzt gespeichert“? | **Das Gerät, das gerade zusammenführt und schreibt**, gewinnt (`merge3(..., { prefer: 'local' })`). Es hat den `409` bekommen, weil es als Letztes speichern will. Das ist deterministisch und hängt nicht von Geräteuhren ab (`updatedAt` gibt es nur pro Projekt, nicht pro Einheit). Die Werte des anderen Geräts landen in der Liste „überschrieben“. |
+| Undo nach dem Zusammenführen | **Der Verlauf wird geleert** (wie beim Fast-Forward). Er speichert ganze Projekt-Schnappschüsse; Undo würde sonst die übernommenen Änderungen des anderen Geräts zurückdrehen und erneut pushen. |
+| Hinweis „überschrieben“ | **Nur auf dem Gerät, das zusammengeführt hat**, pro Projekt im neuen IndexedDB-Store `overwritten`. Ein Eintrag bleibt, bis er zurückgeholt oder ausgeblendet wird, höchstens 50 pro Projekt (die ältesten fallen weg). Nicht im Dokument, damit es nicht wächst. |
+| Ungespeicherte Editor-Änderungen | **Der Editor-Stand gilt als „lokal“.** Ist das Projekt geöffnet, liest der Worker den Editor-Zustand statt des Autosaves, führt ihn mit dem Serverstand zusammen und schreibt das Ergebnis in IndexedDB und den Editor. |
+
+### Einheiten und Regeln von `merge3` (`packages/core/src/merge.ts`)
+
+| Einheit | Schlüssel (`MergeUnit`) | Regel |
+|---------|-------------------------|-------|
+| Projektfeld (Name, Vorlage, Größe, Beschnitt, Fonts, unbekannte Felder) | `field`, `path: [key]` | Gleich → bleibt. Nur eine Seite geändert → übernehmen. Beide verschieden geändert → Gewinner, Konflikt. |
+| Exporteinstellung | `field`, `path: ['exportSettings', key]` | wie Feld, pro Schlüssel |
+| Titelseite/Rückseite | wie Seite, wenn die ID auf beiden Seiten gleich ist; sonst `field` `['cover']` bzw. `['backCover']` als Ganzes | Rückseite gelöscht vs. geändert → bleibt |
+| Seiten-Reihenfolge | `pageOrder` | Einfügungen und Löschungen beider Seiten. Die Reihenfolge der Seite, die die relative Reihenfolge gemeinsamer Seiten geändert hat (bei beiden: Gewinner, Konflikt). Fehlende Seiten kommen hinter ihren Vorgänger aus der anderen Liste. |
+| Seiten-Layout | `pageTemplate`, Seiten-ID | wie Feld. Unabhängig vom Slot-Inhalt (ein Template-Wechsel behält die Inhalte). |
+| Slot-Inhalt | `slot`, Seiten-ID + Slot-ID | wie Feld; Bild + Zoom/Pan bzw. Text + Stil sind **ein** Wert. Leeren ist eine Änderung. |
+| Bild | `image`, Bild-ID + `metadata`/`group` | Liste = Vereinigung. Ein auf einer Seite gelöschtes Bild bleibt, wenn die andere es geändert hat oder eine Seite des Ergebnisses es verwendet. `used` wird bei Uneinigkeit aus den Seiten neu berechnet (nie ein Konflikt). |
+| Löschen vs. Ändern (Seite) | Seiten-ID | Die Änderung gewinnt, die Seite bleibt. |
+| `updatedAt` | – | das spätere der beiden |
+
+- Ohne `base` (nie synchronisiert, z. B. ID schon in der Cloud) ist jeder Unterschied ein Konflikt; nichts geht verloren, Einfügungen beider Seiten bleiben.
+- Ein Konflikt ist `{ unit, winner, kept, overwritten, images? }`. `images` enthält Bilder, die der überschriebene Wert braucht, die aber nicht im Ergebnis sind (beim Zurückholen werden sie wieder angelegt).
+- `applyMergeConflict(project, conflict)` setzt den überschriebenen Wert in einen (späteren) Projektstand ein und liefert `null`, wenn Seite oder Bild inzwischen fehlen. Die Seitenreihenfolge wird nur für die noch vorhandenen Seiten wiederhergestellt; neue Seiten behalten ihren Platz.
+
+### Sync-Worker (`packages/web/src/sync/engine.ts`)
+
+1. Lokaler Stand = Editor-Zustand, wenn das Projekt offen ist, sonst IndexedDB.
+2. `409 conflict` mit Dokument: `merge3(base, lokal, server)`. Das Ergebnis wird lokal gespeichert, mit dem **Serverstand als neuer `base`** und dessen Revision, dann wird es erneut geschrieben (bis zu 5 Versuche pro Durchlauf; zieht der Server währenddessen weiter, wird erneut zusammengeführt). Bricht der Abgleich nach dem Speichern ab, holt der nächste Durchlauf das `PUT` nach, weil Ergebnis ≠ `base`.
+3. Vor dem Speichern prüft der Worker, dass der Editor noch dem zusammengeführten Stand entspricht. Hat der Nutzer währenddessen weiter bearbeitet, startet der Durchlauf neu (nichts wird überschrieben).
+4. Pull mit lokalen Änderungen: Weil der Editor-Stand ≠ `base` ist, schreibt der Worker zuerst und führt beim `409` zusammen. Ein eigener Merge-Pfad für den Pull ist nicht nötig.
+5. Konflikte → Store `overwritten` (IndexedDB v3: `{ id, projectId, at, conflict }`, Index `projectId`). `SyncInfo.overwritten` zählt die offenen Einträge.
+
+### UI (`components/SyncStatus.tsx`, `sync/describe.ts`)
+
+- Im Editor-Kopf neben dem Status: „1 Änderung von einem anderen Gerät überschrieben – ansehen“ bzw. „N Änderungen …“.
+- Die Liste nennt pro Eintrag die Einheit („Projektname“, „Seite 3: Text“, „Titelseite: Layout“, „Reihenfolge der Seiten“, „Bild „x.jpg“: Gruppe“, …), den Wert des anderen Geräts und die Zeit. „Zurückholen“ ist eine normale, rückgängig machbare Bearbeitung, die wie jede andere synchronisiert wird. „×“ blendet einen Eintrag aus, „Alle ausblenden“ alle. Fehlt die Seite oder das Bild inzwischen, bleibt der Eintrag mit „nicht mehr vorhanden“.
+
+**Tests:** core 51 Tests (`merge.test.ts`: Felder, Exporteinstellungen, Seiten, Slots, Titelseite/Rückseite, Reihenfolge, Bilder, Löschen vs. Ändern, ohne `base`, `prefer`, Zurückholen). Web: Engine mit simuliertem Server (verschiedene Seiten → beide Änderungen, dieselbe Einheit → Gewinner + Eintrag, Zurückholen als Fast-Forward, Server zieht während des Merges weiter, Seiten auf beiden Geräten hinzugefügt, ohne `base`, Editor-Stand als „lokal“, Editor ändert sich während des Merges), IndexedDB v3, Beschriftungen. E2E `11-cloud-sync.spec.ts`: beide Geräte fügen gleichzeitig eine Seite hinzu → nach dem Abgleich haben beide alle Seiten, kein Hinweis, keine Kopie; beide ändern das Layout derselben Seite → genau ein Gerät zeigt den Hinweis, „Zurückholen“ setzt das Layout des anderen Geräts und synchronisiert es.
+
+**Umgesetzt (18. November 2026).** Restpunkte: Der Hinweis erscheint nur auf dem zusammenführenden Gerät; das andere Gerät erfährt nicht, dass seine Änderung überschrieben wurde. Bei „Löschen vs. Ändern“ bleibt die Seite ohne Hinweis erhalten.

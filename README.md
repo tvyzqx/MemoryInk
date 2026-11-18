@@ -133,7 +133,7 @@ Für beide Arten gilt:
 
 ### In der Cloud sichern (Synchronisation)
 
-Projekte bleiben lokal im Browser. Pro Projekt lässt sich im Editor-Kopf **„In der Cloud sichern“** einschalten (bei `token` mit Anmeldung): Dann gehen das Projekt und die Originalbilder an die API, Änderungen werden nach dem automatischen Speichern übertragen und beim Öffnen abgeglichen. Auf einem zweiten Gerät erscheint das Projekt auf der Startseite unter **„In der Cloud“** und lässt sich laden; die Originale kommen beim Öffnen nach. Haben zwei Geräte gleichzeitig geändert, wird die eigene Version als Kopie „… (Konflikt …)“ gespeichert und der Stand aus der Cloud übernommen. Lokales Löschen entfernt nur die Kopie auf diesem Gerät. Details: [docs/cloud-sync.md](./docs/cloud-sync.md).
+Projekte bleiben lokal im Browser. Pro Projekt lässt sich im Editor-Kopf **„In der Cloud sichern“** einschalten (bei `token` mit Anmeldung): Dann gehen das Projekt und die Originalbilder an die API, Änderungen werden nach dem automatischen Speichern übertragen und beim Öffnen abgeglichen. Auf einem zweiten Gerät erscheint das Projekt auf der Startseite unter **„In der Cloud“** und lässt sich laden; die Originale kommen beim Öffnen nach. Haben zwei Geräte gleichzeitig geändert, werden die Stände zusammengeführt (pro Projektfeld, Seite, Layout, Bild- oder Textplatz): Verschiedene Änderungen bleiben alle erhalten. Hat nur dieselbe Stelle auf beiden Geräten einen anderen Wert, gewinnt das Gerät, das zuletzt speichert; es zeigt dann „N Änderungen von einem anderen Gerät überschrieben – ansehen“, und dort lässt sich jede Änderung einzeln zurückholen. Lokales Löschen entfernt nur die Kopie auf diesem Gerät. Details: [docs/cloud-sync.md](./docs/cloud-sync.md).
 
 ---
 
