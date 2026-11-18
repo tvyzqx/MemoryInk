@@ -231,7 +231,26 @@ Unabhängig von der gewählten Option:
 
 ---
 
-## 11. Offene Entscheidungen
+## 11. Entscheidungen
+
+### Getroffen (18. November 2026)
+
+| # | Thema | Entscheidung |
+|---|-------|--------------|
+| 1 | Zielbetrieb | **Selbsthosting** (ein Haushalt pro Server). Das Datenmodell bleibt mehrbenutzerfähig (`owner_id`). |
+| 2 | Auth zuerst | **Token- und Proxy-Auth** (`MEMORYINK_AUTH=token\|proxy`). OIDC kommt später. |
+| 8 | Bestandsprojekte ohne Owner | Gehen an den **ersten angelegten Nutzer** (bzw. an den impliziten Nutzer `local`, solange die Auth aus ist). |
+| 11 | Exporteinstellungen | Gehören zum Projekt (`BookProject.exportSettings`) und werden mitsynchronisiert (umgesetzt in `2b08002`). |
+| – | Default ohne `MEMORYINK_AUTH` | **Offen mit implizitem Nutzer `local`** (Verhalten wie heute, Warnung im Log). Schutz per `MEMORYINK_AUTH=token` oder `proxy`. |
+| – | Zustandsloser Export `POST /export` | Braucht bei aktiver Auth **einen Login**. Die Web-App bekommt dafür einen Login-Dialog. |
+| – | Nutzerverwaltung | **CLI** (`node packages/api/dist/cli.js user add|list|revoke`). Das Token wird einmal ausgegeben, gespeichert wird nur der SHA-256-Hash in SQLite. |
+
+### Noch offen
+
+3 (Opt-in pro Projekt oder global), 4 (Konfliktverhalten), 5 (Originale oder verkleinert, GPS), 6 (HEIC), 7 (lokale Kopien auf Zweitgeräten), 9 (Server-Modell: Dokument oder relationale Tabellen maßgeblich), 10 (Zukunft der feingranularen Endpunkte), 12 (Speicher-Backend), 13 (Kontingent und Aufbewahrung), 14 (Teilen und Kollaboration). Die Vorschläge stehen jeweils in den Abschnitten oben.
+
+<details><summary>Ursprüngliche Liste</summary>
+
 
 1. **Zielbetrieb:** Nur Selbsthosting (eine Familie, ein Server) oder gehosteter Dienst mit vielen Konten? Davon hängen Auth, Kontingente und Rechtliches ab.
 2. **Auth-Verfahren:** Einzelnutzer-Token/Proxy-Auth, OIDC, Magic Link, Passkeys oder eine Kombination (Abschnitt 8)?
@@ -250,9 +269,11 @@ Unabhängig von der gewählten Option:
 
 ---
 
+</details>
+
 ## 12. Umsetzung in Etappen (Vorschlag)
 
-1. **Absichern ohne Sync:** Owner-Spalte, echte Auth (Option D), CORS/CSRF, `/uploads/` schützen, persistente Sessions. Der bestehende E2E-Test für den API-Export wird angepasst.
+1. **Absichern ohne Sync** (Detailplan in Abschnitt 13).
 2. **Bilder:** Hash beim Import, IndexedDB v2, `/sync/blobs/*` mit Tests (Hash-Prüfung, Berechtigung, Dedupe).
 3. **Dokument-Sync ohne Konflikte:** `GET/PUT /sync/projects/:id` mit Revision. Push/Pull nur als Fast-Forward, bei 409 vorerst „Kopie anlegen“.
 4. **`merge3` in core** mit umfangreichen Unit-Tests, dann im Sync-Worker verwenden. Dazu Konflikt-Hinweis in der UI.
@@ -260,3 +281,34 @@ Unabhängig von der gewählten Option:
 6. **Betrieb:** Kontingente, Konto löschen/exportieren, Aufräumjob für Blobs, Monitoring.
 
 **Tests:** Unit-Tests für `merge3`, Outbox-Retry und IndexedDB-Migration (fake-indexeddb). API-Tests für Owner-Isolation (Projekt eines anderen Kontos → 404), ETag/409 und Blob-Hash-Prüfung. E2E mit zwei Browser-Kontexten als „zwei Geräte“: A ändert, B sieht die Änderung. Beide ändern offline verschiedene Seiten → nach dem Sync sind beide Änderungen da.
+
+---
+
+## 13. Etappe 1 im Detail: API absichern
+
+**Konfiguration**
+
+| Variable | Werte | Bedeutung |
+|----------|-------|-----------|
+| `MEMORYINK_AUTH` | `none` (Default), `token`, `proxy` | `none`: alle Anfragen laufen als Nutzer `local` |
+| `MEMORYINK_AUTH_HEADER` | Default `Remote-User` | Header mit dem Nutzernamen bei `proxy` (Authelia, Authentik, oauth2-proxy) |
+| `MEMORYINK_TRUSTED_PROXIES` | IPs/CIDRs, Pflicht bei `proxy` | Nur von diesen Adressen wird der Header akzeptiert |
+| `CORS_ORIGINS` | kommagetrennte Origins | Ersetzt `origin: true`. Ohne Angabe: nur dieselbe Origin bzw. `http://localhost:*` im Dev-Betrieb |
+
+**Server**
+
+- Tabelle `users (id, name UNIQUE, token_hash, created_at, revoked_at)`. `projects.owner_id`, Migration idempotent per `PRAGMA table_info`. Bestandsprojekte ohne Owner gehen an den ersten Nutzer (bzw. `local`).
+- Login bei `token`: `POST /session { token }` prüft den Hash zeitkonstant und setzt die Session. Das alte `{ userId }` ist nur bei `none` erlaubt. Alternativ `Authorization: Bearer <token>` für Skripte.
+- Fastify-Hook `requireUser` für alle Routen außer `/health`, `GET /`, `GET /export/presets` und `POST/GET/DELETE /session`. Fremde Projekte ergeben 404.
+- Betroffene Routen: `/projects*`, `/projects/:id/upload`, `/projects/:id/export`, `/exports/:id/*` (über das Projekt), `POST /export`, `/tmp-exports/*` (Session-Bindung des Exports), `/uploads/*`. Statisches `/uploads/` entfällt bzw. läuft über eine geprüfte Route.
+- Sessions persistent in SQLite (eigener Store für `@fastify/session`). Cookie `Secure` in Produktion, `SameSite=Lax`.
+- CSRF: Schreibende Anfragen mit Session-Cookie verlangen den Header `X-MemoryInk-Client: web`. Bei Bearer-Token entfällt das.
+- Rate-Limit für `POST /session` (Brute Force).
+- CLI `packages/api/src/cli.ts`: `user add <name>` (gibt das Token einmal aus), `user list`, `user revoke <name>`.
+
+**Web**
+
+- `GET /session` liefert zusätzlich `authMode`. Bei `token` zeigt die App vor dem Export (und später für den Sync) einen Login-Dialog mit Token-Eingabe. Bei `proxy` gibt es einen Hinweis bzw. eine Weiterleitung zum Proxy-Login.
+- Alle `fetch`-Aufrufe zur API mit `credentials: 'include'` und Header `X-MemoryInk-Client: web`.
+
+**Tests:** Owner-Isolation (Nutzer B sieht A's Projekt nicht → 404), Token-Login richtig/falsch/widerrufen, Proxy-Header nur von vertrauenswürdiger IP, CSRF-Header-Pflicht, Migration der Bestandsprojekte, `none`-Modus unverändert. E2E läuft weiter im `none`-Modus, dazu ein E2E-Test im `token`-Modus für Login und Export.
