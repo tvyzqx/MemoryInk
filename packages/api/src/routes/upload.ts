@@ -5,6 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import { createWriteStream } from 'node:fs';
 import { nanoid } from 'nanoid';
 import * as projectService from '../services/project-service.js';
+import { currentUser } from '../plugins/auth.js';
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || './data/uploads';
 const THUMBNAIL_DIR = process.env.THUMBNAIL_DIR || './data/thumbnails';
@@ -13,8 +14,22 @@ const THUMBNAIL_DIR = process.env.THUMBNAIL_DIR || './data/thumbnails';
 await fs.mkdir(UPLOAD_DIR, { recursive: true });
 await fs.mkdir(THUMBNAIL_DIR, { recursive: true });
 
+const STORED_NAME = /^[\w-]{1,64}\.[\w]{1,10}$/;
+
 export async function uploadRoutes(fastify: FastifyInstance) {
-  // Upload images to a project
+  // Serve an uploaded image — only to the owner of its project (replaces the former
+  // public static /uploads/ directory)
+  fastify.get<{ Params: { filename: string } }>('/uploads/:filename', async (request, reply) => {
+    const { filename } = request.params;
+    if (!STORED_NAME.test(filename)) return reply.status(404).send({ error: 'Not found' });
+    const storedPath = path.join(UPLOAD_DIR, filename);
+    if (projectService.getUploadOwner(storedPath) !== currentUser(request).id) {
+      return reply.status(404).send({ error: 'Not found' });
+    }
+    return reply.sendFile(filename, path.resolve(UPLOAD_DIR));
+  });
+
+  // Upload images to a project (ownership is checked in plugins/auth.ts)
   fastify.post<{ Params: { id: string } }>('/projects/:id/upload', async (request, reply) => {
     const projectId = request.params.id;
 
@@ -29,7 +44,7 @@ export async function uploadRoutes(fastify: FastifyInstance) {
 
     for await (const part of parts) {
       if (part.type === 'file' && part.mimetype.startsWith('image/')) {
-        const ext = path.extname(part.filename) || '.jpg';
+        const ext = (path.extname(part.filename) || '.jpg').toLowerCase().replace(/[^.\w]/g, '').slice(0, 6) || '.jpg';
         const storedFilename = `${nanoid()}${ext}`;
         const storedPath = path.join(UPLOAD_DIR, storedFilename);
 

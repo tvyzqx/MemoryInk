@@ -2,22 +2,26 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import Fastify, { type FastifyInstance } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 
 // The DB module opens DATA_DIR/memoryink.db on import — point it to a temp dir first
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mi-api-test-'));
 process.env.DATA_DIR = dataDir;
 process.env.EXPORT_DIR = path.join(dataDir, 'exports');
+process.env.UPLOAD_DIR = path.join(dataDir, 'uploads');
+process.env.TEMP_DIR = path.join(dataDir, 'tmp');
 
-const { projectRoutes, parsePageContent } = await import('./projects.js');
+const { parsePageContent } = await import('./projects.js');
+const { buildApp } = await import('../app.js');
+const { parseAuthConfig } = await import('../auth/config.js');
 const service = await import('../services/project-service.js');
 const { closeDb } = await import('../db/schema.js');
 
 let app: FastifyInstance;
 
 beforeAll(async () => {
-  app = Fastify();
-  await app.register(projectRoutes);
+  // MEMORYINK_AUTH=none: everything runs as the implicit user "local"
+  app = await buildApp({ auth: parseAuthConfig({}) });
   await app.ready();
 });
 

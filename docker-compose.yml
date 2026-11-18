@@ -16,6 +16,13 @@ services:
       UPLOAD_DIR: /app/data/uploads
       EXPORT_DIR: /app/data/exports
       MAX_CONCURRENT_EXPORTS: 2
+      # Anmeldung: none (offen, Nutzer "local"), token (Nutzer per CLI) oder proxy (Authelia & Co.)
+      MEMORYINK_AUTH: ${MEMORYINK_AUTH:-none}
+      MEMORYINK_TRUSTED_PROXIES: ${MEMORYINK_TRUSTED_PROXIES:-}
+      # Origin der Web-App aus Sicht des Browsers (CORS, Cookies)
+      CORS_ORIGINS: ${MEMORYINK_WEB_URL:-http://localhost:3000}
+      # Fest setzen, damit Anmeldungen einen Neustart überstehen (openssl rand -hex 32)
+      SESSION_SECRET: ${SESSION_SECRET:-}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3001/health"]

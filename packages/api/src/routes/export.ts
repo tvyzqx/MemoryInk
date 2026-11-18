@@ -14,6 +14,7 @@ import {
   type PageTemplate,
 } from '@memoryink/core';
 import { loadPageTemplates, parseClientTemplates } from '../services/templates.js';
+import { currentUser } from '../plugins/auth.js';
 
 const EXPORT_DIR = process.env.EXPORT_DIR || './data/exports';
 const TEMP_DIR = process.env.TEMP_DIR || './data/tmp';
@@ -133,6 +134,18 @@ function sendError(fastify: FastifyInstance, reply: FastifyReply, error: unknown
 }
 
 const ID_PATTERN = /^[\w-]{1,64}$/;
+const TMP_ID_PATTERN = /^tmp-\d+-[0-9a-f]{12}$/;
+/** File in a temporary export directory naming the user it belongs to */
+const OWNER_FILE = 'owner';
+
+/** Owner (users.id) of a temporary export, null if unknown/expired */
+async function tmpExportOwner(sessionDir: string): Promise<string | null> {
+  try {
+    return (await fs.readFile(path.join(sessionDir, OWNER_FILE), 'utf-8')).trim() || null;
+  } catch {
+    return null;
+  }
+}
 
 /** Serve a file from `dir` after validating that it stays inside it */
 async function sendExportFile(reply: FastifyReply, dir: string, filename: string) {
@@ -211,6 +224,8 @@ export async function exportRoutes(fastify: FastifyInstance) {
 
     await fs.mkdir(imageDir, { recursive: true });
     await fs.mkdir(outputDir, { recursive: true });
+    // Downloads are only served to the user who started the export
+    await fs.writeFile(path.join(sessionDir, OWNER_FILE), currentUser(request).id);
     scheduleCleanup(sessionDir);
 
     try {
@@ -284,7 +299,7 @@ export async function exportRoutes(fastify: FastifyInstance) {
   });
 
   // ------------------------------------------
-  // Downloads
+  // Downloads (project ownership of /exports/:id is checked in plugins/auth.ts)
   // ------------------------------------------
   fastify.get<{ Params: { id: string; filename: string } }>(
     '/exports/:id/:filename',
@@ -299,8 +314,12 @@ export async function exportRoutes(fastify: FastifyInstance) {
     '/tmp-exports/:sessionId/:filename',
     async (request, reply) => {
       const { sessionId, filename } = request.params;
-      if (!/^tmp-\d+-[0-9a-f]{12}$/.test(sessionId)) return reply.status(400).send({ error: 'Invalid id' });
-      return sendExportFile(reply, path.join(TEMP_DIR, sessionId, 'output'), filename);
+      if (!TMP_ID_PATTERN.test(sessionId)) return reply.status(400).send({ error: 'Invalid id' });
+      const sessionDir = path.join(TEMP_DIR, sessionId);
+      if ((await tmpExportOwner(sessionDir)) !== currentUser(request).id) {
+        return reply.status(404).send({ error: 'File not found or expired' });
+      }
+      return sendExportFile(reply, path.join(sessionDir, 'output'), filename);
     },
   );
 }

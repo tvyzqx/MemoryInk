@@ -1,6 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import * as projectService from '../services/project-service.js';
 import type { Page, Size } from '@memoryink/core';
+import { currentUser } from '../plugins/auth.js';
 
 const MAX_SLOT_CONTENT = 200;
 
@@ -34,10 +35,11 @@ export function parseCoverUpdate(body: unknown): projectService.CoverUpdate | st
   return update;
 }
 
+// Ownership of `/projects/:id*` is checked centrally in plugins/auth.ts (foreign projects → 404)
 export async function projectRoutes(fastify: FastifyInstance) {
-  // List all projects
-  fastify.get('/projects', async () => {
-    return projectService.listProjects();
+  // List the projects of the current user
+  fastify.get('/projects', async (request) => {
+    return projectService.listProjects(currentUser(request).id);
   });
 
   // Get single project
@@ -67,7 +69,10 @@ export async function projectRoutes(fastify: FastifyInstance) {
         return reply.status(400).send({ error: 'Invalid templateId' });
       }
     }
-    return projectService.createProject({ name, bookTemplateId, size, bleed, fonts, coverTemplateId, backCoverTemplateId });
+    return projectService.createProject({
+      name, bookTemplateId, size, bleed, fonts, coverTemplateId, backCoverTemplateId,
+      ownerId: currentUser(request).id,
+    });
   });
 
   // Update project
