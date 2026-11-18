@@ -35,6 +35,8 @@ export interface CreateProjectInput {
   coverTemplateId?: string;
   /** Create an (empty) back cover with this template */
   backCoverTemplateId?: string;
+  /** Owning user (users.id); omitted only by legacy callers/tests */
+  ownerId?: string;
 }
 
 export function createProject(input: CreateProjectInput): BookProject {
@@ -42,8 +44,8 @@ export function createProject(input: CreateProjectInput): BookProject {
   const now = new Date().toISOString();
 
   db.prepare(`
-    INSERT INTO projects (id, name, book_template_id, size_width, size_height, size_unit, bleed, fonts, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO projects (id, name, book_template_id, size_width, size_height, size_unit, bleed, fonts, created_at, updated_at, owner_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     input.name,
@@ -54,7 +56,8 @@ export function createProject(input: CreateProjectInput): BookProject {
     input.bleed,
     JSON.stringify(input.fonts || []),
     now,
-    now
+    now,
+    input.ownerId ?? null
   );
 
   // Create default cover page (and optional back cover)
@@ -100,7 +103,27 @@ export function getProject(id: string): BookProject | null {
   };
 }
 
-export function listProjects(): Array<{ id: string; name: string; updatedAt: Date; pageCount: number; imageCount: number }> {
+/** Owner (users.id) of a project; undefined if the project does not exist, null if it has none */
+export function getProjectOwner(id: string): string | null | undefined {
+  const row = db.prepare('SELECT owner_id FROM projects WHERE id = ?').get(id) as { owner_id: string | null } | undefined;
+  return row ? row.owner_id : undefined;
+}
+
+/** Whether `ownerId` owns the project (unknown projects and projects of others: false) */
+export function isProjectOwner(id: string, ownerId: string): boolean {
+  return getProjectOwner(id) === ownerId;
+}
+
+/** Owner of the project an uploaded file (stored file name) belongs to */
+export function getUploadOwner(storedPath: string): string | null | undefined {
+  const row = db.prepare(`
+    SELECT p.owner_id FROM images i JOIN projects p ON p.id = i.project_id WHERE i.stored_path = ?
+  `).get(storedPath) as { owner_id: string | null } | undefined;
+  return row ? row.owner_id : undefined;
+}
+
+/** Projects of one owner (all projects if `ownerId` is undefined — legacy callers/tests) */
+export function listProjects(ownerId?: string): Array<{ id: string; name: string; updatedAt: Date; pageCount: number; imageCount: number }> {
   const rows = db.prepare(`
     SELECT
       p.id,
@@ -109,8 +132,9 @@ export function listProjects(): Array<{ id: string; name: string; updatedAt: Dat
       (SELECT COUNT(*) FROM pages WHERE project_id = p.id AND is_cover = 0) as page_count,
       (SELECT COUNT(*) FROM images WHERE project_id = p.id) as image_count
     FROM projects p
+    ${ownerId === undefined ? '' : 'WHERE p.owner_id = ?'}
     ORDER BY p.updated_at DESC
-  `).all() as Array<{ id: string; name: string; updated_at: string; page_count: number; image_count: number }>;
+  `).all(...(ownerId === undefined ? [] : [ownerId])) as Array<{ id: string; name: string; updated_at: string; page_count: number; image_count: number }>;
 
   return rows.map(row => ({
     id: row.id,

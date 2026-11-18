@@ -64,6 +64,40 @@ db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS idx_pages_cover ON pages(project_id, is_cover) WHERE is_cover > 0;
 `);
 
+// ============================================
+// Users, sessions and project ownership (cloud sync stage 1)
+// ============================================
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    -- SHA-256 (hex) of the access token; NULL for proxy users and the implicit user "local"
+    token_hash TEXT,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    sid TEXT PRIMARY KEY,
+    data TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+`);
+
+/** Add a column if it does not exist yet (idempotent migration) */
+export function addColumnIfMissing(table: string, column: string, definition: string): boolean {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (columns.some((c) => c.name === column)) return false;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  return true;
+}
+
+// Projects created before stage 1 have no owner (NULL) — see claimLegacyProjects()
+addColumnIfMissing('projects', 'owner_id', 'TEXT REFERENCES users(id)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(owner_id)');
+
 export function closeDb() {
   db.close();
 }
