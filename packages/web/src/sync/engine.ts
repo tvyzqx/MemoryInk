@@ -12,7 +12,7 @@ import { merge3, type BookProject, type MergeConflict } from '@memoryink/core';
 import type * as LocalDb from '../store/local-db.js';
 import type * as SyncApi from '../api/sync.js';
 import { AuthRequiredError } from '../api/client.js';
-import { BlobRejectedError, DocumentRejectedError } from '../api/sync.js';
+import { BlobRejectedError, DocumentRejectedError, QuotaExceededError } from '../api/sync.js';
 import { canonicalJson, documentHashes, fromSyncDocument, toSyncDocument } from './document.js';
 
 /** `deleted`: deleted in the cloud while this device had local changes — waits for the user (stage 5) */
@@ -36,6 +36,8 @@ export interface SyncInfo {
   offline: boolean;
   /** Images shown as a preview or not loaded yet (original only in the cloud) */
   previewImages: number;
+  /** Uploads are refused because the account's cloud storage is full (stage 6) */
+  quotaFull?: boolean;
 }
 
 export type LocalDbDeps = Pick<
@@ -84,6 +86,8 @@ export interface SyncEngineDeps {
   onImageDownloaded?: (projectId: string, imageId: string, blob: Blob) => void;
   /** The local copy was removed because the project was deleted everywhere (stage 5) */
   onLocalRemoved?: (projectId: string) => void;
+  /** The sync was switched off because the account's cloud data were deleted (stage 6) */
+  onDetached?: (projectId: string) => void;
   onInfo?: (projectId: string, info: SyncInfo) => void;
   /** Ask to run again after this many ms (pending uploads with backoff) */
   scheduleRetry?: (projectId: string, delayMs: number) => void;
@@ -119,6 +123,9 @@ export class SyncEngine {
   private readonly downloading = new Set<string>();
   /** Originals the server refused (413/415/422) in this session — synced without original */
   private readonly rejected = new Set<string>();
+
+  /** Quota message per project while uploads are refused with 507 (stage 6) */
+  private readonly quotaFull = new Map<string, string>();
 
   /** Running original downloads per project (one at a time) */
   private readonly originalRun = new Map<string, Promise<void>>();
@@ -349,6 +356,12 @@ export class SyncEngine {
             continue;
           }
           if (err instanceof AuthRequiredError) throw err;
+          if (err instanceof QuotaExceededError) {
+            // Keep the entry (with backoff) and stop: no other upload fits either
+            await db.markOutboxFailed(entry.id, err.message, this.now());
+            this.quotaFull.set(projectId, quotaMessage(err));
+            break;
+          }
           await db.markOutboxFailed(entry.id, errorText(err), this.now());
           continue;
         }
@@ -373,8 +386,9 @@ export class SyncEngine {
     const { db, api } = this.deps;
     // Only ask for images that are new since the last synced state (a 422 covers the rest)
     const synced = new Set(base ? documentHashes(JSON.parse(base) as { images?: unknown }) : []);
+    if (this.quotaFull.delete(projectId)) this.report(projectId, { quotaFull: false });
     let pending = await this.uploadMissing(projectId, documentHashes(doc).filter((h) => !synced.has(h)));
-    if (pending > 0) return this.markPending(projectId, `${pending} Bild(er) werden noch hochgeladen`);
+    if (pending > 0) return this.markUploadsPending(projectId, pending);
     if (documentHashes(doc).some((h) => this.rejected.has(h))) return this.markPending(projectId, this.info(projectId).message ?? '');
 
     for (let attempt = 0; attempt < MAX_PUT_ATTEMPTS; attempt++) {
@@ -385,7 +399,7 @@ export class SyncEngine {
           return this.markSynced(projectId, json, result.revision);
         case 'missing_blobs':
           pending = await this.uploadMissing(projectId, [], result.missing);
-          if (pending > 0) return this.markPending(projectId, `${pending} Bild(er) werden noch hochgeladen`);
+          if (pending > 0) return this.markUploadsPending(projectId, pending);
           if (result.missing.some((h) => this.rejected.has(h))) {
             return this.markPending(projectId, this.info(projectId).message ?? '');
           }
@@ -395,6 +409,12 @@ export class SyncEngine {
         case 'conflict': {
           // A push only happens with local changes: keep them and ask (stage 5)
           if (result.deleted) return this.remoteDeleted(projectId, result.revision, true);
+          if (!result.document && result.revision === 0) {
+            // Not on the server (any more): cloud data deleted on purpose, or lost → upload as new
+            if (this.isReset(state, result.resetAt)) return this.detach(projectId, true);
+            await db.putSyncState({ ...state, remoteRevision: 0 });
+            continue;
+          }
           if (!result.document) continue;
           const remoteDoc = toSyncDocument(fromSyncDocument(result.document), new Map());
           const remoteJson = canonicalJson(remoteDoc);
@@ -450,7 +470,8 @@ export class SyncEngine {
         // A pull only happens without local changes (editor = IndexedDB = base): remove the copy
         return this.remoteDeleted(projectId, result.revision, false);
       case 'not_found':
-        // The server lost it (new server, other account): upload again on the next run
+        if (this.isReset(state, result.resetAt)) return this.detach(projectId, true);
+        // The server lost it (new server, other account, tombstone expired): upload again on the next run
         await db.putSyncState({ ...state, remoteRevision: 0, base: null, status: 'pending' });
         this.deps.scheduleRetry?.(projectId, 0);
         return this.report(projectId, { phase: 'pending', remoteRevision: 0 });
@@ -470,6 +491,46 @@ export class SyncEngine {
       remoteRevision: revision,
       pendingUploads: 0,
     });
+  }
+
+  /** Uploads still open; with a full quota this is an error the user has to act on */
+  private async markUploadsPending(projectId: string, pending: number): Promise<SyncInfo> {
+    const quota = this.quotaFull.get(projectId);
+    if (!quota) return this.markPending(projectId, `${pending} Bild(er) werden noch hochgeladen`);
+    const state = (await this.deps.db.getSyncState(projectId))!;
+    await this.deps.db.putSyncState({ ...state, status: 'error', error: quota });
+    return this.report(projectId, { phase: 'error', message: quota, pendingUploads: pending, quotaFull: true });
+  }
+
+  /** The account's cloud data were deleted after this device last synced the project */
+  private isReset(state: { lastSyncAt: string | null }, resetAt: string | null | undefined): boolean {
+    if (!resetAt) return false;
+    return !state.lastSyncAt || state.lastSyncAt < resetAt;
+  }
+
+  /**
+   * Switch the sync off and forget the cloud state (after „Cloud-Daten löschen“, stage 6): the
+   * project stays on this device as a local project; switching the sync on again uploads it as new.
+   */
+  async detach(projectId: string, notify = false): Promise<SyncInfo> {
+    const { db } = this.deps;
+    const state = await db.getSyncState(projectId);
+    if (state) {
+      await db.putSyncState({
+        ...state,
+        enabled: false,
+        remoteRevision: 0,
+        base: null,
+        remoteDeleted: undefined,
+        status: 'idle',
+        error: undefined,
+      });
+    }
+    for (const entry of await db.listOutbox(projectId)) await db.removeOutbox(entry.id);
+    this.quotaFull.delete(projectId);
+    const info = this.report(projectId, { ...emptyInfo(), phase: 'off', message: DETACHED_MESSAGE });
+    if (notify) this.deps.onDetached?.(projectId);
+    return info;
   }
 
   private async markPending(projectId: string, message: string): Promise<SyncInfo> {
@@ -721,6 +782,17 @@ export class SyncEngine {
       throw err;
     }
   }
+}
+
+const DETACHED_MESSAGE = 'Die Cloud-Daten wurden gelöscht. Das Projekt ist jetzt nur noch auf diesem Gerät.';
+
+function quotaMessage(err: QuotaExceededError): string {
+  const mb = (n: number) => `${(n / 1024 / 1024).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB`;
+  const detail =
+    err.usedBytes !== undefined && typeof err.quotaBytes === 'number'
+      ? ` (${mb(err.usedBytes)} von ${mb(err.quotaBytes)} belegt)`
+      : '';
+  return `Cloud-Speicher voll${detail}. Bilder werden hochgeladen, sobald wieder Platz ist.`;
 }
 
 const REMOTE_DELETED_MESSAGE =

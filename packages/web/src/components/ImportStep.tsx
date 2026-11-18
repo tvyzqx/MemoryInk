@@ -3,6 +3,7 @@ import { useDropzone } from 'react-dropzone';
 import { useAppStore } from '../store';
 import { ImmichImport } from './ImmichImport';
 import { GooglePhotosImport } from './GooglePhotosImport';
+import { AccountPanel } from './AccountPanel';
 import { SavedProjects } from './SavedProjects';
 import { DropboxImport } from './DropboxImport';
 import { ICloudImport } from './ICloudImport';
@@ -204,6 +205,7 @@ export function ImportStep() {
         )}
       </div>
       <SavedProjects />
+      <AccountPanel />
     </div>
   );
 }

@@ -18,6 +18,18 @@ export class BlobRejectedError extends Error {
   }
 }
 
+/** The cloud storage of the account is full (507, stage 6) — the upload stays in the outbox */
+export class QuotaExceededError extends Error {
+  constructor(
+    message: string,
+    public readonly usedBytes?: number,
+    public readonly quotaBytes?: number | null,
+  ) {
+    super(message);
+    this.name = 'QuotaExceededError';
+  }
+}
+
 async function errorMessage(res: Response): Promise<string> {
   try {
     const body = (await res.json()) as { message?: string; error?: string };
@@ -62,6 +74,10 @@ export async function uploadBlob(sha256: string, blob: Blob, mimeType = blob.typ
     body: blob,
   });
   if (res.status === 401) throw new AuthRequiredError();
+  if (res.status === 507) {
+    const body = (await res.json().catch(() => ({}))) as { usedBytes?: number; quotaBytes?: number | null };
+    throw new QuotaExceededError('Der Cloud-Speicher ist voll.', body.usedBytes, body.quotaBytes);
+  }
   if (res.status === 413 || res.status === 415 || res.status === 422 || res.status === 400) {
     throw new BlobRejectedError(res.status, await errorMessage(res));
   }
@@ -123,7 +139,14 @@ export class DocumentRejectedError extends Error {
 }
 
 /** Own synced projects changed since `since` (server time of the previous call), incl. tombstones */
-export async function listRemoteProjects(since?: string): Promise<{ projects: RemoteProjectInfo[]; serverTime: string }> {
+export interface RemoteProjectList {
+  projects: RemoteProjectInfo[];
+  serverTime: string;
+  /** Last „Cloud-Daten löschen“ of the account (stage 6); copies synced before are detached */
+  resetAt?: string | null;
+}
+
+export async function listRemoteProjects(since?: string): Promise<RemoteProjectList> {
   const res = await apiFetch(`/sync/projects${since ? `?since=${encodeURIComponent(since)}` : ''}`);
   if (res.status === 401) throw new AuthRequiredError();
   if (!res.ok) throw new Error(`Cloud-Projekte konnten nicht geladen werden: ${await errorMessage(res)}`);
@@ -134,7 +157,7 @@ export type GetRemoteResult =
   | { kind: 'ok'; doc: RemoteDocument }
   | { kind: 'unchanged' }
   | { kind: 'deleted'; revision: number }
-  | { kind: 'not_found' };
+  | { kind: 'not_found'; resetAt?: string | null };
 
 /** Current document; `unchanged` if the server still has `knownRevision` */
 export async function getRemoteProject(id: string, knownRevision?: number): Promise<GetRemoteResult> {
@@ -143,7 +166,10 @@ export async function getRemoteProject(id: string, knownRevision?: number): Prom
     cache: 'no-store',
   });
   if (res.status === 304) return { kind: 'unchanged' };
-  if (res.status === 404) return { kind: 'not_found' };
+  if (res.status === 404) {
+    const body = (await res.json().catch(() => ({}))) as { resetAt?: string | null };
+    return { kind: 'not_found', resetAt: body.resetAt ?? null };
+  }
   if (res.status === 410) return { kind: 'deleted', revision: ((await res.json()) as { revision: number }).revision };
   if (res.status === 401) throw new AuthRequiredError();
   if (!res.ok) throw new Error(`Projekt konnte nicht geladen werden: ${await errorMessage(res)}`);
@@ -152,7 +178,14 @@ export async function getRemoteProject(id: string, knownRevision?: number): Prom
 
 export type PutRemoteResult =
   | { kind: 'ok'; revision: number; created: boolean }
-  | { kind: 'conflict'; revision: number; deleted: boolean; document: Record<string, unknown> | null }
+  | {
+      kind: 'conflict';
+      revision: number;
+      deleted: boolean;
+      document: Record<string, unknown> | null;
+      /** Last „Cloud-Daten löschen“ of the account (stage 6) */
+      resetAt?: string | null;
+    }
   | { kind: 'missing_blobs'; missing: string[] }
   | { kind: 'id_taken' };
 
@@ -179,9 +212,16 @@ export async function putRemoteProject(
       revision?: number;
       deleted?: boolean;
       document?: Record<string, unknown> | null;
+      resetAt?: string | null;
     };
     if (body.error === 'id_taken') return { kind: 'id_taken' };
-    return { kind: 'conflict', revision: body.revision ?? 0, deleted: body.deleted === true, document: body.document ?? null };
+    return {
+      kind: 'conflict',
+      revision: body.revision ?? 0,
+      deleted: body.deleted === true,
+      document: body.document ?? null,
+      resetAt: body.resetAt ?? null,
+    };
   }
   if (res.status === 422) {
     const body = (await res.json()) as { missingBlobs?: string[] };

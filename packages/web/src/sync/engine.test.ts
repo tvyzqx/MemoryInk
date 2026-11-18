@@ -7,7 +7,7 @@ import { SyncEngine, type SyncApiDeps, type SyncEngineDeps } from './engine.js';
 import { canonicalJson, documentHashes, toSyncDocument } from './document.js';
 import type { PutRemoteResult, GetRemoteResult } from '../api/sync.js';
 import { AuthRequiredError } from '../api/client.js';
-import { BlobRejectedError } from '../api/sync.js';
+import { BlobRejectedError, QuotaExceededError } from '../api/sync.js';
 
 // ============================================
 // In-memory sync server (same rules as packages/api)
@@ -22,6 +22,15 @@ class FakeServer {
   failUploads = 0;
   /** Called before each PUT is evaluated (simulate another device writing in between) */
   beforePut?: () => void;
+  /** „Cloud-Daten löschen“ (stage 6) */
+  resetAt: string | null = null;
+
+  reset(at = new Date().toISOString()) {
+    this.blobs.clear();
+    this.docs.clear();
+    this.tombstones.clear();
+    this.resetAt = at;
+  }
 
   api: SyncApiDeps = {
     findMissingBlobs: async (hashes) => {
@@ -60,7 +69,7 @@ class FakeServer {
       const tomb = this.tombstones.get(id);
       if (tomb !== undefined) return { kind: 'deleted', revision: tomb };
       const d = this.docs.get(id);
-      if (!d) return { kind: 'not_found' };
+      if (!d) return { kind: 'not_found', resetAt: this.resetAt };
       if (known === d.revision) return { kind: 'unchanged' };
       return { kind: 'ok', doc: { id, revision: d.revision, document: structuredClone(d.document), updatedAt: '' } };
     },
@@ -76,7 +85,9 @@ class FakeServer {
       }
       const d = this.docs.get(id);
       const current = d?.revision ?? 0;
-      if (base !== current) return { kind: 'conflict', revision: current, deleted: false, document: d?.document ?? null };
+      if (base !== current) {
+        return { kind: 'conflict', revision: current, deleted: false, document: d?.document ?? null, resetAt: this.resetAt };
+      }
       const missing = documentHashes(document as { images: unknown }).filter((h) => !this.blobs.has(h));
       if (missing.length) return { kind: 'missing_blobs', missing };
       this.docs.set(id, { revision: current + 1, document: structuredClone(document) as Record<string, unknown> });
@@ -674,5 +685,95 @@ describe('SyncEngine — second device (stage 5)', () => {
     await b.checkRemoteDeleted('p1');
     expect(removed).toEqual(['p1']);
     expect(await b.checkRemoteDeleted('p1')).toBeNull(); // nothing left to check
+  });
+});
+
+describe('SyncEngine — operations (stage 6)', () => {
+  it('keeps uploads in the outbox while the cloud storage is full and finishes later', async () => {
+    const server = new FakeServer();
+    let clock = Date.parse('2026-11-18T12:00:00Z');
+    const first = await storeImage('p1', 'i1', 'jpeg-1');
+    const second = await storeImage('p1', 'i2', 'jpeg-2');
+    await localDb.saveProject(makeProject('p1', [{ id: 'i1' }, { id: 'i2' }]));
+    let full = true;
+    const upload = server.api.uploadBlob;
+    server.api.uploadBlob = async (sha256, blob, type) => {
+      if (full && sha256 === second) throw new QuotaExceededError('voll', 9 * 1024 * 1024, 10 * 1024 * 1024);
+      return upload(sha256, blob, type);
+    };
+    const e = engine(server, { now: () => clock });
+    const info = await e.enable('p1');
+    expect(info).toMatchObject({ phase: 'error', quotaFull: true, pendingUploads: 1 });
+    expect(info.message).toMatch(/^Cloud-Speicher voll \(9 MB von 10 MB belegt\)/);
+    expect(server.blobs.has(first)).toBe(true);
+    expect(server.docs.has('p1')).toBe(false); // no document without its images
+    // The image stays in the project (unlike a refused original)
+    expect((await localDb.listOutbox('p1')).map((o) => o.sha256)).toEqual([second]);
+    expect((await localDb.getSyncState('p1'))!.status).toBe('error');
+
+    full = false;
+    clock += 3600_000; // after the backoff
+    const later = await e.sync('p1');
+    expect(later).toMatchObject({ phase: 'idle', quotaFull: false, remoteRevision: 1 });
+    const remote = server.docs.get('p1')!.document as unknown as BookProject;
+    expect(remote.images.map((i) => i.metadata.sha256)).toEqual([first, second]);
+  });
+
+  it('detaches a project when the cloud data were deleted (push and pull)', async () => {
+    const server = new FakeServer();
+    const detached: string[] = [];
+    await localDb.saveProject(makeProject('p1'));
+    await localDb.saveProject({ ...makeProject('p2'), name: 'Zweites' });
+    const e = engine(server, { onDetached: (id) => detached.push(id) });
+    await e.enable('p1');
+    await e.enable('p2');
+    server.reset(new Date(Date.now() + 1000).toISOString());
+
+    // p1 has a local change → PUT → 409 without document
+    await localDb.saveProject({ ...makeProject('p1'), name: 'Geändert' });
+    const pushed = await e.sync('p1');
+    expect(pushed.phase).toBe('off');
+    expect(pushed.message).toMatch(/nur noch auf diesem Gerät/);
+    // p2 unchanged → GET → 404
+    expect((await e.sync('p2')).phase).toBe('off');
+    expect(detached).toEqual(['p1', 'p2']);
+    expect(server.docs.size).toBe(0); // nothing uploaded again
+    expect(await localDb.getSyncState('p1')).toMatchObject({ enabled: false, remoteRevision: 0, base: null });
+    expect((await loadLocal('p1')).name).toBe('Geändert'); // local copy kept
+
+    // Switching the sync on again uploads it as a new project
+    server.calls = [];
+    expect(await e.enable('p1')).toMatchObject({ phase: 'idle', remoteRevision: 1 });
+    expect(server.calls).toContain('put:p1@0');
+  });
+
+  it('uploads a project again that the server lost without a reset (expired tombstone, new server)', async () => {
+    const server = new FakeServer();
+    await localDb.saveProject(makeProject('p1'));
+    const e = engine(server);
+    await e.enable('p1');
+    await localDb.saveProject({ ...makeProject('p1'), name: 'Neu' });
+    await e.sync('p1');
+    server.docs.clear();
+
+    await localDb.saveProject({ ...makeProject('p1'), name: 'Noch neuer' });
+    server.calls = [];
+    const info = await e.sync('p1');
+    expect(info).toMatchObject({ phase: 'idle', remoteRevision: 1 });
+    expect(server.calls).toEqual(['put:p1@2', 'put:p1@0']);
+    expect((server.docs.get('p1')!.document as { name: string }).name).toBe('Noch neuer');
+  });
+
+  it('a reset before the last sync of this device does not detach', async () => {
+    const server = new FakeServer();
+    server.resetAt = '2020-01-01T00:00:00.000Z';
+    await localDb.saveProject(makeProject('p1'));
+    const e = engine(server);
+    await e.enable('p1');
+    server.docs.clear();
+    const info = await e.sync('p1'); // 404 with an old resetAt: lost, upload again
+    expect(info.phase).not.toBe('off');
+    expect((await e.sync('p1')).remoteRevision).toBe(1);
+    expect(server.docs.has('p1')).toBe(true);
   });
 });

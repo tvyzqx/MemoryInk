@@ -69,7 +69,7 @@ export function SyncStatus() {
       label = info?.pendingUploads ? `${info.pendingUploads} Bild(er) ausstehend` : 'Ausstehend';
       break;
     case 'error':
-      label = info?.needsLogin ? 'Cloud: Anmeldung nötig' : 'Cloud: Fehler';
+      label = info?.needsLogin ? 'Cloud: Anmeldung nötig' : info?.quotaFull ? 'Cloud-Speicher voll' : 'Cloud: Fehler';
       tone = '#c0392b';
       break;
     case 'deleted':

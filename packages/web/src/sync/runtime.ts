@@ -6,6 +6,7 @@ import { create } from 'zustand';
 import { applyMergeConflict, type BookProject, type MergeConflict } from '@memoryink/core';
 import * as localDb from '../store/local-db.js';
 import * as syncApi from '../api/sync.js';
+import * as accountApi from '../api/account.js';
 import { apiFetch, isApiUrl, AuthRequiredError } from '../api/client.js';
 import { sha256Hex } from '../utils/hash.js';
 import { SyncEngine, type SyncInfo } from './engine.js';
@@ -97,6 +98,7 @@ export const syncEngine = new SyncEngine({
     if (open?.id === projectId) replaceProjectFromSync(withObjectUrls(open), { keepHistory: true });
   },
   onLocalRemoved: (projectId) => void onLocalRemoved(projectId),
+  onDetached: (projectId) => void onDetached(projectId),
   onInfo: (projectId, info) => {
     useSyncStore.setState((s) => ({ infos: { ...s.infos, [projectId]: info } }));
   },
@@ -161,6 +163,43 @@ async function onLocalRemoved(projectId: string): Promise<void> {
       notice: `„${name ?? 'Ein Projekt'}“ wurde auf einem anderen Gerät überall gelöscht und auf diesem Gerät entfernt.`,
     };
   });
+}
+
+/** The account's cloud data were deleted on another device: the project stays here, local only */
+async function onDetached(projectId: string): Promise<void> {
+  const app = useAppStore.getState();
+  const name = app.project?.id === projectId ? app.project.name : app.savedProjects.find((p) => p.id === projectId)?.name;
+  await refreshSyncedIds();
+  useSyncStore.setState({
+    notice: `Die Cloud-Daten wurden gelöscht. „${name ?? 'Ein Projekt'}“ ist jetzt nur noch auf diesem Gerät.`,
+  });
+}
+
+/**
+ * „Cloud-Daten löschen“ (stage 6): first the originals of all synced projects are loaded onto
+ * this device (`missingOriginals` reports images that would stay previews), then the server data
+ * are deleted and the sync of every local project is switched off.
+ */
+export async function prepareAccountDataDeletion(): Promise<{ projects: number; missingOriginals: number }> {
+  let projects = 0;
+  let missingOriginals = 0;
+  for (const p of await localDb.listProjects()) {
+    if (!(await isSyncEnabled(p.id))) continue;
+    projects++;
+    missingOriginals += (await syncEngine.downloadOriginals(p.id)).missing;
+  }
+  return { projects, missingOriginals };
+}
+
+export async function deleteAccountCloudData(confirmName: string): Promise<accountApi.DeletedAccountData> {
+  const result = await accountApi.deleteAccountData(confirmName);
+  for (const p of await localDb.listProjects()) {
+    const state = await localDb.getSyncState(p.id);
+    if (state) await syncEngine.detach(p.id);
+  }
+  await refreshSyncedIds();
+  await refreshRemoteProjects({ full: true });
+  return result;
 }
 
 /** „In der Cloud sichern“ for a project */
@@ -291,7 +330,7 @@ export function refreshRemoteProjects(options: { full?: boolean } = {}): Promise
   remoteRefresh = (async () => {
     try {
       const since = options.full ? undefined : (remoteServerTime ?? undefined);
-      const { projects, serverTime } = await syncApi.listRemoteProjects(since);
+      const { projects, serverTime, resetAt } = await syncApi.listRemoteProjects(since);
       if (!since) remoteProjects.clear();
       for (const p of projects) remoteProjects.set(p.id, p);
       remoteServerTime = serverTime;
@@ -299,6 +338,13 @@ export function refreshRemoteProjects(options: { full?: boolean } = {}): Promise
       const local = new Set((await localDb.listProjects()).map((p) => p.id));
       for (const p of projects) {
         if (p.deleted && local.has(p.id)) void syncEngine.checkRemoteDeleted(p.id);
+      }
+      // Cloud data deleted on another device: copies synced before detach on their next run
+      if (resetAt) {
+        for (const id of local) {
+          const state = await localDb.getSyncState(id);
+          if (state?.enabled && (!state.lastSyncAt || state.lastSyncAt < resetAt)) void syncEngine.sync(id);
+        }
       }
       useSyncStore.setState({
         remoteOnly: [...remoteProjects.values()]
