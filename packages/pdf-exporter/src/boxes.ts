@@ -109,3 +109,22 @@ export async function readInfo(pdfBytes: Uint8Array, key: string): Promise<strin
   if (v instanceof PDFString || v instanceof PDFHexString) return v.decodeText();
   return v?.toString();
 }
+
+/** Names of all fonts used on the pages (BaseFont, subset prefix removed) */
+export async function readFontNames(pdfBytes: Uint8Array): Promise<string[]> {
+  const doc = await PDFDocument.load(pdfBytes, { updateMetadata: false });
+  const names = new Set<string>();
+  for (const page of doc.getPages()) {
+    const fonts = page.node.Resources()?.lookupMaybe(PDFName.of('Font'), PDFDict);
+    if (!fonts) continue;
+    for (const [, ref] of fonts.entries()) {
+      const font = doc.context.lookupMaybe(ref, PDFDict);
+      // Type3 fonts (Chromium uses them for some web fonts) carry the name only in the descriptor
+      const base =
+        font?.lookupMaybe(PDFName.of('BaseFont'), PDFName) ??
+        font?.lookupMaybe(PDFName.of('FontDescriptor'), PDFDict)?.lookupMaybe(PDFName.of('FontName'), PDFName);
+      if (base) names.add(base.decodeText().replace(/^\/?[A-Z]{6}\+/, ''));
+    }
+  }
+  return [...names];
+}

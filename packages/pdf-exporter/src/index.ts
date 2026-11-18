@@ -21,6 +21,7 @@ import { ImagePreparer } from './images.js';
 import { layoutContentPage, layoutCover, type LayoutContext, type RenderPage } from './layout.js';
 import { renderDocument } from './html.js';
 import { applyPageBoxes } from './boxes.js';
+import { fontCssForPages } from './fonts.js';
 import {
   convertToCmyk,
   effectivePdfXVersion,
@@ -32,7 +33,7 @@ import {
 export { escapeHtml, renderDocument, renderPage } from './html.js';
 export { layoutContentPage, layoutCover, resolveImagePath } from './layout.js';
 export type { RenderPage, RenderElement } from './layout.js';
-export { applyPageBoxes, readPageBoxes, readInfo } from './boxes.js';
+export { applyPageBoxes, readPageBoxes, readInfo, readFontNames } from './boxes.js';
 export {
   ghostscriptVersion,
   resolveCmykProfile,
@@ -40,6 +41,7 @@ export {
   buildPdfXDefinition,
 } from './ghostscript.js';
 export { ImagePreparer, getOrientedSize } from './images.js';
+export { bundledFontCss, usedBundledFamilies } from './fonts.js';
 
 // ============================================
 // Types
@@ -115,7 +117,7 @@ async function renderPdf(
   workDir: string,
   name: string,
 ): Promise<Uint8Array> {
-  const html = renderDocument(pages, title);
+  const html = renderDocument(pages, title, await fontCssForPages(pages));
   const htmlPath = path.join(workDir, `${name}.html`);
   await fs.writeFile(htmlPath, html, 'utf-8');
 
@@ -400,7 +402,7 @@ export async function generatePreview(
     };
     const rendered = await layoutContentPage(page, 1, ctx);
     const htmlPath = path.join(workDir, 'preview.html');
-    await fs.writeFile(htmlPath, renderDocument([rendered]), 'utf-8');
+    await fs.writeFile(htmlPath, renderDocument([rendered], 'Vorschau', await fontCssForPages([rendered])), 'utf-8');
 
     const browser = await getBrowser();
     const tab = await browser.newPage();
@@ -413,6 +415,7 @@ export async function generatePreview(
         deviceScaleFactor: scale,
       });
       await tab.goto(pathToFileURL(htmlPath).href, { waitUntil: 'load' });
+      await tab.evaluate(() => document.fonts.ready);
       await tab.screenshot({
         path: outputPath as `${string}.png`,
         type: 'png',

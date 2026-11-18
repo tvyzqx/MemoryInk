@@ -1,5 +1,13 @@
 import { useRef, useState, useCallback, useEffect } from 'react';
-import type { SlotDefinition, ProjectImage, ImageSlotContent, TextSlotContent } from '@memoryink/core';
+import {
+  DEFAULT_FONT_FAMILY,
+  MM_PER_PT,
+  sizeToMm,
+  type SlotDefinition,
+  type ProjectImage,
+  type ImageSlotContent,
+  type TextSlotContent,
+} from '@memoryink/core';
 import { useAppStore } from '../store';
 
 interface SlotViewProps {
@@ -13,6 +21,8 @@ interface SlotViewProps {
 
 export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }: SlotViewProps) {
   const { activeSlotId, setActiveSlotId, setSlotZoomPan, setSlotText } = useAppStore();
+  const pageSize = useAppStore((s) => s.project?.size);
+  const pageWidthMm = pageSize ? sizeToMm(pageSize).width : 210;
   const isActive = activeSlotId === slot.id;
   const containerRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
@@ -34,7 +44,15 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }
     fontStyle: textContent?.style?.fontStyle,
     color: textContent?.style?.color ?? slot.textStyle?.color,
     align: textContent?.style?.align ?? slot.textStyle?.align ?? 'center',
+    verticalAlign: textContent?.style?.verticalAlign ?? slot.textStyle?.verticalAlign ?? 'middle',
+    lineHeight: textContent?.style?.lineHeight ?? slot.textStyle?.lineHeight ?? 1.4,
   };
+
+  // Font size is stored in pt (print size). The page preview is a size container,
+  // so 100cqw equals the page width — this keeps text exactly to scale with the PDF.
+  const fontSizeCss = `calc(${textStyle.fontSize} * ${MM_PER_PT} / ${pageWidthMm} * 100cqw)`;
+  const quote = (f: string) => (/^(serif|sans-serif|monospace|cursive)$/.test(f) ? f : `'${f}'`);
+  const fontFamilyCss = `${quote(textStyle.fontFamily || DEFAULT_FONT_FAMILY)}, sans-serif`;
 
   // Stop editing when slot is deactivated
   useEffect(() => {
@@ -163,8 +181,11 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }
         top: `${slot.y}%`,
         width: `${slot.width}%`,
         height: `${slot.height}%`,
-        border: isActive ? '2px solid var(--color-primary, #3b82f6)' : '1px dashed var(--color-border)',
+        // outline instead of border: does not shrink the content area (matches the PDF)
+        outline: isActive ? '2px solid var(--color-primary, #3b82f6)' : '1px dashed var(--color-border)',
+        outlineOffset: isActive ? '-2px' : '-1px',
         overflow: 'hidden',
+        transform: slot.rotation ? `rotate(${slot.rotation}deg)` : undefined,
         cursor: getCursor(),
       }}
       onClick={handleClick}
@@ -220,19 +241,22 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }
           onKeyDown={isEditing ? handleTextKeyDown : undefined}
           style={{
             display: 'flex',
-            alignItems: 'center',
+            alignItems:
+              textStyle.verticalAlign === 'top' ? 'flex-start' : textStyle.verticalAlign === 'bottom' ? 'flex-end' : 'center',
             justifyContent: textStyle.align === 'left' ? 'flex-start' : textStyle.align === 'right' ? 'flex-end' : 'center',
             width: '100%',
             height: '100%',
-            background: 'var(--color-background)',
-            color: textContent ? (textStyle.color ?? 'inherit') : 'var(--color-text-muted)',
-            fontFamily: textStyle.fontFamily,
-            fontSize: textStyle.fontSize,
+            background: textContent?.text ? 'transparent' : 'var(--color-background)',
+            color: textContent ? (textStyle.color ?? '#000000') : 'var(--color-text-muted)',
+            fontFamily: fontFamilyCss,
+            fontSize: textContent?.text || isEditing ? fontSizeCss : undefined,
             fontWeight: textStyle.fontWeight,
             fontStyle: textStyle.fontStyle,
+            lineHeight: textStyle.lineHeight,
             textAlign: textStyle.align as React.CSSProperties['textAlign'],
-            padding: '0.5rem',
+            padding: 0,
             outline: 'none',
+            whiteSpace: 'pre-wrap',
             wordBreak: 'break-word',
             overflowWrap: 'break-word',
           }}

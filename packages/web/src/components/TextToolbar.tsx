@@ -1,4 +1,4 @@
-import type { TextStyle, TextAlign } from '@memoryink/core';
+import { BUNDLED_FONTS, type TextStyle, type TextAlign } from '@memoryink/core';
 import { useAppStore } from '../store';
 
 interface TextToolbarProps {
@@ -8,11 +8,13 @@ interface TextToolbarProps {
   templateStyle?: TextStyle;
 }
 
-const FONT_SIZES = [8, 10, 12, 14, 16, 18, 24, 32, 48];
+/** Font sizes in pt (print size) */
+const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 60, 72];
 
 export function TextToolbar({ pageIndex, slotId, currentStyle, templateStyle }: TextToolbarProps) {
   const { project, setSlotTextStyle } = useAppStore();
-  const fonts = project?.fonts ?? [];
+  // Template fonts first, then all other bundled fonts
+  const fonts = [...new Set([...(project?.fonts ?? []), ...BUNDLED_FONTS.map((f) => f.family)])];
 
   const fontFamily = currentStyle.fontFamily ?? templateStyle?.fontFamily ?? '';
   const fontSize = currentStyle.fontSize ?? templateStyle?.fontSize ?? 12;
@@ -36,7 +38,7 @@ export function TextToolbar({ pageIndex, slotId, currentStyle, templateStyle }: 
         >
           <option value="">Standard</option>
           {fonts.map((f) => (
-            <option key={f} value={f}>{f}</option>
+            <option key={f} value={f} style={{ fontFamily: `'${f}'` }}>{f}</option>
           ))}
         </select>
       )}
@@ -47,8 +49,8 @@ export function TextToolbar({ pageIndex, slotId, currentStyle, templateStyle }: 
         onChange={(e) => update({ fontSize: Number(e.target.value) })}
         title="Schriftgröße"
       >
-        {FONT_SIZES.map((s) => (
-          <option key={s} value={s}>{s}px</option>
+        {[...new Set([...FONT_SIZES, fontSize])].sort((a, b) => a - b).map((s) => (
+          <option key={s} value={s}>{s} pt</option>
         ))}
       </select>
 

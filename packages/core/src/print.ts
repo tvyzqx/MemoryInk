@@ -421,3 +421,36 @@ export interface ExportReport {
   /** No issues of severity 'error' */
   ok: boolean;
 }
+
+// --------------------------------------------
+// Fonts
+// --------------------------------------------
+
+export interface FontDefinition {
+  /** CSS font-family name */
+  family: string;
+  /** @fontsource package name (self-hosted, no Google requests) */
+  package: string;
+  category: 'serif' | 'sans-serif' | 'display' | 'handwriting';
+}
+
+/**
+ * Fonts bundled with MemoryInk. They are loaded by the editor and embedded
+ * into exported PDFs, so text looks identical on screen and in print.
+ * Weights 400/700, normal and italic.
+ */
+export const BUNDLED_FONTS: FontDefinition[] = [
+  { family: 'Playfair Display', package: '@fontsource/playfair-display', category: 'serif' },
+  { family: 'Lato', package: '@fontsource/lato', category: 'sans-serif' },
+  { family: 'Open Sans', package: '@fontsource/open-sans', category: 'sans-serif' },
+  { family: 'Montserrat', package: '@fontsource/montserrat', category: 'sans-serif' },
+  { family: 'Roboto', package: '@fontsource/roboto', category: 'sans-serif' },
+];
+
+export const BUNDLED_FONT_VARIANTS = ['400', '700', '400-italic', '700-italic'] as const;
+
+/** Default text font when a template does not specify one */
+export const DEFAULT_FONT_FAMILY = 'Open Sans';
+
+/** 1 pt in mm */
+export const MM_PER_PT = 25.4 / 72;

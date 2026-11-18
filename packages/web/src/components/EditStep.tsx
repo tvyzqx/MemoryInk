@@ -81,20 +81,31 @@ export function EditStep() {
         </div>
       </div>
 
-      {isTextSlotActive && activeSlotId && (
-        <TextToolbar
-          pageIndex={pageIndex}
-          slotId={activeSlotId}
-          currentStyle={activeTextContent?.style ?? {}}
-          templateStyle={activeSlot?.textStyle}
-        />
-      )}
+      {/* Fixed slot for the toolbar: showing it must not shift the page
+          (otherwise the second click of a double-click misses the slot) */}
+      <div className="text-toolbar-slot">
+        {isTextSlotActive && activeSlotId && (
+          <TextToolbar
+            pageIndex={pageIndex}
+            slotId={activeSlotId}
+            currentStyle={activeTextContent?.style ?? {}}
+            templateStyle={activeSlot?.textStyle}
+          />
+        )}
+      </div>
 
       <div
         className="page-preview"
+        data-testid="page-preview"
         style={{
           position: 'relative',
           background: template.background ?? 'white',
+          // true page proportions; container queries scale text to print size
+          aspectRatio: `${project.size.width} / ${project.size.height}`,
+          containerType: 'inline-size',
+          maxWidth: project.size.height > project.size.width
+            ? `calc(600px * ${project.size.width / project.size.height})`
+            : undefined,
         }}
         onClick={() => setActiveSlotId(null)}
       >

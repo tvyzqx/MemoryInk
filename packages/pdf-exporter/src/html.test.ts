@@ -27,12 +27,30 @@ describe('escaping', () => {
   });
 
   it('sanitises font families', () => {
-    expect(safeFontFamily('Playfair Display, serif')).toBe('"Playfair Display", serif, sans-serif');
-    expect(safeFontFamily('x;}</style><script>')).toBe('sans-serif');
+    expect(safeFontFamily('Playfair Display, serif')).toBe("'Playfair Display', serif, sans-serif");
+    expect(safeFontFamily('x;}</style><script>')).toBe("'Open Sans', sans-serif");
   });
 });
 
 describe('renderPage', () => {
+  it('keeps font families inside the style attribute', () => {
+    const html = renderPage(
+      page({
+        elements: [
+          {
+            kind: 'text',
+            rect: { x: 0, y: 0, width: 10, height: 10 },
+            text: 'x',
+            style: { fontFamily: 'Playfair Display' },
+          },
+        ],
+      }),
+    );
+    const style = html.match(/<div style="([^"]*)"><span/)?.[1] ?? '';
+    expect(style).toContain("font-family:'Playfair Display', sans-serif");
+    expect(style).toContain('font-size:');
+  });
+
   it('renders text escaped and keeps line breaks', () => {
     const html = renderPage(
       page({
@@ -135,5 +153,25 @@ describe('ghostscript helpers', () => {
       profile: { path: '/x.icc', identifier: 'Custom', condition: 'c', isFallback: true },
     });
     expect(def).not.toContain('GTS_PDFXConformance');
+  });
+});
+
+describe('fonts', async () => {
+  const { usedBundledFamilies, bundledFontCss } = await import('./fonts.js');
+
+  it('detects used bundled families (default: Open Sans)', () => {
+    expect([...usedBundledFamilies(['"Playfair Display", serif', undefined, 'Comic Sans'])].sort()).toEqual([
+      'Open Sans',
+      'Playfair Display',
+    ]);
+  });
+
+  it('inlines woff2 files as data URLs', async () => {
+    const css = await bundledFontCss(['Lato']);
+    expect(css).toContain("font-family: 'Lato'");
+    expect(css).toContain('data:font/woff2;base64,');
+    expect(css).not.toContain('./files/');
+    expect(css).toMatch(/font-weight: 700/);
+    expect(css).toMatch(/font-style: italic/);
   });
 });

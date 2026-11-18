@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import sharp from 'sharp';
 import puppeteer from 'puppeteer';
 import type { BookProject, PageTemplate, ProjectImage } from '@memoryink/core';
-import { exportToPdf, closeBrowser, readPageBoxes, readInfo, ghostscriptVersion, PreflightError } from './index.js';
+import { exportToPdf, closeBrowser, readPageBoxes, readInfo, readFontNames, ghostscriptVersion, PreflightError } from './index.js';
 
 // ============================================
 // Real end-to-end export: Chromium + sharp (+ Ghostscript for CMYK)
@@ -32,7 +32,7 @@ const templates = new Map<string, PageTemplate>([
       background: '#f5f0e6',
       slots: [
         { id: 'img', type: 'image', x: 10, y: 10, width: 80, height: 60 },
-        { id: 'text', type: 'text', x: 10, y: 75, width: 80, height: 10, textStyle: { fontSize: 20, align: 'center' } },
+        { id: 'text', type: 'text', x: 10, y: 75, width: 80, height: 10, textStyle: { fontSize: 20, align: 'center', fontFamily: 'Playfair Display' } },
       ],
     },
   ],
@@ -109,7 +109,10 @@ describe.skipIf(!chromeAvailable)('exportToPdf (integration)', () => {
     // images are really embedded (the old exporter produced ~3 KB empty pages)
     expect(content.length).toBeGreaterThan(20_000);
 
-    const cover = await readPageBoxes(await fs.readFile(r.coverPath!));
+    const coverBytes = await fs.readFile(r.coverPath!);
+    // bundled font is embedded (not a system fallback)
+    expect(await readFontNames(coverBytes)).toEqual(expect.arrayContaining([expect.stringMatching(/^PlayfairDisplay/)]));
+    const cover = await readPageBoxes(coverBytes);
     expect(cover[0]!.trim!.width).toBeCloseTo(410, 1);
 
     const report = JSON.parse(await fs.readFile(r.reportPath, 'utf-8'));

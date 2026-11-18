@@ -38,7 +38,7 @@ export default defineConfig({
         categories: ['photo', 'productivity', 'utilities'],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,ico,woff,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,ico,woff2}'],
         navigateFallbackDenylist: [/^\/api/, /^\/uploads/, /^\/exports/],
         runtimeCaching: [
           {

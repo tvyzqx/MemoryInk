@@ -1,5 +1,5 @@
 import { pathToFileURL } from 'node:url';
-import { CROP_MARK_LENGTH_MM, type MmRect, type TextStyle } from '@memoryink/core';
+import { CROP_MARK_LENGTH_MM, DEFAULT_FONT_FAMILY, type MmRect, type TextStyle } from '@memoryink/core';
 import type { RenderElement, RenderPage } from './layout.js';
 
 // ============================================
@@ -31,7 +31,9 @@ export function safeFontFamily(value: string | undefined): string {
     .split(',')
     .map((f) => f.trim().replace(/^['"]|['"]$/g, ''))
     .filter((f) => /^[\w\s-]{1,60}$/.test(f))
-    .map((f) => (['serif', 'sans-serif', 'monospace', 'cursive'].includes(f) ? f : `"${f}"`));
+    // single quotes: the value ends up inside a double-quoted style attribute
+    .map((f) => (['serif', 'sans-serif', 'monospace', 'cursive'].includes(f) ? f : `'${f}'`));
+  if (families.length === 0) families.push(`'${DEFAULT_FONT_FAMILY}'`);
   families.push('sans-serif');
   return [...new Set(families)].join(', ');
 }
@@ -52,9 +54,10 @@ function rectStyle(r: MmRect, rotation?: number): string {
 }
 
 function textCss(style: TextStyle): string {
+  // Default: vertically centred — same as the editor
   const valign =
-    style.verticalAlign === 'bottom' ? 'flex-end' : style.verticalAlign === 'middle' ? 'center' : 'flex-start';
-  const align = style.align === 'center' || style.align === 'right' ? style.align : 'left';
+    style.verticalAlign === 'bottom' ? 'flex-end' : style.verticalAlign === 'top' ? 'flex-start' : 'center';
+  const align = style.align === 'left' || style.align === 'right' ? style.align : 'center';
   const justify = align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start';
   return [
     `font-family:${safeFontFamily(style.fontFamily)}`,
@@ -138,7 +141,7 @@ export function renderPage(page: RenderPage): string {
 /**
  * Build one HTML document. All pages in a document must share the same media size.
  */
-export function renderDocument(pages: RenderPage[], title = 'MemoryInk'): string {
+export function renderDocument(pages: RenderPage[], title = 'MemoryInk', fontCss = ''): string {
   const first = pages[0];
   if (!first) throw new Error('renderDocument: no pages');
   const { mediaWidth, mediaHeight } = first.geometry;
@@ -149,6 +152,7 @@ export function renderDocument(pages: RenderPage[], title = 'MemoryInk'): string
 <meta charset="utf-8">
 <title>${escapeHtml(title)}</title>
 <style>
+${fontCss}
 @page { size: ${n(mediaWidth)}mm ${n(mediaHeight)}mm; margin: 0; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { margin: 0; padding: 0; background: #ffffff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
