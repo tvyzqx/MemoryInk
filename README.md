@@ -393,6 +393,8 @@ Geprüft mit Ghostscript 10.05.1 aus Debian trixie (`10.05.1~dfsg-1+deb13u3`, au
 
 Den Test dazu gibt es in `packages/pdf-exporter/src/ghostscript.test.ts` (und `export.integration.test.ts`). Je nach gefundener Version laufen die X-4-Tests oder die Fallback-Tests. Mit einer anderen Ghostscript-Version testen: `GHOSTSCRIPT_PATH=/pfad/zu/gs pnpm --filter @memoryink/pdf-exporter test`. Das Docker-Image der API (`packages/api/Dockerfile`) basiert auf `node:20-trixie-slim` und bringt damit Ghostscript 10.05 mit.
 
+**Vergleichstest Editor = PDF:** `packages/pdf-exporter/src/render.integration.test.ts` exportiert eine Testseite (Bild mit vier Farbfeldern im Beschnitt, gezoomt/verschoben und mit „contain“, Text, Seitenfarbe), rendert sie mit Ghostscript bei 254 dpi (10 px/mm) und prüft Pixel gegen das Editor-Modell: Kanten der Farbfelder auf ±0,3 mm an der Stelle, die der Editor zeigt (`editorCoverWindow` in core, dieselbe Formel wie die CSS-Transformation im Editor), Bild im Beschnitt, Text nur im Textplatz, zentriert und in der Textfarbe, Seitenfarbe bis zur Beschnittkante, weißer Rand und Schnittmarken außerhalb des Beschnitts — für RGB und CMYK (PDF/X-3). Läuft nur mit Ghostscript (`GHOSTSCRIPT_PATH=… pnpm --filter @memoryink/pdf-exporter test`). Bilder mit `contain` werden wie im Editor im Bildplatz zentriert, nicht im um den Beschnitt erweiterten Rechteck.
+
 **Voraussetzungen:** Chromium (wird von Puppeteer installiert) und für CMYK/PDF/X **Ghostscript ≥ 9.5**. Für verbindliche Fogra39-Farben das Profil `ISOcoated_v2_eci.icc` bereitstellen (siehe [`icc/README.md`](./icc/README.md)). Ohne das Profil wird das generische Ghostscript-Profil verwendet, und der Prüfbericht warnt davor.
 
 ### Export-API

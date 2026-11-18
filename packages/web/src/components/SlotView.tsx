@@ -6,6 +6,7 @@ import {
   DEFAULT_FONT_FAMILY,
   FRONT_COVER_EDGES,
   MM_PER_PT,
+  coverImageTransform,
   dpiLevel,
   minEffectiveDpiForPreset,
   sizeToMm,
@@ -50,6 +51,9 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
   const zoom = imageContent?.zoom ?? 1;
   const panX = imageContent?.panX ?? 0.5;
   const panY = imageContent?.panY ?? 0.5;
+  // Same fit as the export: content override, then template, then cover.
+  // Zoom/pan only apply to cover (the export ignores them for contain/fill).
+  const fit = imageContent?.fit ?? slot.imageFit ?? 'cover';
 
   // Effective print resolution — same computation as the export preflight
   const imgW = image?.metadata.width ?? 0;
@@ -160,7 +164,7 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
 
   // Image zoom/pan handlers
   const handleWheel = useCallback((e: React.WheelEvent) => {
-    if (!image || slot.type !== 'image') return;
+    if (!image || slot.type !== 'image' || fit !== 'cover') return;
     e.preventDefault();
     e.stopPropagation();
 
@@ -172,7 +176,7 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
     } else {
       setSlotZoomPan(pageIndex, slot.id, newZoom, panX, panY);
     }
-  }, [image, slot.type, slot.id, zoom, panX, panY, pageIndex, setSlotZoomPan]);
+  }, [image, slot.type, slot.id, fit, zoom, panX, panY, pageIndex, setSlotZoomPan]);
 
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
     if (slot.type !== 'image' || !isActive || zoom <= 1) return;
@@ -205,9 +209,7 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
     setSlotZoomPan(pageIndex, slot.id, 1, 0.5, 0.5);
   }, [pageIndex, slot.id, setSlotZoomPan]);
 
-  // CSS transform for zoomed/panned image
-  const translateX = (0.5 - panX) * 100 * (zoom - 1) / zoom;
-  const translateY = (0.5 - panY) * 100 * (zoom - 1) / zoom;
+  const t = coverImageTransform(fit === 'cover' ? zoom : 1, panX, panY);
 
   const getCursor = () => {
     if (slot.type === 'text') return isEditing ? 'text' : 'pointer';
@@ -253,8 +255,8 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
           style={{
             width: '100%',
             height: '100%',
-            objectFit: 'cover',
-            transform: `scale(${zoom}) translate(${translateX}%, ${translateY}%)`,
+            objectFit: fit,
+            transform: t.scale > 1 ? `scale(${t.scale}) translate(${t.translateX}%, ${t.translateY}%)` : undefined,
             transformOrigin: 'center center',
             pointerEvents: 'none',
             userSelect: 'none',
@@ -339,7 +341,7 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
         </div>
       )}
 
-      {isActive && slot.type === 'image' && zoom <= 1 && image && (
+      {isActive && slot.type === 'image' && fit === 'cover' && zoom <= 1 && image && (
         <div className="slot-zoom-hint">
           Scrollen zum Zoomen
         </div>

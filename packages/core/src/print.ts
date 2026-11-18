@@ -252,6 +252,58 @@ export function computeCoverCrop(
   return roundCrop({ left, top, width: cropW, height: cropH }, srcWidth, srcHeight);
 }
 
+/**
+ * CSS transform of a cover-fitted image in the editor (`object-fit: cover`, then
+ * `transform: scale(scale) translate(translateX%, translateY%)`, origin centre).
+ * Shows the same source window as `computeCoverCrop` (without bleed extension).
+ */
+export function coverImageTransform(
+  zoom = 1,
+  panX = 0.5,
+  panY = 0.5,
+): { scale: number; translateX: number; translateY: number } {
+  const z = Math.max(1, Number.isFinite(zoom) ? zoom : 1);
+  return {
+    scale: z,
+    // `+ 0` turns -0 into 0
+    translateX: ((0.5 - clamp01(panX)) * 100 * (z - 1)) / z + 0,
+    translateY: ((0.5 - clamp01(panY)) * 100 * (z - 1)) / z + 0,
+  };
+}
+
+/**
+ * Source window the editor shows in a slot of `slotWidth × slotHeight` (any unit):
+ * models the browser — object-fit: cover centres the scaled image in the slot, the
+ * transform of `coverImageTransform` scales around the centre after translating.
+ * Independent of `computeCoverCrop` on purpose (tests compare both).
+ */
+export function editorCoverWindow(
+  srcWidth: number,
+  srcHeight: number,
+  slotWidth: number,
+  slotHeight: number,
+  zoom = 1,
+  panX = 0.5,
+  panY = 0.5,
+): PixelRect {
+  const t = coverImageTransform(zoom, panX, panY);
+  // object-fit: cover → scale factor (slot units per source pixel), image centred
+  const s = Math.max(slotWidth / srcWidth, slotHeight / srcHeight);
+  const offX = (srcWidth * s - slotWidth) / 2;
+  const offY = (srcHeight * s - slotHeight) / 2;
+  // visible part of the element box: centre moved by -translate, size / scale
+  const w = slotWidth / t.scale;
+  const h = slotHeight / t.scale;
+  const cx = slotWidth / 2 - (t.translateX / 100) * slotWidth;
+  const cy = slotHeight / 2 - (t.translateY / 100) * slotHeight;
+  return {
+    left: (offX + cx - w / 2) / s,
+    top: (offY + cy - h / 2) / s,
+    width: w / s,
+    height: h / s,
+  };
+}
+
 function roundCrop(c: PixelRect, srcW: number, srcH: number): PixelRect {
   const left = Math.max(0, Math.floor(c.left));
   const top = Math.max(0, Math.floor(c.top));
@@ -340,16 +392,26 @@ export interface SlotDpiInput {
   panY?: number;
 }
 
+/**
+ * Rectangle an image is printed in: `cover`/`fill` run into the bleed, `contain` never fills
+ * the slot and stays in the design rect (like the editor — centring it in the extended rect
+ * would shift and enlarge it).
+ */
+export function imagePrintRect(placement: SlotPlacement, fit: ImageFit): MmRect {
+  return fit === 'contain' ? placement.designRect : placement.printRect;
+}
+
 /** Effective resolution of an image in a slot of a page, exactly as the export computes it */
 export function slotEffectiveDpi(input: SlotDpiInput): number {
   const area: MmRect = { x: 0, y: 0, width: input.pageWidthMm, height: input.pageHeightMm };
   const placement = placeSlot({ ...input.slot, type: 'image' }, area, input.bleed, input.outerEdges);
+  const fit = input.fit ?? input.slot.imageFit ?? 'cover';
   return imageDpiInRect(
     input.imageWidth,
     input.imageHeight,
-    input.fit ?? input.slot.imageFit ?? 'cover',
+    fit,
     placement.designRect,
-    placement.printRect,
+    imagePrintRect(placement, fit),
     input.zoom,
     input.panX,
     input.panY,

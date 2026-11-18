@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import sharp from 'sharp';
 import puppeteer from 'puppeteer';
 import type { BookProject, PageTemplate, ProjectImage } from '@memoryink/core';
+import { GS_BINARY } from './ghostscript.js';
 import { exportToPdf, closeBrowser, readPageBoxes, readInfo, readFontNames, ghostscriptVersion, PreflightError, supportsPdfXLevels } from './index.js';
 
 // ============================================
@@ -121,7 +122,7 @@ describe.skipIf(!chromeAvailable)('exportToPdf (integration)', () => {
     const { execFileSync } = await import('node:child_process');
     if (gsAvailable) {
       const png = path.join(dir, 'cover.png');
-      execFileSync('gs', ['-q', '-dNOPAUSE', '-dBATCH', '-sDEVICE=png16m', '-r10', '-dUseTrimBox', `-sOutputFile=${png}`, r.coverPath!]);
+      execFileSync(GS_BINARY, ['-q', '-dNOPAUSE', '-dBATCH', '-sDEVICE=png16m', '-r10', '-dUseTrimBox', `-sOutputFile=${png}`, r.coverPath!]);
       const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
       const px = (fx: number, fy: number) => {
         const i = (Math.floor(fy * info.height) * info.width + Math.floor(fx * info.width)) * info.channels;
@@ -170,7 +171,7 @@ describe.skipIf(!chromeAvailable)('exportToPdf (integration)', () => {
       // first spread: left half blank (white), right half = page 1 (red photo)
       const { execFileSync } = await import('node:child_process');
       const png = path.join(dir, 'spread1.png');
-      execFileSync('gs', ['-q', '-dNOPAUSE', '-dBATCH', '-sDEVICE=png16m', '-r10', '-dFirstPage=1', '-dLastPage=1', '-dUseTrimBox', `-sOutputFile=${png}`, r.contentPath!]);
+      execFileSync(GS_BINARY, ['-q', '-dNOPAUSE', '-dBATCH', '-sDEVICE=png16m', '-r10', '-dFirstPage=1', '-dLastPage=1', '-dUseTrimBox', `-sOutputFile=${png}`, r.contentPath!]);
       const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
       const px = (fx: number, fy: number) => {
         const i = (Math.floor(fy * info.height) * info.width + Math.floor(fx * info.width)) * info.channels;

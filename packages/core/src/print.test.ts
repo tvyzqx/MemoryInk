@@ -3,6 +3,8 @@ import {
   computePageGeometry,
   computeCoverGeometry,
   computeCoverCrop,
+  coverImageTransform,
+  editorCoverWindow,
   placeSlot,
   checkPageCount,
   sanitizeFilename,
@@ -279,5 +281,32 @@ describe('minEffectiveDpiForPreset', () => {
   it('feeds dpiLevel: 220 dpi is fine without preset but a warning for the professional preset', () => {
     expect(dpiLevel(220, minEffectiveDpiForPreset())).toBe('ok');
     expect(dpiLevel(220, minEffectiveDpiForPreset('druckerei-professional'))).toBe('warning');
+  });
+});
+
+describe('editor cover window = export crop', () => {
+  const cases: [number, number, number, number, number, number, number][] = [
+    // srcW, srcH, slotW, slotH, zoom, panX, panY
+    [3000, 2000, 100, 100, 1, 0.5, 0.5],
+    [3000, 2000, 100, 100, 2, 0, 1],
+    [2000, 3000, 160, 90, 1.7, 0.25, 0.8],
+    [1600, 800, 80, 80, 2, 0.25, 0.75],
+    [4032, 3024, 200, 80, 3.2, 1, 0.1],
+  ];
+  it.each(cases)('%i×%i in %i×%i mm, zoom %f, pan %f/%f', (sw, sh, w, h, z, px, py) => {
+    const rect = { x: 0, y: 0, width: w, height: h };
+    const exp = computeCoverCrop(sw, sh, rect, rect, z, px, py);
+    const ed = editorCoverWindow(sw, sh, w, h, z, px, py);
+    // export rounds to whole pixels
+    expect(Math.abs(ed.left - exp.left)).toBeLessThanOrEqual(1);
+    expect(Math.abs(ed.top - exp.top)).toBeLessThanOrEqual(1);
+    expect(Math.abs(ed.width - exp.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(ed.height - exp.height)).toBeLessThanOrEqual(1);
+  });
+
+  it('no translation without zoom, pan clamped', () => {
+    expect(coverImageTransform(1, 0, 1)).toEqual({ scale: 1, translateX: 0, translateY: 0 });
+    expect(coverImageTransform(2, -3, 7)).toEqual({ scale: 2, translateX: 25, translateY: -25 });
+    expect(coverImageTransform(0.5).scale).toBe(1);
   });
 });

@@ -16,6 +16,7 @@ import {
   type TextStyle,
   CRITICAL_DPI,
   insideSafeArea,
+  imagePrintRect,
 } from '@memoryink/core';
 import type { ImagePreparer } from './images.js';
 
@@ -122,12 +123,14 @@ async function layoutSlots(
         continue;
       }
 
+      const fit = ic.fit ?? slot.imageFit ?? 'cover';
+      const printRect = imagePrintRect(placement, fit);
       try {
         const prepared = await ctx.preparer.prepare({
           sourcePath,
           designRect: placement.designRect,
-          printRect: placement.printRect,
-          fit: ic.fit ?? slot.imageFit ?? 'cover',
+          printRect,
+          fit,
           zoom: ic.zoom,
           panX: ic.panX,
           panY: ic.panY,
@@ -148,7 +151,7 @@ async function layoutSlots(
 
         elements.push({
           kind: 'image',
-          rect: placement.printRect,
+          rect: printRect,
           src: prepared.path,
           objectFit: prepared.objectFit,
           rotation: slot.rotation,
