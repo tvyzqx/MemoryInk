@@ -2,6 +2,7 @@ import { buildApp } from './app.js';
 import { AuthConfigError, parseAuthConfig } from './auth/config.js';
 import { closeDb } from './db/schema.js';
 import { closeBrowser } from '@memoryink/pdf-exporter';
+import { OpsConfigError, parseOpsConfig } from './services/ops-config.js';
 
 const HOST = process.env.HOST || '0.0.0.0';
 const PORT = parseInt(process.env.PORT || '3001', 10);
@@ -11,6 +12,16 @@ try {
   auth = parseAuthConfig();
 } catch (err) {
   if (err instanceof AuthConfigError) {
+    console.error(`Konfigurationsfehler: ${err.message}`);
+    process.exit(1);
+  }
+  throw err;
+}
+
+try {
+  parseOpsConfig();
+} catch (err) {
+  if (err instanceof OpsConfigError) {
     console.error(`Konfigurationsfehler: ${err.message}`);
     process.exit(1);
   }

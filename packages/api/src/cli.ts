@@ -2,28 +2,98 @@
 /**
  * MemoryInk admin CLI
  *
- *   node packages/api/dist/cli.js user add <name>     create a user and print the access token once
- *   node packages/api/dist/cli.js user list           list users
- *   node packages/api/dist/cli.js user revoke <name>  revoke token and sessions of a user
+ *   memoryink user add <name>                       create a user and print the access token once
+ *   memoryink user list                             list users with storage and last activity
+ *   memoryink user revoke <name>                    revoke token and sessions of a user
+ *   memoryink user quota <name> <size|default|unlimited>
+ *   memoryink user export <name> <file.zip>         all data of a user as ZIP
+ *   memoryink user delete <name> --yes              delete the user with all data
+ *   memoryink gc [--dry-run]                        cleanup job (section 18)
+ *   memoryink stats                                 key figures
  *
- * Uses the same database as the API (DATA_DIR, default ./data).
+ * Uses the same database and directories as the API (DATA_DIR, BLOB_DIR, PREVIEW_DIR).
  */
-import { closeDb } from './db/schema.js';
+import * as fs from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { closeDb, db } from './db/schema.js';
 import * as users from './services/user-service.js';
+import * as account from './services/account-service.js';
 import { destroyUserSessions } from './plugins/session.js';
+import { FsBlobStore } from './storage/blob-store.js';
+import { blobDir, previewDir } from './storage/paths.js';
+import { formatSize, parseOpsConfig, parseSize } from './services/ops-config.js';
+import { describeGcReport, lastGcReport, previewCacheSize, runGc } from './services/gc.js';
 
 const USAGE = `Verwendung:
-  memoryink user add <name>      Nutzer anlegen, Token wird einmal ausgegeben
-  memoryink user list            Nutzer auflisten
-  memoryink user revoke <name>   Token und Sitzungen eines Nutzers widerrufen
+  memoryink user add <name>          Nutzer anlegen, Token wird einmal ausgegeben
+  memoryink user list                Nutzer mit Speicher und letzter Aktivität
+  memoryink user revoke <name>       Token und Sitzungen eines Nutzers widerrufen
+  memoryink user quota <name> [<Größe|default|unlimited>]
+                                     Kontingent zeigen/setzen (z. B. 20G; default = QUOTA_BYTES)
+  memoryink user export <name> <datei.zip>
+                                     Alle Daten des Nutzers als ZIP (Projekte und Originale)
+  memoryink user delete <name> --yes Nutzer mit allen Projekten und Bildern löschen
+  memoryink gc [--dry-run]           Aufräumen (Bilder ohne Projekt, alte Tombstones, Vorschau-Cache)
+  memoryink stats                    Kennzahlen
 
-Die Datenbank liegt in DATA_DIR (Default ./data).`;
+Datenbank und Speicher: DATA_DIR (Default ./data), BLOB_DIR, PREVIEW_DIR.`;
 
-export function runCli(argv: string[], out: (s: string) => void = console.log, err: (s: string) => void = console.error): number {
-  const [group, command, name] = argv;
+type Out = (s: string) => void;
+
+function storeDeps() {
+  return { blobStore: new FsBlobStore(blobDir()), previewDir: previewDir() };
+}
+
+function quotaText(quota: number | null): string {
+  return quota === null ? 'unbegrenzt' : formatSize(quota);
+}
+
+function requireUser(name: string | undefined, err: Out, usage: string): users.User | null {
+  if (!name) {
+    err(`Name fehlt: ${usage}`);
+    return null;
+  }
+  const user = users.getUserByName(name);
+  if (!user) err(`Kein Nutzer "${name}".`);
+  return user;
+}
+
+export async function runCli(argv: string[], out: Out = console.log, err: Out = console.error): Promise<number> {
+  const flags = new Set(argv.filter((a) => a.startsWith('--')));
+  const [group, command, name, ...rest] = argv.filter((a) => !a.startsWith('--'));
+
+  if (group === 'gc') {
+    const ops = parseOpsConfig();
+    const report = await runGc({
+      ...storeDeps(),
+      blobGraceMs: ops.blobGraceMs,
+      tombstoneTtlMs: ops.tombstoneTtlMs,
+      previewCacheMaxBytes: ops.previewCacheMaxBytes,
+      dryRun: flags.has('--dry-run'),
+      log: err,
+    });
+    out(describeGcReport(report));
+    return 0;
+  }
+
+  if (group === 'stats') {
+    const ops = parseOpsConfig();
+    const count = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
+    const blobBytes = count('SELECT COALESCE(SUM(size), 0) AS n FROM blobs');
+    const cache = await previewCacheSize(previewDir());
+    const gc = lastGcReport();
+    out(`Nutzer:            ${count('SELECT COUNT(*) AS n FROM users WHERE revoked_at IS NULL')} aktiv, ${count('SELECT COUNT(*) AS n FROM users WHERE revoked_at IS NOT NULL')} widerrufen`);
+    out(`Projekte (Cloud):  ${count('SELECT COUNT(*) AS n FROM projects WHERE revision > 0 AND deleted_at IS NULL')} aktiv, ${count('SELECT COUNT(*) AS n FROM projects WHERE deleted_at IS NOT NULL')} gelöscht (Tombstones)`);
+    out(`Originale:         ${count('SELECT COUNT(DISTINCT sha256) AS n FROM blobs')} Dateien, ${formatSize(blobBytes)} über alle Konten`);
+    out(`Vorschau-Cache:    ${cache.files} Dateien, ${formatSize(cache.bytes)}${ops.previewCacheMaxBytes > 0 ? ` (Limit ${formatSize(ops.previewCacheMaxBytes)})` : ''}`);
+    out(`Kontingent:        ${quotaText(ops.defaultQuotaBytes)} (Default)`);
+    out(`Letztes Aufräumen: ${gc ? `${gc.startedAt.replace('T', ' ').slice(0, 16)} UTC, ${formatSize(gc.blobBytes + gc.previewBytes)} frei` : 'noch nie'}`);
+    return 0;
+  }
+
   if (group !== 'user' || !command) {
     err(USAGE);
-    return group === undefined || group === 'help' || group === '--help' ? 0 : 2;
+    return group === undefined || group === 'help' || flags.has('--help') ? 0 : 2;
   }
 
   switch (command) {
@@ -52,12 +122,16 @@ export function runCli(argv: string[], out: (s: string) => void = console.log, e
         out('Keine Nutzer angelegt.');
         return 0;
       }
+      const defaultQuota = parseOpsConfig().defaultQuotaBytes;
       const width = Math.max(4, ...list.map((u) => u.name.length));
-      out(`${'Name'.padEnd(width)}  Status      Anmeldung  Angelegt`);
+      out(`${'Name'.padEnd(width)}  Status      Anmeldung  Angelegt    Speicher               Letzte Aktivität`);
       for (const u of list) {
         const status = u.revokedAt ? 'widerrufen' : 'aktiv';
         const kind = u.hasToken ? 'Token' : u.revokedAt ? '–' : 'Proxy';
-        out(`${u.name.padEnd(width)}  ${status.padEnd(10)}  ${kind.padEnd(9)}  ${u.createdAt.slice(0, 10)}`);
+        const storage = account.storageInfo(u.id, defaultQuota);
+        const used = `${formatSize(storage.usedBytes)} / ${quotaText(storage.quotaBytes)}`;
+        const last = account.lastActivity(u.id)?.slice(0, 10) ?? '–';
+        out(`${u.name.padEnd(width)}  ${status.padEnd(10)}  ${kind.padEnd(9)}  ${u.createdAt.slice(0, 10)}  ${used.padEnd(21)}  ${last}`);
       }
       return 0;
     }
@@ -75,6 +149,74 @@ export function runCli(argv: string[], out: (s: string) => void = console.log, e
       out(`Nutzer "${name}" widerrufen (${sessions} Sitzung(en) beendet). Die Projekte bleiben erhalten.`);
       return 0;
     }
+    case 'quota': {
+      const user = requireUser(name, err, 'user quota <name> [<Größe|default|unlimited>]');
+      if (!user) return name ? 1 : 2;
+      const value = rest[0];
+      const defaultQuota = parseOpsConfig().defaultQuotaBytes;
+      if (!value) {
+        const setting = account.quotaSetting(user.id);
+        out(
+          `Kontingent von "${user.name}": ${quotaText(account.effectiveQuota(user.id, defaultQuota))}${setting === null ? ' (Default)' : ''}, belegt ${formatSize(account.usedBytes(user.id))}.`,
+        );
+        return 0;
+      }
+      let parsed: number | 'default' | 'unlimited';
+      if (value === 'default' || value === 'unlimited') parsed = value;
+      else {
+        const bytes = parseSize(value);
+        if (bytes === null || bytes <= 0) {
+          err(`Ungültige Größe "${value}" (z. B. 20G, 500M, default, unlimited).`);
+          return 2;
+        }
+        parsed = bytes;
+      }
+      account.setQuota(user.id, parsed);
+      out(`Kontingent von "${user.name}": ${quotaText(account.effectiveQuota(user.id, defaultQuota))}${parsed === 'default' ? ' (Default)' : ''}.`);
+      return 0;
+    }
+    case 'export': {
+      const user = requireUser(name, err, 'user export <name> <datei.zip>');
+      if (!user) return name ? 1 : 2;
+      const file = rest[0];
+      if (!file) {
+        err('Zieldatei fehlt: user export <name> <datei.zip>');
+        return 2;
+      }
+      if (fs.existsSync(file)) {
+        err(`"${file}" existiert bereits.`);
+        return 1;
+      }
+      try {
+        await pipeline(
+          account.accountZip(user.id, storeDeps().blobStore, parseOpsConfig().defaultQuotaBytes),
+          fs.createWriteStream(file, { flags: 'wx' }),
+        );
+      } catch (e) {
+        fs.rmSync(file, { force: true });
+        err(`Export fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`);
+        return 1;
+      }
+      out(`Daten von "${user.name}" exportiert: ${file} (${formatSize(fs.statSync(file).size)}).`);
+      return 0;
+    }
+    case 'delete': {
+      const user = requireUser(name, err, 'user delete <name> --yes');
+      if (!user) return name ? 1 : 2;
+      if (!flags.has('--yes')) {
+        const storage = account.storageInfo(user.id, null);
+        err(
+          `Löscht "${user.name}" mit ${storage.projects} Projekt(en) und ${storage.blobs} Bild(ern) (${formatSize(storage.usedBytes)}) endgültig.\n` +
+            `Zur Bestätigung erneut mit --yes aufrufen (vorher ggf. "user export ${user.name} <datei.zip>").`,
+        );
+        return 1;
+      }
+      const result = await account.deleteUserCompletely(user.id, storeDeps());
+      out(
+        `Nutzer "${user.name}" gelöscht: ${result.projects} Projekt(e), ${result.blobs} Bild(er), ${formatSize(result.blobBytes)} Dateien freigegeben.`,
+      );
+      return 0;
+    }
     default:
       err(USAGE);
       return 2;
@@ -84,7 +226,10 @@ export function runCli(argv: string[], out: (s: string) => void = console.log, e
 // Run when executed directly (not when imported by the tests)
 const isMain = import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('/cli.js');
 if (isMain) {
-  const code = runCli(process.argv.slice(2));
+  const code = await runCli(process.argv.slice(2)).catch((e: unknown) => {
+    console.error(e instanceof Error ? e.message : String(e));
+    return 1;
+  });
   closeDb();
   process.exit(code);
 }

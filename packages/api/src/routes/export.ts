@@ -83,6 +83,11 @@ export function sanitizeSettings(input: unknown): Partial<ExportSettings> {
 let running = 0;
 const waiting: (() => void)[] = [];
 
+/** Exports rendering right now and waiting for a slot (for /metrics) */
+export function exportLoad(): { running: number; waiting: number } {
+  return { running, waiting: waiting.length };
+}
+
 async function withExportSlot<T>(fn: () => Promise<T>): Promise<T> {
   if (running >= MAX_CONCURRENT_EXPORTS) {
     await new Promise<void>((resolve) => waiting.push(resolve));

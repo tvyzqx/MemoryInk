@@ -10,6 +10,8 @@ import { SHA256_HEX, type BlobStore } from '../storage/blob-store.js';
 import * as blobs from '../services/blob-service.js';
 import * as documents from '../services/document-service.js';
 import { previewWidth, UnsupportedImageError, type ImageDerivatives } from '../services/image-derivatives.js';
+import * as account from '../services/account-service.js';
+import { BlobLocks } from '../storage/blob-locks.js';
 
 // ============================================
 // Sync API — stage 2: content-addressed image blobs
@@ -24,6 +26,12 @@ export interface SyncRoutesOptions {
   maxDocumentBytes?: number;
   /** Previews and HEIC conversion (stage 5) */
   derivatives: ImageDerivatives;
+  /** Shared with the cleanup job (stage 6) */
+  locks?: BlobLocks;
+  /** Default quota per account in bytes (null: unlimited) */
+  defaultQuotaBytes?: number | null;
+  /** Counter for /metrics */
+  counters?: { quotaExceeded: number };
 }
 
 /** Parse `If-Match` / `If-None-Match` with a single revision ("3", W/"3" or 3) */
@@ -109,12 +117,27 @@ async function inspectImage(file: string, mimeType: string): Promise<{ width: nu
 }
 
 function sendError(reply: FastifyReply, err: HttpError) {
-  return reply.status(err.statusCode).send({ error: err.error, message: err.message });
+  const extra = (err as HttpError & { extra?: Record<string, unknown> }).extra;
+  return reply.status(err.statusCode).send({ error: err.error, message: err.message, ...extra });
 }
 
 export async function syncRoutes(fastify: FastifyInstance, opts: SyncRoutesOptions) {
   const { blobStore, maxBlobBytes, derivatives } = opts;
   const maxDocumentBytes = opts.maxDocumentBytes ?? 2 * 1024 * 1024;
+  const locks = opts.locks ?? new BlobLocks();
+  const defaultQuota = opts.defaultQuotaBytes ?? null;
+
+  /** 507 when the blob would exceed the quota (only counts blobs new for the user) */
+  const quotaError = (userId: string, sha256: string, size: number): HttpError | null => {
+    if (blobs.getBlob(userId, sha256)) return null;
+    const check = account.checkQuota(userId, size, defaultQuota);
+    if (check.ok) return null;
+    if (opts.counters) opts.counters.quotaExceeded++;
+    return Object.assign(
+      new HttpError(507, 'quota_exceeded', `Der Cloud-Speicher ist voll (${check.usedBytes} von ${check.quotaBytes} Bytes belegt).`),
+      { extra: { usedBytes: check.usedBytes, quotaBytes: check.quotaBytes } },
+    );
+  };
 
   // ============================================
   // Project documents (stage 3)
@@ -129,7 +152,7 @@ export async function syncRoutes(fastify: FastifyInstance, opts: SyncRoutesOptio
     }
     const serverTime = new Date().toISOString();
     const iso = since === undefined ? undefined : new Date(since).toISOString();
-    return { projects: documents.listDocuments(user.id, iso), serverTime };
+    return { projects: documents.listDocuments(user.id, iso), serverTime, resetAt: account.dataResetAt(user.id) };
   });
 
   // GET /sync/projects/:id — current document with its revision as ETag
@@ -138,7 +161,9 @@ export async function syncRoutes(fastify: FastifyInstance, opts: SyncRoutesOptio
     const result = documents.CLIENT_ID.test(request.params.id)
       ? documents.getDocument(user.id, request.params.id)
       : ({ kind: 'not_found' } as const);
-    if (result.kind === 'not_found') return reply.status(404).send({ error: 'Project not found' });
+    if (result.kind === 'not_found') {
+      return reply.status(404).send({ error: 'Project not found', resetAt: account.dataResetAt(user.id) });
+    }
     if (result.kind === 'deleted') {
       return reply.status(410).send({ error: 'Gone', deleted: true, revision: result.revision });
     }
@@ -216,6 +241,7 @@ export async function syncRoutes(fastify: FastifyInstance, opts: SyncRoutesOptio
             deleted: result.deleted,
             document: result.current?.document ?? null,
             updatedAt: result.current?.updatedAt ?? null,
+            resetAt: account.dataResetAt(user.id),
           });
         case 'missing_blobs':
           return reply.status(422).send({
@@ -295,6 +321,13 @@ export async function syncRoutes(fastify: FastifyInstance, opts: SyncRoutesOptio
         request.raw.resume(); // discard the body
         return sendError(reply, new HttpError(413, 'Payload Too Large', `Höchstens ${maxBlobBytes} Bytes pro Bild.`));
       }
+      if (Number.isFinite(declared) && declared > 0) {
+        const quota = quotaError(user.id, sha256, declared);
+        if (quota) {
+          request.raw.resume();
+          return sendError(reply, quota);
+        }
+      }
 
       // Stream into a temp file, hashing and counting on the way
       const temp = await blobStore.tempPath();
@@ -329,9 +362,14 @@ export async function syncRoutes(fastify: FastifyInstance, opts: SyncRoutesOptio
           throw new HttpError(422, 'Hash Mismatch', `SHA-256 des Inhalts ist ${actual}, erwartet ${sha256}.`);
         }
 
+        const quota = quotaError(user.id, sha256, size);
+        if (quota) throw quota;
         const { width, height } = await inspectImage(temp, mimeType);
-        await blobStore.put(sha256, temp);
-        const created = blobs.addBlob({ ownerId: user.id, sha256, size, mimeType, width, height });
+        // Same lock as the cleanup job: the file must not be removed between put and the owner row
+        const created = await locks.with(sha256, async () => {
+          await blobStore.put(sha256, temp);
+          return blobs.addBlob({ ownerId: user.id, sha256, size, mimeType, width, height });
+        });
         const record = blobs.getBlob(user.id, sha256)!;
         return reply.status(created ? 201 : 200).send({
           sha256,

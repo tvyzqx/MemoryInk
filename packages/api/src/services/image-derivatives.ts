@@ -153,12 +153,22 @@ export interface ImageDerivativesOptions {
   heicConverter: HeicConverter | null;
 }
 
+/** Mark a cache file as used now (mtime, for the size limit of the cache); errors are irrelevant */
+function touch(file: string): void {
+  const now = new Date();
+  fsp.utimes(file, now, now).catch(() => {});
+}
+
 export class ImageDerivatives {
   private readonly inFlight = new Map<string, Promise<string>>();
   private readonly cacheDir: string;
 
   constructor(private readonly opts: ImageDerivativesOptions) {
     this.cacheDir = path.resolve(opts.cacheDir);
+  }
+
+  get cacheDirectory(): string {
+    return this.cacheDir;
   }
 
   get heicConverterName(): string | null {
@@ -199,7 +209,10 @@ export class ImageDerivatives {
     if (!HEIC_MIME.has(mimeType)) return original;
 
     const converted = this.cachePath(sha256, '.full.jpg');
-    if (fs.existsSync(converted)) return converted;
+    if (fs.existsSync(converted)) {
+      touch(converted);
+      return converted;
+    }
     try {
       // HEIF that sharp decodes (AV1-coded); metadata() alone also succeeds for HEVC, so decode
       await sharp(original).resize(1, 1).raw().toBuffer();
@@ -223,7 +236,10 @@ export class ImageDerivatives {
   /** Path of a cached preview (WebP, longest side ≤ width, no metadata), created on demand */
   async preview(sha256: string, mimeType: string, width: number): Promise<string | null> {
     const target = this.cachePath(sha256, `-w${width}.webp`);
-    if (fs.existsSync(target)) return target;
+    if (fs.existsSync(target)) {
+      touch(target); // the cleanup job removes the least recently used first
+      return target;
+    }
     const source = await this.decodablePath(sha256, mimeType);
     if (!source) return null;
     return this.produce(target, async (temp) => {

@@ -137,6 +137,32 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_projects_owner_updated ON projects(owner_id, updated_at);
 `);
 
+// ============================================
+// Operations (stage 6): quota, account reset, server meta
+// ============================================
+// quota_bytes: NULL = default (QUOTA_BYTES), -1 = unlimited.
+// data_reset_at: time of the last „Cloud-Daten löschen“ (other devices detach their copies).
+
+addColumnIfMissing('users', 'quota_bytes', 'INTEGER');
+addColumnIfMissing('users', 'data_reset_at', 'TEXT');
+db.exec(`
+  CREATE TABLE IF NOT EXISTS server_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_projects_deleted ON projects(deleted_at) WHERE deleted_at IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_blobs_owner_created ON blobs(owner_id, created_at);
+`);
+
+export function getMeta(key: string): string | null {
+  const row = db.prepare('SELECT value FROM server_meta WHERE key = ?').get(key) as { value: string } | undefined;
+  return row?.value ?? null;
+}
+
+export function setMeta(key: string, value: string): void {
+  db.prepare('INSERT INTO server_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
+    key,
+    value,
+  );
+}
+
 export function closeDb() {
   db.close();
 }

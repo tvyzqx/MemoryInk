@@ -34,6 +34,9 @@ const PUBLIC_ROUTES = new Set([
   'GET /',
   'HEAD /',
   'GET /export/presets',
+  // Own check: METRICS_TOKEN or loopback (routes/ops.ts)
+  'GET /metrics',
+  'HEAD /metrics',
   'HEAD /export/presets',
   'GET /session',
   'POST /session',
