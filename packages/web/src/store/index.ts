@@ -129,6 +129,8 @@ export interface AppState {
   // Images
   addImages: (images: ProjectImage[]) => void;
   addImagesWithFiles: (files: File[]) => Promise<void>;
+  /** Progress of a running file import (null when idle) */
+  importProgress: { done: number; total: number } | null;
   removeImage: (imageId: string) => void;
 
   // Sorting
@@ -294,49 +296,72 @@ export const useAppStore = create<AppState>()(
         };
       }),
 
+    importProgress: null,
+
     addImagesWithFiles: async (files: File[]) => {
       const state = get();
       if (!state.project) return;
+      const projectId = state.project.id;
+
+      // Progress is cumulative, so parallel drops add up correctly
+      set((st) => ({
+        importProgress: {
+          done: st.importProgress?.done ?? 0,
+          total: (st.importProgress?.total ?? 0) + files.length,
+        },
+      }));
 
       const newImages: ProjectImage[] = [];
+      try {
+        for (const file of files) {
+          const id = generateId();
+          const dims = await getImageDimensions(file);
 
-      for (const file of files) {
-        const id = generateId();
-        const dims = await getImageDimensions(file);
-
-        // Store blob in IndexedDB
-        const storedImage: StoredImage = {
-          id,
-          projectId: state.project.id,
-          blob: file,
-          filename: file.name,
-          mimeType: file.type,
-          width: dims.width,
-          height: dims.height,
-        };
-        await saveImageBlob(storedImage);
-
-        // Create object URL for display
-        const objectUrl = URL.createObjectURL(file);
-        setObjectUrl(id, objectUrl);
-
-        newImages.push({
-          id,
-          metadata: {
+          // Store blob in IndexedDB
+          const storedImage: StoredImage = {
+            id,
+            projectId,
+            blob: file,
             filename: file.name,
-            path: objectUrl,
+            mimeType: file.type,
             width: dims.width,
             height: dims.height,
-            fileSize: file.size,
-            mimeType: file.type,
-            exif: { dateTaken: new Date(file.lastModified) },
-          },
-          used: false,
+          };
+          await saveImageBlob(storedImage);
+
+          // Create object URL for display
+          const objectUrl = URL.createObjectURL(file);
+          setObjectUrl(id, objectUrl);
+
+          newImages.push({
+            id,
+            metadata: {
+              filename: file.name,
+              path: objectUrl,
+              width: dims.width,
+              height: dims.height,
+              fileSize: file.size,
+              mimeType: file.type,
+              exif: { dateTaken: new Date(file.lastModified) },
+            },
+            used: false,
+          });
+
+          set((st) =>
+            st.importProgress ? { importProgress: { ...st.importProgress, done: st.importProgress.done + 1 } } : {},
+          );
+        }
+      } finally {
+        get().addImages(newImages);
+        set((st) => {
+          if (!st.importProgress) return {};
+          // count failed files as processed
+          const done = st.importProgress.done + (files.length - newImages.length);
+          return done >= st.importProgress.total
+            ? { importProgress: null }
+            : { importProgress: { ...st.importProgress, done } };
         });
       }
-
-      // Add to store
-      state.addImages(newImages);
     },
 
     removeImage: (imageId) => {

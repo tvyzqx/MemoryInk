@@ -28,6 +28,9 @@ services:
     build:
       context: .
       dockerfile: packages/web/Dockerfile
+      args:
+        # Adresse der API aus Sicht des Browsers
+        VITE_API_URL: ${MEMORYINK_API_URL:-http://localhost:3001}
     ports:
       - "3000:80"
     depends_on:

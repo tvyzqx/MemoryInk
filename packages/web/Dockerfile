@@ -8,14 +8,23 @@ WORKDIR /app
 COPY pnpm-workspace.yaml pnpm-lock.yaml package.json tsconfig.base.json ./
 
 COPY packages/core/package.json ./packages/core/
+COPY packages/layout-engine/package.json ./packages/layout-engine/
 COPY packages/web/package.json ./packages/web/
 
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile --filter "@memoryink/web..."
 
 COPY packages/core ./packages/core
+COPY packages/layout-engine ./packages/layout-engine
 COPY packages/web ./packages/web
+# page/book templates are imported by the frontend at build time
+COPY templates ./templates
+
+# URL of the MemoryInk API as seen from the browser
+ARG VITE_API_URL=http://localhost:3001
+ENV VITE_API_URL=$VITE_API_URL
 
 RUN pnpm --filter @memoryink/core build
+RUN pnpm --filter @memoryink/layout-engine build
 RUN pnpm --filter @memoryink/web build
 
 # ---- Production stage ----

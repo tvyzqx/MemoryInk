@@ -161,6 +161,9 @@ importers:
       '@memoryink/core':
         specifier: workspace:*
         version: link:../core
+      '@memoryink/layout-engine':
+        specifier: workspace:*
+        version: link:../layout-engine
       idb-keyval:
         specifier: ^6.2.2
         version: 6.2.2

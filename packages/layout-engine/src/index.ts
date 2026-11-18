@@ -343,3 +343,4 @@ export function suggestTemplates(
 
   return scored.map((s) => s.template);
 }
+export * from './book-layout.js';

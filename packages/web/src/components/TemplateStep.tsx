@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { generateBookLayout } from '@memoryink/layout-engine';
 import { useAppStore } from '../store';
 import type { BookTemplate } from '@memoryink/core';
 import { PageTemplatePreview } from './PageTemplatePreview';
@@ -17,7 +18,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 };
 
 export function TemplateStep() {
-  const { bookTemplates, pageTemplates, project, setStep } = useAppStore();
+  const { bookTemplates, pageTemplates, project, setStep, importProgress } = useAppStore();
   const [selectedTemplate, setSelectedTemplate] = useState<BookTemplate | null>(
     bookTemplates[0] ?? null
   );
@@ -43,53 +44,17 @@ export function TemplateStep() {
   const handleGenerateLayout = () => {
     if (!project || !selectedTemplate) return;
 
-    // In real implementation, this would call the layout engine
-    // For now, we'll create pages based on the template's page sequence
-    const { pageSequence } = selectedTemplate;
+    const pageTemplateMap = new Map(pageTemplates.map((t) => [t.id, t]));
+    const { cover, pages, usedImageIds } = generateBookLayout({
+      images: project.images,
+      bookTemplate: selectedTemplate,
+      pageTemplates: pageTemplateMap,
+      pageWidth: selectedTemplate.defaultSize.width,
+      pageHeight: selectedTemplate.defaultSize.height,
+      title: project.name,
+    });
+    const used = new Set(usedImageIds);
 
-    // This is a simplified version - real implementation would use layout-engine
-    const imagesToPlace = [...project.images];
-    const pages: typeof project.pages = [];
-
-    for (const seq of pageSequence) {
-      const template = pageTemplates.find((t) => t.id === seq.templateId);
-      if (!template) continue;
-
-      const repeat =
-        seq.repeat === 'once'
-          ? 1
-          : seq.repeat === 'auto'
-            ? Math.ceil(imagesToPlace.length / template.slots.filter((s) => s.type === 'image').length)
-            : seq.repeat;
-
-      for (let i = 0; i < repeat && imagesToPlace.length > 0; i++) {
-        const imageSlots = template.slots.filter((s) => s.type === 'image');
-        const content = imageSlots
-          .map((slot) => {
-            const img = imagesToPlace.shift();
-            if (!img) return null;
-            return {
-              slotId: slot.id,
-              type: 'image' as const,
-              imageId: img.id,
-              panX: 0.5,
-              panY: 0.5,
-              zoom: 1,
-            };
-          })
-          .filter(Boolean) as typeof project.pages[number]['content'];
-
-        if (content.length > 0) {
-          pages.push({
-            id: `page-${pages.length}`,
-            templateId: template.id,
-            content,
-          });
-        }
-      }
-    }
-
-    // Update project with generated pages
     useAppStore.setState((state) => ({
       project: state.project
         ? {
@@ -97,15 +62,16 @@ export function TemplateStep() {
             bookTemplateId: selectedTemplate.id,
             size: selectedTemplate.defaultSize,
             bleed: selectedTemplate.bleed,
+            fonts: selectedTemplate.fonts ?? state.project.fonts,
+            cover,
+            backCover: undefined,
             pages,
-            images: state.project.images.map((img) => ({
-              ...img,
-              used: pages.some((p) =>
-                p.content.some((c) => c.type === 'image' && c.imageId === img.id)
-              ),
-            })),
+            images: state.project.images.map((img) => ({ ...img, used: used.has(img.id) })),
+            updatedAt: new Date(),
           }
         : null,
+      selectedPageIndex: 0,
+      activeSlotId: null,
     }));
 
     setStep('edit');
@@ -257,9 +223,12 @@ export function TemplateStep() {
         <button
           className="btn btn-primary"
           onClick={handleGenerateLayout}
-          disabled={!selectedTemplate}
+          disabled={!selectedTemplate || importProgress !== null}
+          title={importProgress ? 'Bitte warten, bis alle Bilder importiert sind' : undefined}
         >
-          Layout generieren →
+          {importProgress
+            ? `Bilder werden importiert (${importProgress.done}/${importProgress.total})…`
+            : 'Layout generieren →'}
         </button>
       </div>
 
