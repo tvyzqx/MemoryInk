@@ -15,7 +15,8 @@ import { AuthRequiredError } from '../api/client.js';
 import { BlobRejectedError, DocumentRejectedError } from '../api/sync.js';
 import { canonicalJson, documentHashes, fromSyncDocument, toSyncDocument } from './document.js';
 
-export type SyncPhase = 'off' | 'idle' | 'syncing' | 'pending' | 'error';
+/** `deleted`: deleted in the cloud while this device had local changes — waits for the user (stage 5) */
+export type SyncPhase = 'off' | 'idle' | 'syncing' | 'pending' | 'error' | 'deleted';
 
 export interface SyncInfo {
   phase: SyncPhase;
@@ -31,6 +32,10 @@ export interface SyncInfo {
   overwritten: number;
   lastSyncAt: string | null;
   remoteRevision: number;
+  /** „Offline verfügbar halten“ (stage 5) */
+  offline: boolean;
+  /** Images shown as a preview or not loaded yet (original only in the cloud) */
+  previewImages: number;
 }
 
 export type LocalDbDeps = Pick<
@@ -49,11 +54,18 @@ export type LocalDbDeps = Pick<
   | 'markOutboxFailed'
   | 'addOverwritten'
   | 'listOverwritten'
+  | 'deleteProjectLocal'
 >;
 
 export type SyncApiDeps = Pick<
   typeof SyncApi,
-  'findMissingBlobs' | 'uploadBlob' | 'downloadBlob' | 'getRemoteProject' | 'putRemoteProject'
+  | 'findMissingBlobs'
+  | 'uploadBlob'
+  | 'downloadBlob'
+  | 'downloadPreview'
+  | 'getRemoteProject'
+  | 'putRemoteProject'
+  | 'deleteRemoteProject'
 >;
 
 export interface SyncEngineDeps {
@@ -68,8 +80,10 @@ export interface SyncEngineDeps {
   getOpenProject?: () => BookProject | null;
   /** A newer server state or a merge result was stored locally — replace the editor state if the project is open */
   onRemoteApplied?: (project: BookProject) => void;
-  /** An original was downloaded (decision 7: when the project is opened) */
+  /** An original or a preview was downloaded (stage 5: previews when the project is opened) */
   onImageDownloaded?: (projectId: string, imageId: string, blob: Blob) => void;
+  /** The local copy was removed because the project was deleted everywhere (stage 5) */
+  onLocalRemoved?: (projectId: string) => void;
   onInfo?: (projectId: string, info: SyncInfo) => void;
   /** Ask to run again after this many ms (pending uploads with backoff) */
   scheduleRetry?: (projectId: string, delayMs: number) => void;
@@ -79,7 +93,16 @@ export interface SyncEngineDeps {
 const MAX_PUT_ATTEMPTS = 5;
 
 function emptyInfo(): SyncInfo {
-  return { phase: 'off', pendingUploads: 0, unavailableImages: 0, overwritten: 0, lastSyncAt: null, remoteRevision: 0 };
+  return {
+    phase: 'off',
+    pendingUploads: 0,
+    unavailableImages: 0,
+    overwritten: 0,
+    lastSyncAt: null,
+    remoteRevision: 0,
+    offline: false,
+    previewImages: 0,
+  };
 }
 
 function errorText(err: unknown): string {
@@ -96,6 +119,9 @@ export class SyncEngine {
   private readonly downloading = new Set<string>();
   /** Originals the server refused (413/415/422) in this session — synced without original */
   private readonly rejected = new Set<string>();
+
+  /** Running original downloads per project (one at a time) */
+  private readonly originalRun = new Map<string, Promise<void>>();
 
   constructor(private readonly deps: SyncEngineDeps) {}
 
@@ -120,10 +146,19 @@ export class SyncEngine {
     if (!state?.enabled) return this.report(projectId, { ...emptyInfo(), phase: 'off' });
     return this.report(projectId, {
       overwritten: (await this.deps.db.listOverwritten(projectId)).length,
-      phase: state.status === 'error' ? 'error' : state.status === 'pending' ? 'pending' : 'idle',
-      message: state.error,
+      phase:
+        state.remoteDeleted !== undefined
+          ? 'deleted'
+          : state.status === 'error'
+            ? 'error'
+            : state.status === 'pending'
+              ? 'pending'
+              : 'idle',
+      message: state.remoteDeleted !== undefined ? REMOTE_DELETED_MESSAGE : state.error,
       lastSyncAt: state.lastSyncAt,
       remoteRevision: state.remoteRevision,
+      offline: state.offline === true,
+      previewImages: await this.countPreviewImages(projectId),
     });
   }
 
@@ -137,6 +172,8 @@ export class SyncEngine {
       base: existing?.base ?? null,
       lastSyncAt: existing?.lastSyncAt ?? null,
       status: 'pending',
+      // The device that switches the sync on has the originals: keep it that way
+      offline: existing?.offline ?? true,
     });
     return this.sync(projectId);
   }
@@ -157,6 +194,7 @@ export class SyncEngine {
       base: null,
       lastSyncAt: null,
       status: 'pending',
+      offline: false, // stage 5: previews first, originals on demand
     });
     const project = await this.applyRemote(doc.id, doc.document, doc.revision, { guard: 'none' });
     return project!;
@@ -190,8 +228,17 @@ export class SyncEngine {
     if (!state?.enabled) return this.report(projectId, { ...emptyInfo(), phase: 'off' });
     const stored = await db.loadProject(projectId);
     if (!stored) return this.report(projectId, { phase: 'off' });
+    if (state.remoteDeleted !== undefined) {
+      return this.report(projectId, { phase: 'deleted', message: REMOTE_DELETED_MESSAGE, offline: state.offline === true });
+    }
 
-    this.report(projectId, { phase: 'syncing', message: undefined, needsLogin: false, remoteRevision: state.remoteRevision });
+    this.report(projectId, {
+      phase: 'syncing',
+      message: undefined,
+      needsLogin: false,
+      remoteRevision: state.remoteRevision,
+      offline: state.offline === true,
+    });
     try {
       // The editor state if the project is open (may be ahead of the auto-save, decision in §16)
       const open = this.deps.getOpenProject?.();
@@ -346,13 +393,8 @@ export class SyncEngine {
         case 'id_taken':
           throw new Error('Die Projekt-ID ist auf dem Server schon vergeben. Bitte das Projekt duplizieren.');
         case 'conflict': {
-          if (result.deleted) {
-            await db.putSyncState({ ...state, status: 'error', error: 'In der Cloud gelöscht' });
-            return this.report(projectId, {
-              phase: 'error',
-              message: 'Das Projekt wurde auf einem anderen Gerät aus der Cloud gelöscht.',
-            });
-          }
+          // A push only happens with local changes: keep them and ask (stage 5)
+          if (result.deleted) return this.remoteDeleted(projectId, result.revision, true);
           if (!result.document) continue;
           const remoteDoc = toSyncDocument(fromSyncDocument(result.document), new Map());
           const remoteJson = canonicalJson(remoteDoc);
@@ -405,11 +447,8 @@ export class SyncEngine {
         }
         return this.markSynced(projectId, (await db.getSyncState(projectId))!.base, result.doc.revision);
       case 'deleted':
-        await db.putSyncState({ ...state, status: 'error', error: 'In der Cloud gelöscht' });
-        return this.report(projectId, {
-          phase: 'error',
-          message: 'Das Projekt wurde auf einem anderen Gerät aus der Cloud gelöscht.',
-        });
+        // A pull only happens without local changes (editor = IndexedDB = base): remove the copy
+        return this.remoteDeleted(projectId, result.revision, false);
       case 'not_found':
         // The server lost it (new server, other account): upload again on the next run
         await db.putSyncState({ ...state, remoteRevision: 0, base: null, status: 'pending' });
@@ -472,7 +511,9 @@ export class SyncEngine {
     // Originals with the same content that are already on this device (another project, a copy)
     for (const img of project.images) {
       const sha256 = img.metadata.sha256;
-      if (!sha256 || (await db.getImageBlob(img.id))) continue;
+      if (!sha256) continue;
+      const existing = await db.getImageBlob(img.id);
+      if (existing && !existing.preview) continue;
       const same = (await db.findImagesBySha256(sha256))[0];
       if (same) await db.saveImageBlob({ ...same, id: img.id, projectId, filename: img.metadata.filename });
     }
@@ -500,40 +541,187 @@ export class SyncEngine {
     this.report(projectId, { overwritten: (await db.listOverwritten(projectId)).length });
   }
 
+  // ============================================
+  // Second device (stage 5): previews, originals on demand, deletion
+  // ============================================
+
+  /** Images of the project with a hash whose original is not on this device (preview or nothing) */
+  private async imagesWithoutOriginal(projectId: string, imageIds?: ReadonlySet<string>) {
+    const { db } = this.deps;
+    const stored = await db.loadProject(projectId);
+    if (!stored) return [];
+    const project = JSON.parse(stored.data) as BookProject;
+    const result: Array<{ image: BookProject['images'][number]; sha256: string; hasPreview: boolean }> = [];
+    for (const image of project.images) {
+      const sha256 = image.metadata.sha256;
+      if (!sha256 || (imageIds && !imageIds.has(image.id))) continue;
+      const local = await db.getImageBlob(image.id);
+      if (local && !local.preview) continue;
+      result.push({ image, sha256, hasPreview: !!local });
+    }
+    return result;
+  }
+
+  private async countPreviewImages(projectId: string): Promise<number> {
+    return (await this.imagesWithoutOriginal(projectId)).length;
+  }
+
+  private async updatePreviewCount(projectId: string): Promise<void> {
+    if (this.infos.has(projectId)) this.report(projectId, { previewImages: await this.countPreviewImages(projectId) });
+  }
+
   /**
-   * Download the originals of a synced project that are not on this device yet
-   * (decision 7: when the project is opened). Returns the number of downloaded images.
+   * Load a preview for every image that has neither an original nor a preview on this device
+   * (when a synced project is opened). Returns the number of loaded previews.
    */
-  async downloadMissingImages(projectId: string): Promise<number> {
-    if (this.downloading.has(projectId)) return 0;
-    this.downloading.add(projectId);
+  async loadPreviews(projectId: string): Promise<number> {
+    const key = `preview:${projectId}`;
+    if (this.downloading.has(key)) return 0;
+    this.downloading.add(key);
     const { db, api } = this.deps;
     let count = 0;
     try {
-      const stored = await db.loadProject(projectId);
-      if (!stored) return 0;
-      const project = JSON.parse(stored.data) as BookProject;
-      for (const img of project.images) {
-        const sha256 = img.metadata.sha256;
-        if (!sha256 || (await db.getImageBlob(img.id))) continue;
-        const blob = await api.downloadBlob(sha256).catch(() => null);
+      for (const { image, sha256, hasPreview } of await this.imagesWithoutOriginal(projectId)) {
+        if (hasPreview) continue;
+        const blob = await api.downloadPreview(sha256).catch(() => null);
         if (!blob) continue;
         await db.saveImageBlob({
-          id: img.id,
+          id: image.id,
           projectId,
           blob,
-          filename: img.metadata.filename,
-          mimeType: blob.type || img.metadata.mimeType,
-          width: img.metadata.width,
-          height: img.metadata.height,
+          filename: image.metadata.filename,
+          mimeType: blob.type || 'image/webp',
+          width: image.metadata.width,
+          height: image.metadata.height,
           sha256,
+          preview: true,
         });
-        this.deps.onImageDownloaded?.(projectId, img.id, blob);
+        this.deps.onImageDownloaded?.(projectId, image.id, blob);
         count++;
       }
     } finally {
-      this.downloading.delete(projectId);
+      this.downloading.delete(key);
+      await this.updatePreviewCount(projectId);
     }
     return count;
   }
+
+  /**
+   * Download originals that are not on this device (replacing previews): all, or only `imageIds`
+   * (e.g. the images placed in the book for an export). Returns how many are still missing.
+   */
+  async downloadOriginals(projectId: string, imageIds?: ReadonlySet<string>): Promise<{ downloaded: number; missing: number }> {
+    const key = `original:${projectId}`;
+    while (this.downloading.has(key)) await this.originalRun.get(projectId);
+    this.downloading.add(key);
+    const { db, api } = this.deps;
+    let downloaded = 0;
+    const run = (async () => {
+      for (const { image, sha256 } of await this.imagesWithoutOriginal(projectId, imageIds)) {
+        const blob = await api.downloadBlob(sha256).catch(() => null);
+        if (!blob) continue;
+        await db.saveImageBlob({
+          id: image.id,
+          projectId,
+          blob,
+          filename: image.metadata.filename,
+          mimeType: blob.type || image.metadata.mimeType,
+          width: image.metadata.width,
+          height: image.metadata.height,
+          sha256,
+        });
+        this.deps.onImageDownloaded?.(projectId, image.id, blob);
+        downloaded++;
+      }
+    })();
+    this.originalRun.set(projectId, run.catch(() => undefined));
+    try {
+      await run;
+    } finally {
+      this.downloading.delete(key);
+      this.originalRun.delete(projectId);
+      await this.updatePreviewCount(projectId);
+    }
+    return { downloaded, missing: (await this.imagesWithoutOriginal(projectId, imageIds)).length };
+  }
+
+  /** „Offline verfügbar halten“ on/off; on loads all originals */
+  async setOffline(projectId: string, offline: boolean): Promise<void> {
+    const { db } = this.deps;
+    const state = await db.getSyncState(projectId);
+    if (!state) return;
+    await db.putSyncState({ ...state, offline });
+    this.report(projectId, { offline });
+    if (offline) await this.downloadOriginals(projectId);
+  }
+
+  /**
+   * The project is a tombstone in the cloud. Without local changes the local copy is removed
+   * (decision before stage 5); with local changes the sync waits for „Wiederherstellen“ or
+   * „Auch hier löschen“.
+   */
+  private async remoteDeleted(projectId: string, revision: number, localChanges: boolean): Promise<SyncInfo> {
+    const { db } = this.deps;
+    const pendingUploads = (await db.listOutbox(projectId)).length;
+    if (!localChanges && pendingUploads === 0) {
+      await db.deleteProjectLocal(projectId);
+      const info = this.report(projectId, { ...emptyInfo(), phase: 'off', message: 'In der Cloud gelöscht' });
+      this.infos.delete(projectId);
+      this.deps.onLocalRemoved?.(projectId);
+      return info;
+    }
+    const state = (await db.getSyncState(projectId))!;
+    await db.putSyncState({ ...state, remoteDeleted: revision, status: 'error', error: REMOTE_DELETED_MESSAGE });
+    return this.report(projectId, { phase: 'deleted', message: REMOTE_DELETED_MESSAGE });
+  }
+
+  /** Handle a tombstone seen in the cloud project list (runs the rule above via a sync run) */
+  async checkRemoteDeleted(projectId: string): Promise<SyncInfo | null> {
+    const state = await this.deps.db.getSyncState(projectId);
+    if (!state?.enabled || state.remoteDeleted !== undefined) return null;
+    return this.sync(projectId);
+  }
+
+  /** „Wiederherstellen“: write the local state over the tombstone */
+  async restoreDeleted(projectId: string): Promise<SyncInfo> {
+    const { db } = this.deps;
+    const state = await db.getSyncState(projectId);
+    if (!state || state.remoteDeleted === undefined) return this.sync(projectId);
+    await db.putSyncState({
+      ...state,
+      remoteRevision: state.remoteDeleted,
+      remoteDeleted: undefined,
+      base: null,
+      status: 'pending',
+      error: undefined,
+    });
+    return this.sync(projectId);
+  }
+
+  /**
+   * „Überall löschen“: tombstone in the cloud with the known revision (or `revision` after the
+   * user confirmed a newer one). `conflict`: changed on another device meanwhile. The caller
+   * deletes the local copy afterwards.
+   */
+  async deleteEverywhere(projectId: string, revision?: number): Promise<SyncApi.DeleteRemoteResult> {
+    const { db, api } = this.deps;
+    await this.running.get(projectId)?.catch(() => undefined);
+    const state = await db.getSyncState(projectId);
+    if (!state) return { kind: 'ok' };
+    const rev = revision ?? state.remoteDeleted ?? state.remoteRevision;
+    if (state.remoteDeleted !== undefined || rev === 0) return { kind: 'ok' }; // gone already / never pushed
+    // No sync run may write the project again meanwhile
+    await db.putSyncState({ ...state, enabled: false });
+    try {
+      const result = await api.deleteRemoteProject(projectId, rev);
+      if (result.kind === 'conflict') await db.putSyncState(state);
+      return result;
+    } catch (err) {
+      await db.putSyncState(state);
+      throw err;
+    }
+  }
 }
+
+const REMOTE_DELETED_MESSAGE =
+  'Das Projekt wurde auf einem anderen Gerät aus der Cloud gelöscht. Dieses Gerät hat Änderungen, die nicht in der Cloud sind.';

@@ -16,6 +16,8 @@ import { BlobRejectedError } from '../api/sync.js';
 class FakeServer {
   blobs = new Map<string, Blob>();
   docs = new Map<string, { revision: number; document: Record<string, unknown> }>();
+  /** Tombstones: project id → revision */
+  tombstones = new Map<string, number>();
   calls: string[] = [];
   failUploads = 0;
   /** Called before each PUT is evaluated (simulate another device writing in between) */
@@ -35,9 +37,28 @@ class FakeServer {
       this.blobs.set(sha256, blob);
       return { sha256, size: blob.size, mimeType: blob.type, width: 1, height: 1, created: true };
     },
-    downloadBlob: async (sha256) => this.blobs.get(sha256) ?? null,
+    downloadBlob: async (sha256) => {
+      this.calls.push(`original:${sha256.slice(0, 6)}`);
+      return this.blobs.get(sha256) ?? null;
+    },
+    downloadPreview: async (sha256) => {
+      this.calls.push(`preview:${sha256.slice(0, 6)}`);
+      return this.blobs.has(sha256) ? new Blob([`preview-${sha256.slice(0, 6)}`], { type: 'image/webp' }) : null;
+    },
+    deleteRemoteProject: async (id, revision) => {
+      this.calls.push(`delete:${id}@${revision}`);
+      if (this.tombstones.has(id)) return { kind: 'ok' };
+      const d = this.docs.get(id);
+      if (!d) return { kind: 'ok' };
+      if (d.revision !== revision) return { kind: 'conflict', revision: d.revision };
+      this.docs.delete(id);
+      this.tombstones.set(id, revision + 1);
+      return { kind: 'ok' };
+    },
     getRemoteProject: async (id, known): Promise<GetRemoteResult> => {
       this.calls.push(`get:${id}`);
+      const tomb = this.tombstones.get(id);
+      if (tomb !== undefined) return { kind: 'deleted', revision: tomb };
       const d = this.docs.get(id);
       if (!d) return { kind: 'not_found' };
       if (known === d.revision) return { kind: 'unchanged' };
@@ -46,6 +67,13 @@ class FakeServer {
     putRemoteProject: async (id, document, base): Promise<PutRemoteResult> => {
       this.calls.push(`put:${id}@${base}`);
       this.beforePut?.();
+      const tomb = this.tombstones.get(id);
+      if (tomb !== undefined) {
+        // Only a PUT with the tombstone's revision restores the project
+        if (base !== tomb) return { kind: 'conflict', revision: tomb, deleted: true, document: null };
+        this.tombstones.delete(id);
+        this.docs.set(id, { revision: tomb, document: {} });
+      }
       const d = this.docs.get(id);
       const current = d?.revision ?? 0;
       if (base !== current) return { kind: 'conflict', revision: current, deleted: false, document: d?.document ?? null };
@@ -208,7 +236,7 @@ describe('SyncEngine', () => {
     const project = await b.adoptRemote(got.doc);
     expect(project.name).toBe('Urlaub');
     expect(await localDb.getImageBlob('i1')).toBeNull();
-    expect(await b.downloadMissingImages('p1')).toBe(1);
+    expect(await b.downloadOriginals('p1')).toEqual({ downloaded: 1, missing: 0 });
     expect(downloaded).toEqual(['i1']);
     expect((await localDb.getImageBlob('i1'))!.sha256).toBe(sha);
 
@@ -489,5 +517,162 @@ describe('SyncEngine', () => {
     server.calls = [];
     await Promise.all([e.sync('p1'), e.sync('p1'), e.sync('p1')]);
     expect(server.calls).toEqual(['get:p1', 'get:p1']); // one run + one follow-up
+  });
+});
+
+// ============================================
+// Stage 5: second device — previews, originals on demand, deletion everywhere
+// ============================================
+
+describe('SyncEngine — second device (stage 5)', () => {
+  /** Device A syncs a project with one image, then "device B" (fresh DB) adopts it */
+  async function adoptOnB(server: FakeServer, extra: Partial<SyncEngineDeps> = {}) {
+    await localDb.saveProject(makeProject('p1', [{ id: 'i1' }]));
+    const sha = await storeImage('p1', 'i1', 'jpeg-1');
+    await engine(server).enable('p1');
+    expect((await localDb.getSyncState('p1'))!.offline).toBe(true); // the enabling device keeps originals
+    await localDb.closeLocalDb();
+    await deleteDb();
+    const b = engine(server, extra);
+    const got = await server.api.getRemoteProject('p1');
+    if (got.kind !== 'ok') throw new Error('expected document');
+    await b.adoptRemote(got.doc);
+    return { b, sha };
+  }
+
+  it('loads previews first and replaces them with originals on demand', async () => {
+    const server = new FakeServer();
+    const downloaded: string[] = [];
+    const { b, sha } = await adoptOnB(server, { onImageDownloaded: (_p, id, blob) => downloaded.push(`${id}:${blob.type}`) });
+    expect((await localDb.getSyncState('p1'))!.offline).toBe(false);
+    expect((await b.refreshInfo('p1')).previewImages).toBe(1);
+
+    expect(await b.loadPreviews('p1')).toBe(1);
+    const preview = (await localDb.getImageBlob('i1'))!;
+    expect(preview).toMatchObject({ preview: true, sha256: sha, mimeType: 'image/webp' });
+    expect(await b.loadPreviews('p1')).toBe(0); // already there
+    expect(b.info('p1').previewImages).toBe(1); // still no original
+
+    // A preview never counts as the original of its hash
+    expect(await localDb.findImagesBySha256(sha)).toEqual([]);
+
+    // Nothing to push: the preview carries the original's hash
+    server.calls = [];
+    await b.sync('p1');
+    expect(server.calls).toEqual(['get:p1']);
+
+    expect(await b.downloadOriginals('p1')).toEqual({ downloaded: 1, missing: 0 });
+    const original = (await localDb.getImageBlob('i1'))!;
+    expect(original.preview).toBeUndefined();
+    expect(await original.blob.text()).toBe('jpeg-1');
+    expect(b.info('p1').previewImages).toBe(0);
+    expect(downloaded).toEqual(['i1:image/webp', 'i1:image/jpeg']);
+  });
+
+  it('never uploads a preview, even if the server lost the original', async () => {
+    const server = new FakeServer();
+    const { b, sha } = await adoptOnB(server);
+    await b.loadPreviews('p1');
+    server.blobs.delete(sha);
+    await localDb.saveProject({ ...(await loadLocal('p1')), name: 'Auf B geändert' });
+    server.calls = [];
+    const info = await b.sync('p1');
+    expect(server.calls.some((c) => c.startsWith('upload:'))).toBe(false);
+    expect(server.blobs.has(sha)).toBe(false);
+    expect(info.phase).not.toBe('idle'); // 422 — the original is missing everywhere
+  });
+
+  it('„Offline verfügbar halten“ downloads all originals and later ones', async () => {
+    const server = new FakeServer();
+    const { b } = await adoptOnB(server);
+    await b.setOffline('p1', true);
+    expect((await localDb.getSyncState('p1'))!.offline).toBe(true);
+    expect((await localDb.getImageBlob('i1'))!.preview).toBeUndefined();
+    expect(b.info('p1')).toMatchObject({ offline: true, previewImages: 0 });
+  });
+
+  it('downloads only the requested originals', async () => {
+    const server = new FakeServer();
+    await localDb.saveProject(makeProject('p1', [{ id: 'i1' }, { id: 'i2' }]));
+    await storeImage('p1', 'i1', 'jpeg-1');
+    await storeImage('p1', 'i2', 'jpeg-2');
+    await engine(server).enable('p1');
+    await localDb.closeLocalDb();
+    await deleteDb();
+    const b = engine(server);
+    const got = await server.api.getRemoteProject('p1');
+    if (got.kind !== 'ok') throw new Error('expected document');
+    await b.adoptRemote(got.doc);
+    expect(await b.downloadOriginals('p1', new Set(['i2']))).toEqual({ downloaded: 1, missing: 0 });
+    expect(await localDb.getImageBlob('i1')).toBeNull();
+    expect((await b.refreshInfo('p1')).previewImages).toBe(1);
+  });
+
+  it('deleted everywhere: a device without local changes removes its copy', async () => {
+    const server = new FakeServer();
+    const removed: string[] = [];
+    const { b } = await adoptOnB(server, { onLocalRemoved: (id) => removed.push(id) });
+    expect(await server.api.deleteRemoteProject('p1', 1)).toEqual({ kind: 'ok' });
+
+    const info = await b.sync('p1');
+    expect(info.phase).toBe('off');
+    expect(removed).toEqual(['p1']);
+    expect(await localDb.loadProject('p1')).toBeNull();
+    expect(await localDb.getSyncState('p1')).toBeNull();
+  });
+
+  it('deleted everywhere: local changes are kept until „Wiederherstellen“', async () => {
+    const server = new FakeServer();
+    const removed: string[] = [];
+    const { b } = await adoptOnB(server, { onLocalRemoved: (id) => removed.push(id) });
+    await server.api.deleteRemoteProject('p1', 1);
+    await localDb.saveProject({ ...(await loadLocal('p1')), name: 'Offline auf B geändert' });
+
+    const info = await b.sync('p1');
+    expect(info.phase).toBe('deleted');
+    expect(removed).toEqual([]);
+    expect((await localDb.getSyncState('p1'))!.remoteDeleted).toBe(2);
+
+    // Waits for the user: no further requests
+    server.calls = [];
+    expect((await b.sync('p1')).phase).toBe('deleted');
+    expect((await b.refreshInfo('p1')).phase).toBe('deleted');
+    expect(server.calls).toEqual([]);
+
+    const restored = await b.restoreDeleted('p1');
+    expect(restored).toMatchObject({ phase: 'idle', remoteRevision: 3 });
+    expect((server.docs.get('p1')!.document as { name: string }).name).toBe('Offline auf B geändert');
+    expect((await localDb.getSyncState('p1'))!.remoteDeleted).toBeUndefined();
+  });
+
+  it('„Überall löschen“ asks again when the project changed meanwhile', async () => {
+    const server = new FakeServer();
+    const a = engine(server);
+    await localDb.saveProject(makeProject('p1'));
+    await a.enable('p1');
+    const d = server.docs.get('p1')!;
+    server.docs.set('p1', { revision: 2, document: { ...d.document, name: 'Von B' } });
+
+    const first = await a.deleteEverywhere('p1');
+    expect(first).toEqual({ kind: 'conflict', revision: 2 });
+    expect(server.docs.has('p1')).toBe(true);
+    expect((await localDb.getSyncState('p1'))!.enabled).toBe(true); // nothing changed locally
+
+    expect(await a.deleteEverywhere('p1', 2)).toEqual({ kind: 'ok' });
+    expect(server.tombstones.get('p1')).toBe(3);
+    // The sync is off until the caller deletes the local copy: no PUT over the tombstone
+    server.calls = [];
+    expect((await a.sync('p1')).phase).toBe('off');
+    expect(server.calls).toEqual([]);
+  });
+
+  it('a tombstone in the cloud list runs the deletion rule once', async () => {
+    const server = new FakeServer();
+    const removed: string[] = [];
+    const { b } = await adoptOnB(server, { onLocalRemoved: (id) => removed.push(id) });
+    await server.api.deleteRemoteProject('p1', 1);
+    await b.checkRemoteDeleted('p1');
+    expect(removed).toEqual(['p1']);
+    expect(await b.checkRemoteDeleted('p1')).toBeNull(); // nothing left to check
   });
 });

@@ -185,8 +185,16 @@ export interface StoredImage {
   mimeType: string;
   width: number;
   height: number;
-  /** SHA-256 (hex) of the blob — set on import since schema v2, older images via ensureImageHashes */
+  /**
+   * SHA-256 (hex) of the original — set on import since schema v2, older images via
+   * ensureImageHashes. For a preview it is the hash of the original it stands for.
+   */
   sha256?: string;
+  /**
+   * The blob is a reduced preview from the server (stage 5), not the original. Never upload or
+   * export it; downloading the original replaces it.
+   */
+  preview?: true;
 }
 
 export async function saveImageBlob(image: StoredImage): Promise<void> {
@@ -243,10 +251,11 @@ export async function ensureImageHashes(
   return result;
 }
 
-/** Images of any project with this content */
+/** Originals (no previews) of any project with this content */
 export async function findImagesBySha256(sha256: string): Promise<StoredImage[]> {
   const store = await tx(STORE_IMAGES, 'readonly');
-  return req(store.index('sha256').getAll(sha256));
+  const images: StoredImage[] = await req(store.index('sha256').getAll(sha256));
+  return images.filter((img) => !img.preview);
 }
 
 // ============================================
@@ -265,6 +274,13 @@ export interface SyncState {
   lastSyncAt: string | null;
   status: SyncStatus;
   error?: string;
+  /** „Offline verfügbar halten“: keep all originals on this device (stage 5) */
+  offline?: boolean;
+  /**
+   * The project was deleted in the cloud while this device had local changes: revision of the
+   * tombstone. The sync waits until the user restores it or deletes it here too.
+   */
+  remoteDeleted?: number;
 }
 
 export async function getSyncState(projectId: string): Promise<SyncState | null> {

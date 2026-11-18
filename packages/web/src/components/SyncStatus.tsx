@@ -8,6 +8,8 @@ import {
   listOverwritten,
   restoreOverwritten,
   dismissOverwritten,
+  setOffline,
+  restoreDeletedProject,
   type OverwrittenEntry,
 } from '../sync/runtime';
 import { describeConflict } from '../sync/describe';
@@ -70,6 +72,10 @@ export function SyncStatus() {
       label = info?.needsLogin ? 'Cloud: Anmeldung nötig' : 'Cloud: Fehler';
       tone = '#c0392b';
       break;
+    case 'deleted':
+      label = 'In der Cloud gelöscht';
+      tone = '#c0392b';
+      break;
     default:
       label = `In der Cloud${info?.lastSyncAt ? ` · ${timeFormat.format(new Date(info.lastSyncAt))}` : ''}`;
       tone = 'var(--color-success)';
@@ -109,6 +115,39 @@ export function SyncStatus() {
         >
           {info?.needsLogin ? 'Anmelden' : 'Erneut versuchen'}
         </button>
+      )}
+
+      {phase === 'deleted' && (
+        <>
+          <button
+            className="btn btn-secondary"
+            data-testid="sync-restore"
+            disabled={busy}
+            title="Dieses Projekt mit den Änderungen dieses Geräts wieder in der Cloud sichern"
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await restoreDeletedProject(id);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Wiederherstellen
+          </button>
+          <button
+            className="btn btn-secondary"
+            data-testid="sync-delete-here"
+            disabled={busy}
+            onClick={async () => {
+              if (window.confirm(`„${project.name}“ auch auf diesem Gerät löschen? Die Änderungen dieses Geräts gehen verloren.`)) {
+                await useAppStore.getState().deleteProject(id);
+              }
+            }}
+          >
+            Auch hier löschen
+          </button>
+        </>
       )}
 
       {overwrittenCount > 0 && (
@@ -152,16 +191,46 @@ export function SyncStatus() {
               ? ` · ${info.unavailableImages} Bild(er) ohne Original (Cloud-Import), fehlen auf anderen Geräten`
               : ''}
           </p>
+          <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginBottom: '0.5rem' }}>
+            <input
+              type="checkbox"
+              data-testid="sync-offline"
+              checked={info?.offline ?? false}
+              disabled={busy || phase === 'deleted'}
+              onChange={async (e) => {
+                setBusy(true);
+                try {
+                  await setOffline(id, e.target.checked);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+            Offline verfügbar halten (alle Originale auf diesem Gerät)
+          </label>
+          {(info?.previewImages ?? 0) > 0 && (
+            <p data-testid="sync-previews" style={{ marginBottom: '0.5rem', color: 'var(--color-text-muted)' }}>
+              {info?.previewImages} Bild(er) nur als Vorschau – das Original liegt in der Cloud
+              {busy && info?.offline ? ' (wird geladen …)' : ''}
+            </p>
+          )}
           <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
             <button className="btn btn-secondary" onClick={() => void syncNow(id)}>
               Jetzt abgleichen
             </button>
             <button
               className="btn btn-secondary"
-              onClick={() => {
-                if (window.confirm('Synchronisation für dieses Projekt ausschalten? Die Kopie in der Cloud bleibt erhalten.')) {
-                  void disableSync(id);
+              disabled={busy}
+              onClick={async () => {
+                if (!window.confirm('Synchronisation für dieses Projekt ausschalten? Die Kopie in der Cloud bleibt erhalten.')) return;
+                setBusy(true);
+                try {
+                  await disableSync(id);
                   setShowDetails(false);
+                } catch (err) {
+                  window.alert(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setBusy(false);
                 }
               }}
             >

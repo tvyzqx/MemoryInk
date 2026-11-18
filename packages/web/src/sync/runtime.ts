@@ -9,7 +9,14 @@ import * as syncApi from '../api/sync.js';
 import { apiFetch, isApiUrl, AuthRequiredError } from '../api/client.js';
 import { sha256Hex } from '../utils/hash.js';
 import { SyncEngine, type SyncInfo } from './engine.js';
-import { useAppStore, setObjectUrl, getObjectUrl, replaceProjectFromSync, restoreProjectFromSync } from '../store/index.js';
+import {
+  useAppStore,
+  setObjectUrl,
+  getObjectUrl,
+  revokeObjectUrl,
+  replaceProjectFromSync,
+  restoreProjectFromSync,
+} from '../store/index.js';
 
 /** Bundle edits: sync this long after the last change (auto-save runs after 500 ms) */
 const PUSH_DELAY_MS = 2000;
@@ -24,6 +31,8 @@ interface SyncUiState {
   /** Cloud projects that are not on this device */
   remoteOnly: syncApi.RemoteProjectInfo[];
   remoteError: string | null;
+  /** Notice on the start screen (e.g. a project deleted everywhere from another device) */
+  notice: string | null;
 }
 
 export const useSyncStore = create<SyncUiState>(() => ({
@@ -31,6 +40,7 @@ export const useSyncStore = create<SyncUiState>(() => ({
   syncedIds: [],
   remoteOnly: [],
   remoteError: null,
+  notice: null,
 }));
 
 function deviceId(): string | undefined {
@@ -80,10 +90,13 @@ export const syncEngine = new SyncEngine({
     void refreshSavedProjects();
   },
   onImageDownloaded: (projectId, imageId, blob) => {
-    if (!getObjectUrl(imageId)) setObjectUrl(imageId, URL.createObjectURL(blob));
+    // An original replaces a preview: new object URL
+    revokeObjectUrl(imageId);
+    setObjectUrl(imageId, URL.createObjectURL(blob));
     const open = useAppStore.getState().project;
     if (open?.id === projectId) replaceProjectFromSync(withObjectUrls(open), { keepHistory: true });
   },
+  onLocalRemoved: (projectId) => void onLocalRemoved(projectId),
   onInfo: (projectId, info) => {
     useSyncStore.setState((s) => ({ infos: { ...s.infos, [projectId]: info } }));
   },
@@ -112,8 +125,42 @@ async function isSyncEnabled(projectId: string): Promise<boolean> {
 export async function syncNow(projectId: string): Promise<SyncInfo> {
   const info = await syncEngine.sync(projectId);
   const open = useAppStore.getState().project;
-  if (open?.id === projectId && info.phase === 'idle') void syncEngine.downloadMissingImages(projectId);
+  if (open?.id === projectId && info.phase === 'idle') void loadImages(projectId, info.offline);
   return info;
+}
+
+/** Stage 5: previews for images without a local original, originals for „Offline verfügbar halten“ */
+async function loadImages(projectId: string, offline: boolean): Promise<void> {
+  await syncEngine.loadPreviews(projectId);
+  if (offline) await syncEngine.downloadOriginals(projectId);
+}
+
+/** „Offline verfügbar halten“ for a synced project */
+export async function setOffline(projectId: string, offline: boolean): Promise<void> {
+  await syncEngine.setOffline(projectId, offline);
+}
+
+/** Originals of these images (export without the server); returns how many are still missing */
+export async function ensureOriginals(projectId: string, imageIds: ReadonlySet<string>): Promise<number> {
+  return (await syncEngine.downloadOriginals(projectId, imageIds)).missing;
+}
+
+/** The project was deleted everywhere from another device: the local copy is gone */
+async function onLocalRemoved(projectId: string): Promise<void> {
+  const app = useAppStore.getState();
+  const name = app.project?.id === projectId ? app.project.name : app.savedProjects.find((p) => p.id === projectId)?.name;
+  // Object URLs and the open editor (the data in IndexedDB is already deleted)
+  if (app.project?.id === projectId) for (const img of app.project.images) revokeObjectUrl(img.id);
+  await app.deleteProject(projectId);
+  useSyncStore.setState((s) => {
+    const { [projectId]: _gone, ...infos } = s.infos;
+    return {
+      infos,
+      syncedIds: s.syncedIds.filter((id) => id !== projectId),
+      remoteOnly: s.remoteOnly.filter((p) => p.id !== projectId),
+      notice: `„${name ?? 'Ein Projekt'}“ wurde auf einem anderen Gerät überall gelöscht und auf diesem Gerät entfernt.`,
+    };
+  });
 }
 
 /** „In der Cloud sichern“ for a project */
@@ -126,15 +173,54 @@ export async function enableSync(projectId: string): Promise<SyncInfo> {
   return info;
 }
 
+/**
+ * Switch the sync off. Previews are not enough for a local-only project: the originals are
+ * downloaded first, and the sync stays on if that fails.
+ */
 export async function disableSync(projectId: string): Promise<void> {
+  const { missing } = await syncEngine.downloadOriginals(projectId);
+  if (missing > 0) {
+    throw new Error(
+      `${missing} Original(e) konnten nicht geladen werden. Ohne sie bliebe auf diesem Gerät nur die Vorschau – die Synchronisation bleibt an.`,
+    );
+  }
   await syncEngine.disable(projectId);
   await refreshSyncedIds();
+}
+
+/** „Wiederherstellen“ of a project deleted in the cloud while this device had changes */
+export async function restoreDeletedProject(projectId: string): Promise<SyncInfo> {
+  return syncEngine.restoreDeleted(projectId);
+}
+
+/**
+ * „Überall löschen“. `confirmNewer` is asked when the project changed on another device
+ * meanwhile; returns false if nothing was deleted.
+ */
+export async function deleteEverywhere(projectId: string, confirmNewer: () => boolean): Promise<boolean> {
+  let result = await syncEngine.deleteEverywhere(projectId);
+  if (result.kind === 'conflict') {
+    if (!confirmNewer()) return false;
+    result = await syncEngine.deleteEverywhere(projectId, result.revision);
+    if (result.kind === 'conflict') throw new Error('Das Projekt wird gerade auf einem anderen Gerät geändert. Bitte erneut versuchen.');
+  }
+  await useAppStore.getState().deleteProject(projectId);
+  useSyncStore.setState((s) => ({
+    syncedIds: s.syncedIds.filter((id) => id !== projectId),
+    remoteOnly: s.remoteOnly.filter((p) => p.id !== projectId),
+  }));
+  return true;
 }
 
 async function refreshSyncedIds(): Promise<void> {
   const projects = await localDb.listProjects();
   const ids: string[] = [];
-  for (const p of projects) if (await isSyncEnabled(p.id)) ids.push(p.id);
+  for (const p of projects) {
+    if (!(await isSyncEnabled(p.id))) continue;
+    ids.push(p.id);
+    // Status also for projects that are not open (e.g. „in der Cloud gelöscht“ on the start screen)
+    if (!useSyncStore.getState().infos[p.id]) await syncEngine.refreshInfo(p.id);
+  }
   useSyncStore.setState({ syncedIds: ids });
 }
 
@@ -179,7 +265,7 @@ export async function restoreOverwritten(entry: OverwrittenEntry): Promise<boole
   restoreProjectFromSync(withObjectUrls(next));
   await localDb.removeOverwritten(entry.id);
   await updateOverwrittenCount(entry.projectId);
-  if (entry.conflict.images?.length) void syncEngine.downloadMissingImages(entry.projectId);
+  if (entry.conflict.images?.length) void loadImages(entry.projectId, syncEngine.info(entry.projectId).offline);
   return true;
 }
 
@@ -190,18 +276,51 @@ export async function dismissOverwritten(projectId: string, id?: number): Promis
   await updateOverwrittenCount(projectId);
 }
 
-/** Cloud projects that are not on this device (start screen) */
-export async function refreshRemoteProjects(): Promise<void> {
-  try {
-    const { projects } = await syncApi.listRemoteProjects();
-    const local = new Set((await localDb.listProjects()).map((p) => p.id));
-    useSyncStore.setState({ remoteOnly: projects.filter((p) => !p.deleted && !local.has(p.id)), remoteError: null });
-  } catch (err) {
-    useSyncStore.setState({
-      remoteOnly: [],
-      remoteError: err instanceof AuthRequiredError ? 'login' : null,
-    });
-  }
+/** All cloud projects of the account (stage 5: kept up to date with `since`) */
+const remoteProjects = new Map<string, syncApi.RemoteProjectInfo>();
+let remoteServerTime: string | null = null;
+let remoteRefresh: Promise<void> | null = null;
+
+/**
+ * Cloud projects that are not on this device (start screen). The first call loads the whole
+ * list, later calls only the changes since the server time of the previous one. Tombstones of
+ * local synced projects run the deletion rule of the sync engine.
+ */
+export function refreshRemoteProjects(options: { full?: boolean } = {}): Promise<void> {
+  if (remoteRefresh) return remoteRefresh;
+  remoteRefresh = (async () => {
+    try {
+      const since = options.full ? undefined : (remoteServerTime ?? undefined);
+      const { projects, serverTime } = await syncApi.listRemoteProjects(since);
+      if (!since) remoteProjects.clear();
+      for (const p of projects) remoteProjects.set(p.id, p);
+      remoteServerTime = serverTime;
+
+      const local = new Set((await localDb.listProjects()).map((p) => p.id));
+      for (const p of projects) {
+        if (p.deleted && local.has(p.id)) void syncEngine.checkRemoteDeleted(p.id);
+      }
+      useSyncStore.setState({
+        remoteOnly: [...remoteProjects.values()]
+          .filter((p) => !p.deleted && !local.has(p.id))
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+        remoteError: null,
+      });
+    } catch (err) {
+      remoteServerTime = null;
+      useSyncStore.setState({
+        remoteOnly: [],
+        remoteError: err instanceof AuthRequiredError ? 'login' : null,
+      });
+    } finally {
+      remoteRefresh = null;
+    }
+  })();
+  return remoteRefresh;
+}
+
+export function dismissNotice(): void {
+  useSyncStore.setState({ notice: null });
 }
 
 /** Load a cloud project onto this device and open it */
@@ -245,6 +364,8 @@ export function startSync(): void {
   const pullOpen = () => {
     const id = useAppStore.getState().project?.id;
     if (id) void isSyncEnabled(id).then((enabled) => enabled && schedule(id, 0));
+    // Start screen: keep the list „In der Cloud“ current (only once it could be loaded)
+    else if (remoteServerTime) void refreshRemoteProjects();
   };
   window.addEventListener('online', pullOpen);
   document.addEventListener('visibilitychange', () => {

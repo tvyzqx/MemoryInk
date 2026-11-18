@@ -88,7 +88,7 @@ export function setObjectUrl(imageId: string, url: string): void {
   objectUrlCache.set(imageId, url);
 }
 
-function revokeObjectUrl(imageId: string): void {
+export function revokeObjectUrl(imageId: string): void {
   const url = objectUrlCache.get(imageId);
   if (url) {
     URL.revokeObjectURL(url);

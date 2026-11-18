@@ -79,6 +79,18 @@ export async function downloadBlob(sha256: string): Promise<Blob | null> {
   return res.blob();
 }
 
+/** Preview width the editor loads on devices without the original (stage 5) */
+export const PREVIEW_WIDTH = 1024;
+
+/** Download a reduced preview (WebP); null if the user has no such blob or the server cannot render it */
+export async function downloadPreview(sha256: string, width = PREVIEW_WIDTH): Promise<Blob | null> {
+  const res = await apiFetch(`/sync/blobs/${sha256}/preview?w=${width}`);
+  if (res.status === 404 || res.status === 415 || res.status === 422) return null;
+  if (res.status === 401) throw new AuthRequiredError();
+  if (!res.ok) throw new Error(`Vorschau konnte nicht geladen werden: ${await errorMessage(res)}`);
+  return res.blob();
+}
+
 // ============================================
 // Project documents (stage 3)
 // ============================================
@@ -179,14 +191,22 @@ export async function putRemoteProject(
   throw new Error(`Speichern in der Cloud fehlgeschlagen: ${await errorMessage(res)}`);
 }
 
-/** Delete in the cloud (tombstone); false if the revision did not match */
-export async function deleteRemoteProject(id: string, revision: number): Promise<boolean> {
+export type DeleteRemoteResult = { kind: 'ok' } | { kind: 'conflict'; revision: number };
+
+/**
+ * Delete in the cloud (tombstone). `conflict`: the project changed meanwhile (current revision).
+ * Already deleted or unknown counts as done.
+ */
+export async function deleteRemoteProject(id: string, revision: number): Promise<DeleteRemoteResult> {
   const res = await apiFetch(`/sync/projects/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: { 'If-Match': `"${revision}"` },
   });
   if (res.status === 401) throw new AuthRequiredError();
-  if (res.status === 409) return false;
+  if (res.status === 409) {
+    const body = (await res.json().catch(() => ({}))) as { revision?: number };
+    return { kind: 'conflict', revision: body.revision ?? 0 };
+  }
   if (!res.ok && res.status !== 404) throw new Error(`Löschen fehlgeschlagen: ${await errorMessage(res)}`);
-  return true;
+  return { kind: 'ok' };
 }

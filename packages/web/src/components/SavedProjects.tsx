@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAppStore } from '../store';
-import { useSyncStore, refreshRemoteProjects, downloadRemoteProject } from '../sync/runtime';
+import { useSyncStore, refreshRemoteProjects, downloadRemoteProject, dismissNotice } from '../sync/runtime';
+import { DeleteProjectDialog } from './DeleteProjectDialog';
 import { getSession, type AuthMode } from '../api/client';
 import { LoginDialog } from './LoginDialog';
 
@@ -27,7 +28,8 @@ function formatDate(iso: string): string {
  */
 export function SavedProjects() {
   const { savedProjects, loadSavedProjects, openProject, deleteProject, project } = useAppStore();
-  const { syncedIds, remoteOnly, remoteError } = useSyncStore();
+  const { syncedIds, remoteOnly, remoteError, notice, infos } = useSyncStore();
+  const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loginMode, setLoginMode] = useState<AuthMode | null>(null);
@@ -38,7 +40,7 @@ export function SavedProjects() {
   }, [loadSavedProjects]);
 
   const others = savedProjects.filter((p) => p.id !== project?.id);
-  if (others.length === 0 && remoteOnly.length === 0 && remoteError !== 'login') return null;
+  if (others.length === 0 && remoteOnly.length === 0 && remoteError !== 'login' && !notice) return null;
 
   const download = async (id: string) => {
     setLoading(id);
@@ -54,6 +56,18 @@ export function SavedProjects() {
 
   return (
     <div className="card" style={{ maxWidth: '600px', width: '100%' }} data-testid="saved-projects">
+      {notice && (
+        <div
+          role="status"
+          data-testid="sync-notice"
+          style={{ display: 'flex', gap: 'var(--spacing-sm)', alignItems: 'center', fontSize: '0.875rem', marginBottom: 'var(--spacing-md)' }}
+        >
+          <span style={{ flex: 1 }}>{notice}</span>
+          <button className="btn btn-secondary" onClick={dismissNotice} aria-label="Hinweis schließen">
+            ×
+          </button>
+        </div>
+      )}
       {others.length > 0 && (
         <>
           <h3 style={{ marginBottom: 'var(--spacing-md)' }}>Zuletzt bearbeitet</h3>
@@ -69,7 +83,15 @@ export function SavedProjects() {
                     )}
                     {p.name}
                   </div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>{formatDate(p.updatedAt)}</div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
+                    {formatDate(p.updatedAt)}
+                    {infos[p.id]?.phase === 'deleted' && (
+                      <span data-testid="remote-deleted-badge" style={{ color: '#c0392b' }}>
+                        {' '}
+                        · in der Cloud gelöscht – öffnen zum Wiederherstellen
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <button className="btn btn-primary" onClick={() => void openProject(p.id)}>
                   Öffnen
@@ -78,13 +100,11 @@ export function SavedProjects() {
                   className="btn btn-secondary"
                   title={`„${p.name}“ löschen`}
                   onClick={async () => {
-                    const synced = syncedIds.includes(p.id);
-                    const question = synced
-                      ? `Projekt „${p.name}“ auf diesem Gerät löschen? Die Kopie in der Cloud bleibt erhalten.`
-                      : `Projekt „${p.name}“ mit allen Bildern löschen?`;
-                    if (window.confirm(question)) {
+                    // Synced (and not already deleted in the cloud): only here or everywhere?
+                    if (syncedIds.includes(p.id) && infos[p.id]?.phase !== 'deleted') {
+                      setDeleting({ id: p.id, name: p.name });
+                    } else if (window.confirm(`Projekt „${p.name}“ mit allen Bildern löschen?`)) {
                       await deleteProject(p.id);
-                      if (synced) void refreshRemoteProjects();
                     }
                   }}
                 >
@@ -132,6 +152,16 @@ export function SavedProjects() {
             </div>
           )}
         </div>
+      )}
+
+      {deleting && (
+        <DeleteProjectDialog
+          project={deleting}
+          onDone={(deleted) => {
+            setDeleting(null);
+            if (deleted) void refreshRemoteProjects({ full: true });
+          }}
+        />
       )}
 
       {loginMode && (

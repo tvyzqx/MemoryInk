@@ -21,6 +21,7 @@ export interface ExportResult {
 }
 
 export type ExportProgress =
+  | { phase: 'sync' }
   | { phase: 'collect'; done: number; total: number }
   | { phase: 'upload' }
   | { phase: 'render' };
@@ -80,14 +81,15 @@ export async function exportProject(
     'templates.json',
   );
 
-  // 1. Local blobs from IndexedDB
+  // 1. Local originals from IndexedDB (previews of synced projects are never exported)
   const stored = await getProjectImageBlobs(project.id);
   const attached = new Set<string>();
+  const previews = new Set(stored.filter((img) => img.preview).map((img) => img.id));
   let done = 0;
   onProgress?.({ phase: 'collect', done, total: used.size });
 
   for (const img of stored) {
-    if (!used.has(img.id)) continue;
+    if (!used.has(img.id) || img.preview) continue;
     formData.append('images', img.blob, `${img.id}__${safeName(img.filename)}`);
     attached.add(img.id);
     onProgress?.({ phase: 'collect', done: ++done, total: used.size });
@@ -95,7 +97,8 @@ export async function exportProject(
 
   // 2. Remote images (immich, Google Photos, Dropbox, WebDAV …)
   for (const image of project.images) {
-    if (!used.has(image.id) || attached.has(image.id)) continue;
+    // An image with a preview only shows the preview's object URL — reported as missing instead
+    if (!used.has(image.id) || attached.has(image.id) || previews.has(image.id)) continue;
     const url = image.metadata.path;
     if (!url || !/^(https?:|blob:|data:)/.test(url)) continue;
     try {
@@ -113,7 +116,29 @@ export async function exportProject(
   onProgress?.({ phase: 'upload' });
   const request = apiFetch('/export', { method: 'POST', body: formData });
   onProgress?.({ phase: 'render' });
+  return readExportResponse(request);
+}
 
+/**
+ * Export a synced project on the server from its uploaded originals (stage 5) — the device
+ * needs no originals. The caller makes sure the server has the current state first.
+ */
+export async function exportProjectOnServer(
+  project: BookProject,
+  settings: Partial<ExportSettings> & { strict?: boolean },
+  templates: PageTemplate[],
+  onProgress?: (p: ExportProgress) => void,
+): Promise<ExportResult> {
+  onProgress?.({ phase: 'render' });
+  const request = apiFetch(`/projects/${encodeURIComponent(project.id)}/export`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...settings, templates: usedTemplates(project, templates) }),
+  });
+  return readExportResponse(request);
+}
+
+async function readExportResponse(request: Promise<Response>): Promise<ExportResult> {
   let response: Response;
   try {
     response = await request;

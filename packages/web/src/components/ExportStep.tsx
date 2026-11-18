@@ -12,6 +12,8 @@ import {
 } from '@memoryink/core';
 import {
   exportProject,
+  exportProjectOnServer,
+  usedImageIds,
   fetchExportCapabilities,
   getDownloadUrl,
   type ExportCapabilities,
@@ -21,6 +23,7 @@ import {
 } from '../api/export';
 import { AuthRequiredError, getSession, logout, type AuthMode, type SessionInfo } from '../api/client';
 import { LoginDialog } from './LoginDialog';
+import { useSyncStore, syncNow, ensureOriginals } from '../sync/runtime';
 
 const selectStyle = {
   width: '100%',
@@ -84,6 +87,8 @@ const SEVERITY_COLOR: Record<PreflightIssue['severity'], string> = {
 function progressLabel(p: ExportProgress | null): string {
   if (!p) return 'Exportiere…';
   switch (p.phase) {
+    case 'sync':
+      return 'Mit der Cloud abgleichen…';
     case 'collect':
       return `Bilder sammeln (${p.done}/${p.total})…`;
     case 'upload':
@@ -182,14 +187,29 @@ export function ExportStep() {
     void runExport();
   };
 
+  /**
+   * Synced projects are exported on the server from their originals (stage 5) once the server has
+   * the current state. Otherwise (offline, uploads pending) the browser sends the originals,
+   * downloading those that are only previews on this device.
+   */
+  const exportAnyProject = async (): Promise<ExportResult> => {
+    if (useSyncStore.getState().syncedIds.includes(project.id)) {
+      setProgress({ phase: 'sync' });
+      const info = await syncNow(project.id);
+      if (info.phase === 'idle') return exportProjectOnServer(project, exportSettings, pageTemplates, setProgress);
+      if (info.needsLogin) throw new AuthRequiredError(session?.authMode ?? 'token');
+      await ensureOriginals(project.id, usedImageIds(project));
+    }
+    return exportProject(project, exportSettings, pageTemplates, setProgress);
+  };
+
   const runExport = async () => {
     setIsExporting(true);
     setResult(null);
     setError(null);
     setErrorIssues([]);
     try {
-      const res = await exportProject(project, exportSettings, pageTemplates, setProgress);
-      setResult(res);
+      setResult(await exportAnyProject());
     } catch (err) {
       if (err instanceof AuthRequiredError) {
         // Session expired or revoked meanwhile
