@@ -66,6 +66,8 @@ function pushHistory(project: BookProject | null) {
     history.past.shift();
   }
   history.future = [];
+  // another edit in between ends a continuous one
+  lastCoalescedEdit = null;
 }
 
 /** Last continuous edit (colour picker, number field): events in a row form one undo step */
@@ -810,9 +812,12 @@ export const useAppStore = create<AppState>()(
     setSlotZoomPan: (pageIndex, slotId, zoom, panX, panY) =>
       set((state) => {
         if (!state.project) return state;
-        // No history push for zoom/pan — too granular (continuous dragging)
         const page = getPageAt(state.project, pageIndex);
         if (!page) return state;
+        const current = page.content.find((c) => c.slotId === slotId);
+        if (current?.type !== 'image' || (current.zoom === zoom && current.panX === panX && current.panY === panY)) return state;
+        // a continuous gesture (dragging, wheel, held key) is one undo step
+        pushHistoryCoalesced(state.project, `zoompan:${page.id}:${slotId}`);
         const content = page.content.map((c) =>
           c.slotId === slotId && c.type === 'image' ? { ...c, zoom, panX, panY } : c,
         );

@@ -257,3 +257,26 @@ describe('own templates', () => {
     expect(state()).toMatchObject({ step: 'edit', templateEditor: null });
   });
 });
+
+describe('zoom and framing in the undo history', () => {
+  it('makes a continuous gesture one undo step and ignores unchanged values', () => {
+    state().setSlotZoomPan(0, 'b', 1.6, 0.3, 0.3);
+    state().setSlotZoomPan(0, 'b', 1.7, 0.3, 0.3);
+    state().setSlotZoomPan(0, 'b', 1.7, 0.4, 0.3);
+    expect(slot(0, 'b')).toMatchObject({ zoom: 1.7, panX: 0.4 });
+    state().undo();
+    expect(slot(0, 'b')).toMatchObject({ zoom: 1.5, panX: 0.3, panY: 0.3 });
+    expect(state().canUndo()).toBe(false);
+    // unchanged values: no undo step
+    state().setSlotZoomPan(0, 'b', 1.5, 0.3, 0.3);
+    expect(state().canUndo()).toBe(false);
+  });
+
+  it('starts a new step after another edit', () => {
+    state().setSlotZoomPan(0, 'b', 2, 0.5, 0.5);
+    state().setSlotText(0, 'text', 'Neu');
+    state().setSlotZoomPan(0, 'b', 2.5, 0.5, 0.5);
+    state().undo();
+    expect(slot(0, 'b')!.zoom).toBe(2);
+  });
+});

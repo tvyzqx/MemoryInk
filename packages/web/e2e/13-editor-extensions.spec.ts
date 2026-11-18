@@ -131,6 +131,38 @@ test.describe('Editor-Ausbau', () => {
     await expect(img).toHaveCSS('object-fit', 'cover');
   });
 
+  test('Zoom und Ausschnitt per Tastatur, Zentrieren, Rückgängig', async ({ page }) => {
+    const { slots } = await pageWithTwoImages(page, tmpDir);
+    await slots.nth(0).click();
+    const toolbar = page.getByTestId('image-toolbar');
+    const box = slots.nth(0).getByTestId('slot-image').locator('..');
+    const centre = toolbar.getByTestId('image-centre');
+    await expect(centre).toBeDisabled();
+
+    // + zooms in 10 % per key, the arrow keys move the framing instead of turning the page
+    for (let i = 0; i < 5; i++) await page.keyboard.press('+');
+    await expect(toolbar.getByTestId('image-zoom-value')).toHaveText('150 %');
+    await expect(box).toHaveAttribute('style', /scale\(1\.5\) translate\(0%, 0%\)/);
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await expect(box).not.toHaveAttribute('style', /translate\(0%, 0%\)/);
+    await expect(page.locator('[data-page="1"]')).toHaveClass(/selected/);
+    await expect(centre).toBeEnabled();
+    await centre.click();
+    await expect(box).toHaveAttribute('style', /translate\(0%, 0%\)/);
+
+    // − zooms out, 0 resets and centres; Ctrl+Z undoes it
+    await slots.nth(0).click();
+    await page.keyboard.press('-');
+    await expect(toolbar.getByTestId('image-zoom-value')).toHaveText('140 %');
+    // keys within a second form one undo step — pause so that 0 is its own
+    await page.waitForTimeout(1100);
+    await page.keyboard.press('0');
+    await expect(toolbar.getByTestId('image-zoom-value')).toHaveText('100 %');
+    await page.keyboard.press('Control+z');
+    await expect(toolbar.getByTestId('image-zoom-value')).toHaveText('140 %');
+  });
+
   test('Mehrere Bilder mit Shift-Klick wählen und gemeinsam bearbeiten', async ({ page }) => {
     const { slots } = await pageWithTwoImages(page, tmpDir);
     const toolbar = page.getByTestId('image-toolbar');

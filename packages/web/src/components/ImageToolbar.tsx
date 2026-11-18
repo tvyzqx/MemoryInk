@@ -1,4 +1,5 @@
 import type { ImageFilter, ImageFit, ImageRotation, ImageSlotContent } from '@memoryink/core';
+import { MAX_ZOOM, MIN_ZOOM, isCentred, withZoom, zoomPanOf, type ZoomPan } from '../utils/zoom-pan';
 import { useAppStore, type ImageEdits } from '../store';
 
 interface ImageToolbarProps {
@@ -17,8 +18,6 @@ const FITS: { value: ImageFit; label: string; title: string }[] = [
 ];
 const FILL: { value: ImageFit; label: string; title: string } = { value: 'fill', label: 'Verzerren', title: 'Bild auf den Bildplatz strecken (Seitenverhältnis geht verloren)' };
 
-export const MIN_ZOOM = 1;
-export const MAX_ZOOM = 5;
 
 const FILTERS: { value: ImageFilter | ''; label: string }[] = [
   { value: '', label: 'Farbe' },
@@ -46,12 +45,11 @@ export function ImageToolbar({ pageIndex, slotId, content, slotFit, others = [] 
   // 'fill' is only offered where a template (or an older project) uses it
   const fits = fit === 'fill' || defaultFit === 'fill' ? [...FITS, FILL] : FITS;
 
-  const setZoom = (next: number) => {
-    const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next));
-    // back at 100 %: centre again (same as the mouse wheel)
-    if (z <= 1) setSlotZoomPan(pageIndex, slotId, 1, 0.5, 0.5);
-    else setSlotZoomPan(pageIndex, slotId, z, content.panX ?? 0.5, content.panY ?? 0.5);
-  };
+  const zoomPan = zoomPanOf(content);
+  const apply = (next: ZoomPan) => setSlotZoomPan(pageIndex, slotId, next.zoom, next.panX, next.panY);
+  // back at 100 %: centre again (same as the mouse wheel)
+  const setZoom = (next: number) => apply(withZoom(zoomPan, next));
+  const canCentre = fit === 'cover' && !multiple && zoom > 1 && !isCentred(zoomPan);
   const edited = all.some((s) => (s.content.rotation ?? 0) !== 0 || s.content.flipX || s.content.filter);
 
   return (
@@ -125,7 +123,7 @@ export function ImageToolbar({ pageIndex, slotId, content, slotFit, others = [] 
           multiple
             ? 'Zoom gilt je Bild — nur bei einem ausgewählten Bild'
             : fit === 'cover'
-              ? 'Zoom (auch per Mausrad); Ausschnitt mit der Maus verschieben'
+              ? 'Zoom (auch per Mausrad oder Tasten + / − / 0); Ausschnitt mit der Maus oder den Pfeiltasten verschieben'
               : 'Zoom nur bei „Füllen“'
         }
       >
@@ -144,6 +142,20 @@ export function ImageToolbar({ pageIndex, slotId, content, slotFit, others = [] 
           {fit === 'cover' && !multiple ? `${Math.round(zoom * 100)} %` : '–'}
         </span>
       </label>
+      <button
+        className="text-toolbar-btn"
+        data-testid="image-centre"
+        title="Ausschnitt zentrieren"
+        aria-label="Ausschnitt zentrieren"
+        disabled={!canCentre}
+        onClick={() => apply({ ...zoomPan, panX: 0.5, panY: 0.5 })}
+      >
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.2" />
+          <path d="M7 1v3M7 10v3M1 7h3M10 7h3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+          <circle cx="7" cy="7" r="1" fill="currentColor" />
+        </svg>
+      </button>
       <span className="text-toolbar-separator" />
       <select
         className="text-toolbar-select"

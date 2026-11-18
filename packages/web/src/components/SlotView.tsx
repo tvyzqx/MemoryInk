@@ -1,4 +1,5 @@
 import { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
+import { ZOOM_STEP, withZoom } from '../utils/zoom-pan';
 import {
   BACK_COVER_EDGES,
   BACK_COVER_PAGE_INDEX,
@@ -198,14 +199,8 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
     e.preventDefault();
     e.stopPropagation();
 
-    const delta = e.deltaY > 0 ? -0.1 : 0.1;
-    const newZoom = Math.min(5, Math.max(1, zoom + delta));
-
-    if (newZoom <= 1) {
-      setSlotZoomPan(pageIndex, slot.id, 1, 0.5, 0.5);
-    } else {
-      setSlotZoomPan(pageIndex, slot.id, newZoom, panX, panY);
-    }
+    const next = withZoom({ zoom, panX, panY }, zoom + (e.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP));
+    setSlotZoomPan(pageIndex, slot.id, next.zoom, next.panX, next.panY);
   }, [image, slot.type, slot.id, fit, zoom, panX, panY, pageIndex, setSlotZoomPan]);
 
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
