@@ -1,6 +1,7 @@
 import { useAppStore } from '../store';
 import { TextToolbar } from './TextToolbar';
 import { ImageToolbar } from './ImageToolbar';
+import { BookPreview } from './BookPreview';
 import { PageCanvas } from './PageCanvas';
 import {
   getPageAt,
@@ -27,6 +28,8 @@ export function EditStep() {
   const showSpreads = useAppStore((s) => s.showSpreads);
   const setShowSpreads = useAppStore((s) => s.setShowSpreads);
   const setPageBackground = useAppStore((s) => s.setPageBackground);
+  const bookPreviewOpen = useAppStore((s) => s.bookPreviewOpen);
+  const setBookPreviewOpen = useAppStore((s) => s.setBookPreviewOpen);
 
   if (!project) return null;
 
@@ -73,7 +76,14 @@ export function EditStep() {
 
   return (
     <>
-      <div style={{ marginBottom: 'var(--spacing-md)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 'var(--spacing-md)' }}>
+      {/* Page title on its own single line: its length must never change the height of the
+          bar (a shifting page makes the second click of a double-click miss the slot) */}
+      <div className="editor-page-title" data-testid="editor-page-title">
+        <span style={{ color: 'var(--color-text-muted)' }}>{selectionLabel(selectedPageIndex, project.pages.length)}</span>
+        <span style={{ margin: '0 0.5rem', color: 'var(--color-text-muted)' }}>·</span>
+        <span style={{ fontWeight: 500 }}>{template.name}</span>
+      </div>
+      <div className="editor-bar">
         <div className="undo-redo-group">
           <button
             className="btn btn-secondary btn-icon"
@@ -92,13 +102,6 @@ export function EditStep() {
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M13 8H4a3 3 0 0 0 0 6h3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/><path d="M10 5l3 3-3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
           </button>
         </div>
-        <div>
-          <span style={{ color: 'var(--color-text-muted)' }}>
-            {selectionLabel(selectedPageIndex, project.pages.length)}
-          </span>
-          <span style={{ margin: '0 0.5rem', color: 'var(--color-text-muted)' }}>·</span>
-          <span style={{ fontWeight: 500 }}>{template.name}</span>
-        </div>
         <button
           className={`btn btn-secondary editor-view-toggle${showSpreads ? ' active' : ''}`}
           onClick={() => setShowSpreads(!showSpreads)}
@@ -106,6 +109,14 @@ export function EditStep() {
           title="Linke und rechte Seite nebeneinander anzeigen (D)"
         >
           Doppelseite
+        </button>
+        <button
+          className="btn btn-secondary editor-view-toggle"
+          onClick={() => setBookPreviewOpen(true)}
+          data-testid="open-book-preview"
+          title="Das ganze Buch durchblättern, wie es gedruckt aussieht (B)"
+        >
+          Blättern
         </button>
         <label className="page-color-control" title="Hintergrundfarbe dieser Seite — wird im PDF bis in den Beschnitt gedruckt">
           Seitenfarbe
@@ -176,6 +187,8 @@ export function EditStep() {
       ) : (
         <PageCanvas selection={selectedPageIndex} selected />
       )}
+
+      {bookPreviewOpen && <BookPreview onClose={() => setBookPreviewOpen(false)} />}
 
       <div
         style={{

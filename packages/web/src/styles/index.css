@@ -867,3 +867,141 @@ body {
   outline-offset: 2px;
   z-index: 1;
 }
+
+/* ============================================
+   Book preview (Blättervorschau)
+   ============================================ */
+
+.book-preview {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  background: #1f2329;
+  color: #f1f5f9;
+}
+
+.book-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  font-size: 0.875rem;
+}
+
+.book-preview-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 0 0.75rem 1.5rem;
+}
+
+.book-preview-spread {
+  flex: 1;
+  max-width: min(1400px, calc((100vh - 9rem) * 2));
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+/* the fold of an open book: a soft shadow over the inner edges */
+.book-preview-spread > * {
+  position: relative;
+}
+
+.book-preview-spread:not(.book-preview-cover) > :first-child::after,
+.book-preview-spread:not(.book-preview-cover) > :last-child::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 6%;
+  pointer-events: none;
+}
+
+.book-preview-spread:not(.book-preview-cover) > :first-child::after {
+  right: 0;
+  background: linear-gradient(to left, rgba(0, 0, 0, 0.22), transparent);
+}
+
+.book-preview-spread:not(.book-preview-cover) > :last-child::after {
+  left: 0;
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.22), transparent);
+}
+
+.book-preview-cover {
+  gap: 4px;
+  box-shadow: none;
+}
+
+.book-preview-page {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.book-preview-empty {
+  background: transparent;
+  outline: 1px dashed rgba(255, 255, 255, 0.15);
+  outline-offset: -1px;
+}
+
+.book-preview-open {
+  display: block;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: zoom-in;
+}
+
+.book-preview-open > .book-preview-page {
+  pointer-events: none;
+}
+
+.book-preview-nav {
+  flex: none;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  font-size: 1.75rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.book-preview-nav:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+/* Editor bar above the page: one line of controls, the page title in a fixed single line */
+.editor-page-title {
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  height: 1.5rem;
+  line-height: 1.5rem;
+  margin-bottom: var(--spacing-xs, 0.25rem);
+}
+
+.editor-bar {
+  margin-bottom: var(--spacing-md);
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  justify-content: safe center;
+  gap: var(--spacing-sm);
+  white-space: nowrap;
+  /* narrow screens scroll instead of wrapping (wrapping would change the height) */
+  overflow-x: auto;
+}

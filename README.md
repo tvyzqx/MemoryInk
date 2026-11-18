@@ -12,7 +12,7 @@ Ein modernes Fotobuch-Erstellungstool mit automatischem Layout, Template-System 
 - **Automatische Sortierung** — Nach Datum, Format, GPS, Kamera
 - **Template-System** — Buch- und Seiten-Templates (JSON-basiert) mit visuellem Editor
 - **Auto-Layout** — chronologisch nach EXIF-Aufnahmedatum, Hoch-/Querformat passend zu den Slots, abwechslungsreiche Layouts, Cover mit Titel
-- **Visueller Editor** — maßstabsgetreu wie im Druck: Cover, Rückseite und Seiten bearbeiten, Zoom/Pan, Text inline mit eingebetteten Schriften, Drag & Drop, effektive Bildauflösung (dpi) pro Bildplatz mit Warnung unter 200 dpi bzw. unter dem Mindestwert des gewählten Druckerei-Presets (z. B. 250 dpi für „Professionelle Druckerei“), einblendbare Hilfslinien für Beschnitt und Sicherheitsabstand (Taste G), Text-Toolbar mit vertikaler Ausrichtung und Zeilenabstand, Doppelseiten-Ansicht (Taste D), Bilder per Drag & Drop zwischen Bildplätzen verschieben bzw. tauschen (auch zwischen den Seiten einer Doppelseite und mit dem Cover), Seite duplizieren, Hintergrundfarbe pro Seite (im PDF bis in den Beschnitt), Bild pro Bildplatz drehen (90°), spiegeln, Schwarzweiß/Sepia (Editor per CSS, Export mit denselben Farbmatrizen per sharp)
+- **Visueller Editor** — maßstabsgetreu wie im Druck: Cover, Rückseite und Seiten bearbeiten, Zoom/Pan, Text inline mit eingebetteten Schriften, Drag & Drop, effektive Bildauflösung (dpi) pro Bildplatz mit Warnung unter 200 dpi bzw. unter dem Mindestwert des gewählten Druckerei-Presets (z. B. 250 dpi für „Professionelle Druckerei“), einblendbare Hilfslinien für Beschnitt und Sicherheitsabstand (Taste G), Text-Toolbar mit vertikaler Ausrichtung und Zeilenabstand, Doppelseiten-Ansicht (Taste D), Bilder per Drag & Drop zwischen Bildplätzen verschieben bzw. tauschen (auch zwischen den Seiten einer Doppelseite und mit dem Cover), Seite duplizieren, Hintergrundfarbe pro Seite (im PDF bis in den Beschnitt), Bild pro Bildplatz drehen (90°), spiegeln, Schwarzweiß/Sepia (Editor per CSS, Export mit denselben Farbmatrizen per sharp), Blättervorschau des ganzen Buchs (Taste B, Doppelseiten wie gebunden, offline), Textüberlauf rot markiert
 - **Druckfertiger PDF-Export** — Innenteil + Umschlag (mit Buchrücken), Beschnitt, TrimBox/BleedBox, Schnittmarken, CMYK & PDF/X-1a/X-3/X-4 via Ghostscript (X-4 ab Ghostscript 10.05), Preflight-Prüfbericht
 - **Druckerei-Presets** — Pixum, CEWE, dm, Professionelle Druckereien (Fogra39)
 - **PWA** — Offline-fähig, installierbar auf Desktop & Mobile
@@ -362,6 +362,8 @@ Der Export (`packages/pdf-exporter`) erzeugt pro Buch bis zu drei Dateien:
 | `<Name>-cover.pdf` | Umschlag als Druckbogen: Rückseite \| Buchrücken \| Vorderseite |
 | `<Name>-report.json` | Prüfbericht (Preflight) mit Fehlern, Warnungen und Hinweisen |
 
+**Korrekturabzug:** Mit `"proof": true` (UI: Button „Korrekturabzug“) entsteht statt der Druckdateien **eine** Datei `<Name>-korrekturabzug.pdf` zum Ansehen und Weitergeben: Umschlag (Rückseite | Rücken | Vorderseite) und alle Doppelseiten im Endformat ohne Beschnitt und Marken, 150 dpi, RGB. Der Vermerk „KORREKTURABZUG – nicht für den Druck“ mit Projektname, Datum und Seitenangabe steht in einem 8 mm hohen Streifen **unter** jeder Seite, nie über dem Inhalt. Der Prüfbericht wird wie beim Export erstellt (`"proof": true` im Bericht). Die Option wird nicht im Projekt gespeichert.
+
 **Doppelseiten (Layflat):** Mit `"pageLayout": "spreads"` (UI: „Innenseiten → Doppelseiten“) enthält `<Name>-content.pdf` eine PDF-Seite pro aufgeschlagener Doppelseite: 1 rechts allein, dann 2|3, 4|5 … Endformat = 2 × Seitenbreite. Der Beschnitt liegt nur an den Außenkanten, nicht im Falz. Freie Hälften bleiben weiß. Der Prüfbericht nennt `pageLayout` und `contentPdfPageCount`.
 
 **Pipeline**
@@ -407,7 +409,7 @@ GET  /tmp-exports/:sessionId/:filename   — Download (temporär, Standard 30 mi
 GET  /exports/:id/:filename              — Download gespeicherter Projekt-Exporte
 ```
 
-Die Einstellungen werden serverseitig geprüft und begrenzt. Mit `"strict": true` bricht der Export bei Preflight-Fehlern mit HTTP 422 ab, ohne PDFs zu schreiben.
+Die Einstellungen werden serverseitig geprüft und begrenzt. Mit `"strict": true` bricht der Export bei Preflight-Fehlern mit HTTP 422 ab, ohne PDFs zu schreiben. Neue Felder: `safeMarginMm`, `gutterMarginMm` (0–50 mm) und `proof` (nur `true`); die Antwort enthält dann `downloadUrls.proof`.
 
 ## Druckerei-Presets
 

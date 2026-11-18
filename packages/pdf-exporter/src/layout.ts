@@ -62,6 +62,8 @@ export interface RenderPage {
   cropMarks: boolean;
   /** Additional fold marks (x positions in mm relative to the media box), e.g. spine edges */
   foldMarksX?: number[];
+  /** Proof page: only the trim area is shown, with this note in a footer band below it */
+  proof?: { left: string; right: string };
 }
 
 export interface LayoutContext {

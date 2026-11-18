@@ -132,10 +132,35 @@ export function renderCropMarks(page: RenderPage): string {
   )}</g></svg>`;
 }
 
+/** Height of the footer band below a proof page (mm) */
+export const PROOF_FOOTER_MM = 8;
+
+/** Size of the PDF page for a render page: the media box, or trim + footer for a proof */
+export function pageSize(page: RenderPage): { width: number; height: number } {
+  const g = page.geometry;
+  return page.proof
+    ? { width: g.trimBox.width, height: g.trimBox.height + PROOF_FOOTER_MM }
+    : { width: g.mediaWidth, height: g.mediaHeight };
+}
+
 export function renderPage(page: RenderPage): string {
   const g = page.geometry;
   const bg = `<div style="${rectStyle(g.bleedBox)};background:${safeColor(page.background, '#ffffff')}"></div>`;
   const body = page.elements.map(renderElement).join('');
+  if (page.proof) {
+    // Trim area only (what the bound book shows), the note in a band below — never over the page
+    const t = g.trimBox;
+    const size = pageSize(page);
+    return `<section class="page" style="width:${n(size.width)}mm;height:${n(size.height)}mm"><div style="position:absolute;left:0;top:0;width:${n(
+      t.width,
+    )}mm;height:${n(t.height)}mm;overflow:hidden"><div style="position:absolute;left:${n(-t.x)}mm;top:${n(-t.y)}mm;width:${n(
+      g.mediaWidth,
+    )}mm;height:${n(g.mediaHeight)}mm">${bg}${body}</div></div><div class="proof-footer" style="position:absolute;left:0;top:${n(
+      t.height,
+    )}mm;width:${n(t.width)}mm;height:${PROOF_FOOTER_MM}mm"><span>${escapeHtml(page.proof.left)}</span><span>${escapeHtml(
+      page.proof.right,
+    )}</span></div></section>`;
+  }
   return `<section class="page" style="width:${n(g.mediaWidth)}mm;height:${n(g.mediaHeight)}mm">${bg}${body}${renderCropMarks(
     page,
   )}</section>`;
@@ -147,7 +172,7 @@ export function renderPage(page: RenderPage): string {
 export function renderDocument(pages: RenderPage[], title = 'MemoryInk', fontCss = ''): string {
   const first = pages[0];
   if (!first) throw new Error('renderDocument: no pages');
-  const { mediaWidth, mediaHeight } = first.geometry;
+  const { width: mediaWidth, height: mediaHeight } = pageSize(first);
 
   return `<!DOCTYPE html>
 <html lang="de">
@@ -161,6 +186,7 @@ ${fontCss}
 html, body { margin: 0; padding: 0; background: #ffffff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .page { position: relative; overflow: hidden; break-after: page; page-break-after: always; }
 .page:last-child { break-after: auto; page-break-after: auto; }
+.proof-footer { display: flex; align-items: center; justify-content: space-between; gap: 4mm; padding: 0 1mm; border-top: 0.2mm solid #bbbbbb; font: 7pt 'Open Sans', sans-serif; color: #666666; white-space: nowrap; overflow: hidden; }
 </style>
 </head>
 <body>

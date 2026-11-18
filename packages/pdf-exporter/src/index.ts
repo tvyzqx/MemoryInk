@@ -1,4 +1,5 @@
 import puppeteer, { type Browser } from 'puppeteer';
+import { PDFDocument } from 'pdf-lib';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -21,8 +22,9 @@ import {
 } from '@memoryink/core';
 import { ImagePreparer } from './images.js';
 import { layoutContentPage, layoutCover, layoutSpread, type LayoutContext, type RenderPage } from './layout.js';
-import { renderDocument } from './html.js';
+import { pageSize, renderDocument } from './html.js';
 import { applyPageBoxes } from './boxes.js';
+import { grayNeutralColors } from './neutral-gray.js';
 import { fontCssForPages } from './fonts.js';
 import {
   convertToCmyk,
@@ -38,6 +40,7 @@ export { escapeHtml, renderDocument, renderPage } from './html.js';
 export { layoutContentPage, layoutCover, layoutSpread, resolveImagePath } from './layout.js';
 export type { RenderPage, RenderElement } from './layout.js';
 export { applyPageBoxes, readPageBoxes, readInfo, readFontNames } from './boxes.js';
+export { grayNeutralColors, grayNeutralOperators } from './neutral-gray.js';
 export {
   ghostscriptVersion,
   resolveCmykProfile,
@@ -79,9 +82,14 @@ export { bundledFontCss, usedBundledFamilies } from './fonts.js';
 // Types
 // ============================================
 
+/** Image resolution of a proof (Korrekturabzug) */
+export const PROOF_DPI = 150;
+
 export interface ExportResult {
   coverPath?: string;
   contentPath?: string;
+  /** Proof PDF (settings.proof) — then there are no cover/content files */
+  proofPath?: string;
   reportPath: string;
   /** Number of PDF pages written (the cover spread counts as 1) */
   pageCount: number;
@@ -195,7 +203,7 @@ async function renderPdf(
       slotId: o.slotId,
     }));
 
-    const { mediaWidth, mediaHeight } = pages[0]!.geometry;
+    const { width: mediaWidth, height: mediaHeight } = pageSize(pages[0]!);
     const pdf = await tab.pdf({
       width: `${mediaWidth}mm`,
       height: `${mediaHeight}mm`,
@@ -232,8 +240,10 @@ async function writePdf(opts: WriteOptions): Promise<TextOverflow[]> {
     return overflow;
   }
 
+  // black / gray text and lines: black ink only (see neutral-gray.ts)
+  const { pdf: neutral } = await grayNeutralColors(boxed);
   const rgbPath = path.join(opts.workDir, `${opts.name}-rgb.pdf`);
-  await fs.writeFile(rgbPath, boxed);
+  await fs.writeFile(rgbPath, neutral);
   await convertToCmyk({
     inputPath: rgbPath,
     outputPath: opts.outputPath,
@@ -268,7 +278,20 @@ export async function exportToPdf(
   settings: Partial<ExportSettings> = {},
   options: ExportOptions = {},
 ): Promise<ExportResult> {
-  const opts: ExportSettings = { ...DEFAULT_EXPORT_SETTINGS, ...stripUndefined(settings) };
+  let opts: ExportSettings = { ...DEFAULT_EXPORT_SETTINGS, ...stripUndefined(settings) };
+  if (opts.proof) {
+    // Korrekturabzug: fast and small — spreads as the book shows them, RGB, no marks
+    opts = {
+      ...opts,
+      pageLayout: 'spreads',
+      includeCropMarks: false,
+      colorProfile: 'sRGB',
+      pdfXConformance: 'none',
+      format: 'pdf',
+      dpi: Math.min(opts.dpi, PROOF_DPI),
+      quality: Math.min(opts.quality, 80),
+    };
+  }
   const preset = opts.printServiceId
     ? PRINT_SERVICE_PRESETS.find((p) => p.id === opts.printServiceId)
     : undefined;
@@ -354,7 +377,12 @@ export async function exportToPdf(
       const n = project.pages.length;
       const at = (s: number | null) => (s !== null && s >= 1 && s <= n ? { page: project.pages[s - 1]!, pageNumber: s } : null);
       for (const spread of allSpreads(n).filter((sp) => sp.kind === 'pages')) {
-        contentPages.push(await layoutSpread(at(spread.left), at(spread.right), ctx));
+        const page = await layoutSpread(at(spread.left), at(spread.right), ctx);
+        const sides = [spread.left, spread.right].filter((s): s is number => s !== null && s >= 1 && s <= n);
+        if (opts.proof) {
+          page.proof = { left: '', right: sides.length > 1 ? `Seiten ${sides[0]}–${sides[1]}` : `Seite ${sides[0] ?? ''}` };
+        }
+        contentPages.push(page);
       }
       issues.push({
         severity: 'info',
@@ -393,6 +421,7 @@ export async function exportToPdf(
       iccProfile: cmyk ? path.basename(cmyk.profile.path) : undefined,
       dpi: opts.dpi,
       printServiceId: preset?.id,
+      ...(opts.proof ? { proof: true } : {}),
       issues,
       ok: !issues.some((i) => i.severity === 'error'),
     };
@@ -407,7 +436,38 @@ export async function exportToPdf(
     const result: ExportResult = { pageCount: 0, reportPath, report };
 
     const overflow: TextOverflow[] = [];
-    if (coverLayout) {
+    if (opts.proof) {
+      const note = `KORREKTURABZUG – nicht für den Druck · ${title} · ${new Date().toLocaleDateString('de-DE')}`;
+      const groups: RenderPage[][] = [];
+      if (coverLayout) {
+        coverLayout.page.proof = {
+          left: note,
+          right: `Umschlag: Rückseite | Rücken ${coverLayout.geometry.spineWidth} mm | Vorderseite`,
+        };
+        groups.push([coverLayout.page]);
+      }
+      if (contentPages.length > 0) {
+        for (const p of contentPages) p.proof = { left: note, right: p.proof?.right ?? '' };
+        groups.push(contentPages);
+      }
+      // cover and spreads differ in size: render separately, then join
+      const merged = await PDFDocument.create();
+      merged.setTitle(`${title} – Korrekturabzug`);
+      for (const [i, pages] of groups.entries()) {
+        const rendered = await renderPdf(pages, `${title} – Korrekturabzug`, workDir, `proof-${i}`);
+        overflow.push(...rendered.overflow);
+        const doc = await PDFDocument.load(rendered.pdf);
+        for (const page of await merged.copyPages(doc, doc.getPageIndices())) merged.addPage(page);
+      }
+      if (groups.length > 0) {
+        const proofPath = path.join(outputDir, `${baseName}-korrekturabzug.pdf`);
+        await fs.writeFile(proofPath, await merged.save());
+        result.proofPath = proofPath;
+        result.pageCount = merged.getPageCount();
+      }
+    }
+
+    if (coverLayout && !opts.proof) {
       const coverPath = path.join(outputDir, `${baseName}-cover.pdf`);
       overflow.push(...await writePdf({
         pages: [coverLayout.page],
@@ -422,7 +482,7 @@ export async function exportToPdf(
       result.pageCount += 1;
     }
 
-    if (contentPages.length > 0) {
+    if (contentPages.length > 0 && !opts.proof) {
       const contentPath = path.join(outputDir, `${baseName}-content.pdf`);
       overflow.push(...await writePdf({
         pages: contentPages,

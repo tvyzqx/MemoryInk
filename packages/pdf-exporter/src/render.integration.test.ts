@@ -349,6 +349,75 @@ describe.skipIf(!chromeAvailable || !gsAvailable)('PDF comparison (Ghostscript r
     expect(dist(at(r, 180, 140), sp.tl!)).toBeLessThan(6);
   }, 120_000);
 
+  it('proof (Korrekturabzug): one RGB PDF, cover + spreads in trim size, note only below the page', async () => {
+    const res = await exportToPdf(project, templates, path.join(dir, 'proof'), {
+      proof: true,
+      spineWidthMm: 10,
+      colorProfile: 'CMYK',
+      pdfXConformance: 'PDF/X-4:2010',
+      dpi: 300,
+    });
+    expect(res.coverPath).toBeUndefined();
+    expect(res.contentPath).toBeUndefined();
+    expect(path.basename(res.proofPath!)).toBe('Vergleich-korrekturabzug.pdf');
+    expect(res.report).toMatchObject({ proof: true, colorSpace: 'RGB', pdfx: null, dpi: 150, pageLayout: 'spreads' });
+    // cover + [_ | 1] + [2 | 3]
+    expect(res.pageCount).toBe(3);
+
+    const pdf = await fs.readFile(res.proofPath!);
+    const { readPageBoxes } = await import('./index.js');
+    const boxes = await readPageBoxes(pdf);
+    expect(boxes[0]!.media.width).toBeCloseTo(2 * TRIM + 10, 0); // back | spine | front, no bleed
+    expect(boxes[1]!.media.width).toBeCloseTo(2 * TRIM, 0);
+    expect(boxes[1]!.media.height).toBeCloseTo(TRIM + 8, 0); // + footer band
+
+    // spread 2 = pages 2 | 3: page 2 (own colour) left, page 3 right; the trim edge is the PDF edge
+    const r = await renderPage(res.proofPath!, 3);
+    const px = (xMm: number, yMm: number): Rgb => {
+      const i = (Math.round(yMm * PX_PER_MM) * r.width + Math.round(xMm * PX_PER_MM)) * r.channels;
+      return [r.data[i]!, r.data[i + 1]!, r.data[i + 2]!];
+    };
+    expect(dist(px(0.5, 100), hex(PAGE_COLOR))).toBeLessThan(12);
+    // page 3: grayscale hero at the top left of the right half
+    expect(dist(px(TRIM + 50, 20), [78, 78, 78])).toBeLessThan(10);
+    // footer band: white with grey text, nothing of the page bleeds into it
+    let text = 0;
+    for (let x = 1; x < 2 * TRIM - 1; x += 0.5) {
+      const c = px(x, TRIM + 4);
+      if (Math.max(...c) < 200) text++;
+      expect(dist(c, hex(PAGE_COLOR))).toBeGreaterThan(30);
+    }
+    expect(text).toBeGreaterThan(20);
+  }, 120_000);
+
+  it('CMYK: black text uses the black ink only, coloured text all inks it needs', async () => {
+    const black: BookProject = {
+      ...project,
+      pages: [
+        { id: 'k1', templateId: 'cmp', background: '#ffffff', content: [{ slotId: 'text', type: 'text', text: 'Schwarz', style: { color: '#000000' } }] },
+        { id: 'k2', templateId: 'cmp', background: '#ffffff', content: [{ slotId: 'text', type: 'text', text: 'Blau' }] },
+      ],
+    };
+    for (const pdfx of ['PDF/X-1a:2001', 'PDF/X-4:2010'] as const) {
+      const res = await exportToPdf(black, templates, path.join(dir, `ink-${pdfx.slice(6, 8)}`), {
+        target: 'content',
+        colorProfile: 'CMYK',
+        pdfXConformance: pdfx,
+      });
+      const { stdout } = await execFileAsync(GS_BINARY, ['-q', '-o', '-', '-sDEVICE=inkcov', res.contentPath!]);
+      const [k1, k2] = stdout
+        .trim()
+        .split('\n')
+        .map((l) => l.trim().split(/\s+/).slice(0, 4).map(Number));
+      // page 1: crop marks and black text → K only
+      expect(k1!.slice(0, 3)).toEqual([0, 0, 0]);
+      expect(k1![3]).toBeGreaterThan(0.001);
+      // page 2: blue text needs cyan and magenta
+      expect(k2![0]).toBeGreaterThan(0.001);
+      expect(k2![1]).toBeGreaterThan(0.0005);
+    }
+  }, 120_000);
+
   it('CMYK (PDF/X-3) export keeps positions and roughly the colours', async () => {
     const res = await exportToPdf(project, templates, path.join(dir, 'cmyk'), {
       target: 'content',

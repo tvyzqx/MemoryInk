@@ -375,6 +375,12 @@ export interface ExportSettings {
    * Default: the preset, else `recommendedGutterMm` (binding, book thickness, layflat).
    */
   gutterMarginMm?: number;
+  /**
+   * Proof (Korrekturabzug) instead of print files: one PDF with the cover and all spreads in
+   * the trim size (no bleed, no marks), 150 dpi, RGB, a footer note outside the page.
+   * A one-off request option — not stored with the project.
+   */
+  proof?: boolean;
 }
 
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {

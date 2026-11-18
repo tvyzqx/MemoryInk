@@ -148,7 +148,9 @@ describe('preflightProject', () => {
     expect(dup.map((d) => d.message)).toEqual(
       expect.arrayContaining([expect.stringContaining('Cover, Seite 3'), expect.stringContaining('Seite 1, Seite 2')]),
     );
-    expect(dup.find((d) => d.imageId === 'b')).toMatchObject({ page: 2, pageId: 'p2' });
+    expect(dup.find((d) => d.imageId === 'b')).toMatchObject({ page: 2, pageId: 'p2', severity: 'warning' });
+    // cover photo again inside: only a hint
+    expect(dup.find((d) => d.imageId === 'a')).toMatchObject({ severity: 'info' });
   });
 
   it('page count: odd without preset, preset rules with preset', () => {

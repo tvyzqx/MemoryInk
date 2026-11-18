@@ -610,6 +610,8 @@ export interface ExportReport {
   iccProfile?: string;
   dpi: number;
   printServiceId?: string;
+  /** Proof (Korrekturabzug): one RGB PDF of the trimmed spreads, not for print */
+  proof?: boolean;
   issues: PreflightIssue[];
   /** No issues of severity 'error' */
   ok: boolean;

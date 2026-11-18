@@ -17,6 +17,8 @@ export interface ExportResult {
     cover: string | null;
     content: string | null;
     report: string | null;
+    /** Proof PDF (Korrekturabzug) — only for `proof: true` */
+    proof?: string | null;
   };
 }
 

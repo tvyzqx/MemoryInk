@@ -40,6 +40,11 @@ describe('sanitizeSettings', () => {
     expect(sanitizeSettings({ gutterMarginMm: 'breit' })).not.toHaveProperty('gutterMarginMm');
   });
 
+  it('passes the proof flag only as true', () => {
+    expect(sanitizeSettings({ proof: true }).proof).toBe(true);
+    expect(sanitizeSettings({ proof: 'yes' })).not.toHaveProperty('proof');
+  });
+
   it('handles garbage input', () => {
     expect(sanitizeSettings(null)).toEqual({});
     expect(sanitizeSettings('x')).toEqual({});

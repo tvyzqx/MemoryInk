@@ -73,8 +73,10 @@ export async function bundledFontCss(families: Iterable<string>): Promise<string
 
 /** Font CSS for all text on the given pages */
 export function fontCssForPages(pages: RenderPage[]): Promise<string> {
-  const families = pages.flatMap((p) =>
-    p.elements.filter((e) => e.kind === 'text').map((e) => (e.kind === 'text' ? e.style.fontFamily : undefined)),
-  );
+  const families = pages.flatMap((p) => [
+    ...p.elements.filter((e) => e.kind === 'text').map((e) => (e.kind === 'text' ? e.style.fontFamily : undefined)),
+    // the proof footer uses the default font
+    ...(p.proof ? [undefined] : []),
+  ]);
   return bundledFontCss(usedBundledFamilies(families));
 }

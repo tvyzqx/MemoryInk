@@ -197,6 +197,9 @@ export interface AppState {
   /** Show left and right page side by side */
   showSpreads: boolean;
   setShowSpreads: (show: boolean) => void;
+  /** Leaf through the whole book (not persisted) */
+  bookPreviewOpen: boolean;
+  setBookPreviewOpen: (open: boolean) => void;
 
   // Undo/Redo
   undo: () => void;
@@ -665,6 +668,8 @@ export const useAppStore = create<AppState>()(
       writeViewOption('showGuides', show);
       set({ showGuides: show });
     },
+    bookPreviewOpen: false,
+    setBookPreviewOpen: (open) => set({ bookPreviewOpen: open }),
     showSpreads: readViewOption('showSpreads', false),
     setShowSpreads: (show) => {
       writeViewOption('showSpreads', show);

@@ -74,6 +74,7 @@ export function sanitizeSettings(input: unknown): Partial<ExportSettings> {
     pageLayout: pick(s.pageLayout, ['single', 'spreads'] as const),
     safeMarginMm: num(s.safeMarginMm, 0, 50),
     gutterMarginMm: num(s.gutterMarginMm, 0, 50),
+    proof: s.proof === true ? true : undefined,
   };
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
 }
@@ -128,6 +129,7 @@ function exportResponse(result: ExportResult, prefix: string, id: string) {
       cover: fileUrl(prefix, id, result.coverPath),
       content: fileUrl(prefix, id, result.contentPath),
       report: fileUrl(prefix, id, result.reportPath),
+      proof: fileUrl(prefix, id, result.proofPath),
     },
   };
 }

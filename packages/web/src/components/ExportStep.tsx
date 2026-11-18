@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../store';
 import {
   computeCoverGeometry,
@@ -134,6 +134,8 @@ export function ExportStep() {
   const [result, setResult] = useState<ExportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [errorIssues, setErrorIssues] = useState<PreflightIssue[]>([]);
+  /** The last request was a proof (continues after a login) */
+  const pendingProof = useRef(false);
 
   const preset = PRINT_SERVICE_PRESETS.find((p) => p.id === exportSettings.printServiceId);
   const [capabilities, setCapabilities] = useState<ExportCapabilities | null>(null);
@@ -211,12 +213,13 @@ export function ExportStep() {
     return value.trim() === '' || !Number.isFinite(n) ? undefined : Math.min(50, Math.max(0, n));
   };
 
-  const handleExport = () => {
+  const handleExport = (proof = false) => {
+    pendingProof.current = proof;
     if (needsLogin) {
       setLoginMode(session.authMode);
       return;
     }
-    void runExport();
+    void runExport(proof);
   };
 
   /**
@@ -224,24 +227,27 @@ export function ExportStep() {
    * the current state. Otherwise (offline, uploads pending) the browser sends the originals,
    * downloading those that are only previews on this device.
    */
-  const exportAnyProject = async (): Promise<ExportResult> => {
+  const exportAnyProject = async (proof: boolean): Promise<ExportResult> => {
+    // the proof flag is a one-off request option, not stored with the project
+    const settings = proof ? { ...exportSettings, proof: true } : exportSettings;
     if (useSyncStore.getState().syncedIds.includes(project.id)) {
       setProgress({ phase: 'sync' });
       const info = await syncNow(project.id);
-      if (info.phase === 'idle') return exportProjectOnServer(project, exportSettings, pageTemplates, setProgress);
+      if (info.phase === 'idle') return exportProjectOnServer(project, settings, pageTemplates, setProgress);
       if (info.needsLogin) throw new AuthRequiredError(session?.authMode ?? 'token');
       await ensureOriginals(project.id, usedImageIds(project));
     }
-    return exportProject(project, exportSettings, pageTemplates, setProgress);
+    return exportProject(project, settings, pageTemplates, setProgress);
   };
 
-  const runExport = async () => {
+  const runExport = async (proof = pendingProof.current) => {
+    pendingProof.current = proof;
     setIsExporting(true);
     setResult(null);
     setError(null);
     setErrorIssues([]);
     try {
-      setResult(await exportAnyProject());
+      setResult(await exportAnyProject(proof));
     } catch (err) {
       if (err instanceof AuthRequiredError) {
         // Session expired or revoked meanwhile
@@ -614,9 +620,18 @@ export function ExportStep() {
             }}
           >
             <div style={{ fontWeight: 600, marginBottom: 'var(--spacing-sm)' }}>
-              {result.report.ok ? '✓ Export erfolgreich' : '⚠ Export erstellt — bitte Hinweise prüfen'}
+              {result.report.proof
+                ? '✓ Korrekturabzug erstellt — nicht für den Druck'
+                : result.report.ok
+                  ? '✓ Export erfolgreich'
+                  : '⚠ Export erstellt — bitte Hinweise prüfen'}
             </div>
             <div style={{ display: 'flex', gap: 'var(--spacing-sm)', flexWrap: 'wrap', marginBottom: 'var(--spacing-sm)' }}>
+              {result.downloadUrls.proof && (
+                <a className="btn btn-secondary" href={getDownloadUrl(result.downloadUrls.proof)} download>
+                  ⬇ Korrekturabzug
+                </a>
+              )}
               {result.downloadUrls.cover && (
                 <a className="btn btn-secondary" href={getDownloadUrl(result.downloadUrls.cover)} download>
                   ⬇ Umschlag
@@ -675,7 +690,16 @@ export function ExportStep() {
           <button className="btn btn-secondary" onClick={() => setStep('edit')} disabled={isExporting}>
             ← Zurück
           </button>
-          <button className="btn btn-primary" onClick={handleExport} disabled={isExporting} style={{ flex: 1 }}>
+          <button
+            className="btn btn-secondary"
+            onClick={() => handleExport(true)}
+            disabled={isExporting}
+            data-testid="export-proof"
+            title="Ein PDF zum Ansehen und Weitergeben: Umschlag und Doppelseiten im Endformat, 150 dpi, mit Vermerk „Korrekturabzug“ unter jeder Seite — nicht für den Druck"
+          >
+            Korrekturabzug
+          </button>
+          <button className="btn btn-primary" onClick={() => handleExport(false)} disabled={isExporting} style={{ flex: 1 }}>
             {isExporting ? progressLabel(progress) : needsLogin ? 'Anmelden und exportieren' : 'PDF exportieren'}
           </button>
         </div>

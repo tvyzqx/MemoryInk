@@ -298,8 +298,10 @@ export function preflightProject(input: PreflightInput): PreflightIssue[] {
     if (uses.length < 2) continue;
     const name = project.images.find((i) => i.id === ids[0])?.metadata.filename ?? 'Bild';
     const second = uses[1]!;
+    // the cover photo shown again inside is usually intended (auto layout does it too)
+    const insideOnly = uses.filter((u) => u.ref !== 'cover').length >= 2;
     issues.push({
-      severity: 'warning',
+      severity: insideOnly ? 'warning' : 'info',
       code: 'IMAGE_DUPLICATE',
       message: `Bild „${name}“ kommt ${uses.length}-mal im Buch vor: ${[...new Set(uses.map((u) => u.label))].join(', ')}.`,
       page: second.ref,

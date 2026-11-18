@@ -3,9 +3,7 @@ import {
   BACK_COVER_EDGES,
   BACK_COVER_PAGE_INDEX,
   COVER_PAGE_INDEX,
-  DEFAULT_FONT_FAMILY,
   FRONT_COVER_EDGES,
-  MM_PER_PT,
   rotatedSize,
   dpiLevel,
   minEffectiveDpiForPreset,
@@ -18,6 +16,7 @@ import {
 } from '@memoryink/core';
 import { useAppStore } from '../store';
 import { SlotImage } from './SlotImage';
+import { printTextCss, resolveTextStyle } from './slotText';
 
 const fmtMm = (mm: number) => mm.toLocaleString('de-DE', { maximumFractionDigits: 1 });
 
@@ -103,23 +102,9 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
   const minDpi = useAppStore((s) => minEffectiveDpiForPreset(s.exportSettings.printServiceId));
   const quality = dpi === null ? null : dpiLevel(dpi, minDpi);
 
-  // Resolve text style: template defaults merged with content overrides
-  const textStyle = {
-    fontFamily: textContent?.style?.fontFamily ?? slot.textStyle?.fontFamily,
-    fontSize: textContent?.style?.fontSize ?? slot.textStyle?.fontSize ?? 12,
-    fontWeight: textContent?.style?.fontWeight ?? slot.textStyle?.fontWeight,
-    fontStyle: textContent?.style?.fontStyle,
-    color: textContent?.style?.color ?? slot.textStyle?.color,
-    align: textContent?.style?.align ?? slot.textStyle?.align ?? 'center',
-    verticalAlign: textContent?.style?.verticalAlign ?? slot.textStyle?.verticalAlign ?? 'middle',
-    lineHeight: textContent?.style?.lineHeight ?? slot.textStyle?.lineHeight ?? 1.4,
-  };
-
-  // Font size is stored in pt (print size). The page preview is a size container,
-  // so 100cqw equals the page width — this keeps text exactly to scale with the PDF.
-  const fontSizeCss = `calc(${textStyle.fontSize} * ${MM_PER_PT} / ${pageWidthMm} * 100cqw)`;
-  const quote = (f: string) => (/^(serif|sans-serif|monospace|cursive)$/.test(f) ? f : `'${f}'`);
-  const fontFamilyCss = `${quote(textStyle.fontFamily || DEFAULT_FONT_FAMILY)}, sans-serif`;
+  // Text style and print-scale CSS — shared with the book preview
+  const textStyle = resolveTextStyle(slot, textContent);
+  const textCss = printTextCss(textStyle, pageWidthMm);
 
   // Text that does not fit the slot is cut off in the PDF (same layout engine: Chromium).
   // Measured after every render: the text's line boxes against the slot box.
@@ -349,25 +334,11 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
           onBlur={handleTextBlur}
           onKeyDown={isEditing ? handleTextKeyDown : undefined}
           style={{
-            display: 'flex',
-            alignItems:
-              textStyle.verticalAlign === 'top' ? 'flex-start' : textStyle.verticalAlign === 'bottom' ? 'flex-end' : 'center',
-            justifyContent: textStyle.align === 'left' ? 'flex-start' : textStyle.align === 'right' ? 'flex-end' : 'center',
-            width: '100%',
-            height: '100%',
+            ...textCss,
             background: textContent?.text ? 'transparent' : 'var(--color-background)',
-            color: textContent ? (textStyle.color ?? '#000000') : 'var(--color-text-muted)',
-            fontFamily: fontFamilyCss,
-            fontSize: textContent?.text || isEditing ? fontSizeCss : undefined,
-            fontWeight: textStyle.fontWeight,
-            fontStyle: textStyle.fontStyle,
-            lineHeight: textStyle.lineHeight,
-            textAlign: textStyle.align as React.CSSProperties['textAlign'],
-            padding: 0,
+            color: textContent ? textCss.color : 'var(--color-text-muted)',
+            fontSize: textContent?.text || isEditing ? textCss.fontSize : undefined,
             outline: 'none',
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-            overflowWrap: 'break-word',
           }}
         >
           {textContent?.text ?? (isEditing ? '' : 'Doppelklick zum Bearbeiten')}

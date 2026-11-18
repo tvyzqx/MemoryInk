@@ -7,6 +7,8 @@ export function useKeyboardShortcuts() {
     const handleKeyDown = (e: KeyboardEvent) => {
       const state = useAppStore.getState();
       const mod = e.ctrlKey || e.metaKey;
+      // the book preview handles its own keys; nothing in the editor may change meanwhile
+      if (state.bookPreviewOpen) return;
 
       // Ignore shortcuts when editing text (contentEditable, input, textarea, select)
       const target = e.target as HTMLElement;
@@ -57,6 +59,13 @@ export function useKeyboardShortcuts() {
       if (!mod && !e.altKey && (e.key === 'd' || e.key === 'D') && state.step === 'edit') {
         e.preventDefault();
         state.setShowSpreads(!state.showSpreads);
+        return;
+      }
+
+      // B: leaf through the book
+      if (!mod && !e.altKey && (e.key === 'b' || e.key === 'B') && state.step === 'edit' && state.project) {
+        e.preventDefault();
+        state.setBookPreviewOpen(true);
         return;
       }
 
