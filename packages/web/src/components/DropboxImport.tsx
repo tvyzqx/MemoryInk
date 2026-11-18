@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useAppStore } from '../store';
-import type { ProjectImage, ImageMetadata } from '@memoryink/core';
-import { generateId } from '@memoryink/core';
+import { guessImageMimeType } from '../api/remote-import';
+import { useRemoteImport, progressLabel } from '../hooks/useRemoteImport';
 
 // ============================================
 // Dropbox Chooser API types
@@ -67,6 +66,8 @@ function loadDropboxSdk(appKey: string): Promise<void> {
 // ============================================
 
 interface Props {
+  /** Name typed in the import step */
+  projectName: string;
   onImported: () => void;
 }
 
@@ -74,12 +75,12 @@ type Phase = 'loading' | 'not-configured' | 'ready' | 'picking' | 'picked';
 
 const IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif', '.tiff', '.tif'];
 
-export function DropboxImport({ onImported }: Props) {
-  const { project, addImages, bookTemplates, createProject } = useAppStore();
+export function DropboxImport({ projectName, onImported }: Props) {
   const [phase, setPhase] = useState<Phase>('loading');
-  const [error, setError] = useState('');
+  const [pickError, setPickError] = useState('');
   const [pickedFiles, setPickedFiles] = useState<DropboxFile[]>([]);
-  const [importing, setImporting] = useState(false);
+  const { run, cancel, progress, importing, error: importError } = useRemoteImport(projectName, onImported);
+  const error = pickError || importError;
 
   const appKey = import.meta.env.VITE_DROPBOX_APP_KEY as string | undefined;
 
@@ -93,7 +94,7 @@ export function DropboxImport({ onImported }: Props) {
 
   const handleChoose = useCallback(() => {
     if (!window.Dropbox) return;
-    setError('');
+    setPickError('');
     setPhase('picking');
 
     window.Dropbox.choose({
@@ -104,7 +105,7 @@ export function DropboxImport({ onImported }: Props) {
         setPickedFiles(images);
         setPhase(images.length > 0 ? 'picked' : 'ready');
         if (images.length === 0) {
-          setError('Keine unterstützten Bilddateien ausgewählt.');
+          setPickError('Keine unterstützten Bilddateien ausgewählt.');
         }
       },
       cancel: () => setPhase('ready'),
@@ -114,41 +115,16 @@ export function DropboxImport({ onImported }: Props) {
     });
   }, []);
 
-  const handleImport = useCallback(async () => {
-    if (!pickedFiles.length) return;
-    setImporting(true);
-    setError('');
-
-    if (!project && bookTemplates.length > 0) {
-      const firstTemplate = bookTemplates[0];
-      if (firstTemplate) {
-        createProject('Mein Fotobuch', firstTemplate);
-      }
-    }
-
-    try {
-      const images: ProjectImage[] = pickedFiles.map((file) => {
-        const metadata: ImageMetadata = {
-          filename: file.name,
-          // Dropbox direct links work as image src URLs
-          path: file.link,
-          width: 0,
-          height: 0,
-          fileSize: file.bytes,
-          mimeType: guessMimeType(file.name),
-          exif: {},
-        };
-        return { id: generateId(), metadata, used: false };
-      });
-
-      addImages(images);
-      onImported();
-    } catch (err: unknown) {
-      setError('Fehler beim Importieren: ' + String(err));
-    } finally {
-      setImporting(false);
-    }
-  }, [pickedFiles, project, bookTemplates, createProject, addImages, onImported]);
+  const handleImport = useCallback(() => {
+    // Direct links (linkType 'direct') can be fetched from the browser (CORS allowed)
+    run(
+      pickedFiles.map((file) => ({
+        name: file.name,
+        mimeType: guessImageMimeType(file.name),
+        load: (signal?: AbortSignal) => fetch(file.link, { signal }),
+      })),
+    );
+  }, [pickedFiles, run]);
 
   // ── Render ───────────────────────────────────────────────────────────────
 
@@ -203,6 +179,7 @@ export function DropboxImport({ onImported }: Props) {
         >
           <button
             className="btn btn-secondary"
+            disabled={importing}
             onClick={() => { setPickedFiles([]); setPhase('ready'); }}
           >
             ← Zurück
@@ -210,14 +187,20 @@ export function DropboxImport({ onImported }: Props) {
           <span style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem' }}>
             {pickedFiles.length} Bilder ausgewählt
           </span>
-          <button
-            className="btn btn-primary"
-            onClick={handleImport}
-            disabled={importing}
-            style={{ marginLeft: 'auto' }}
-          >
-            {importing ? 'Importiere...' : 'Importieren'}
-          </button>
+          {importing ? (
+            <>
+              <span style={{ marginLeft: 'auto', fontSize: '0.875rem' }} role="status">
+                {progressLabel(progress, '')}
+              </span>
+              <button className="btn btn-secondary" onClick={cancel}>
+                Abbrechen
+              </button>
+            </>
+          ) : (
+            <button className="btn btn-primary" onClick={handleImport} style={{ marginLeft: 'auto' }}>
+              Importieren
+            </button>
+          )}
         </div>
 
         {error && (
@@ -264,19 +247,4 @@ export function DropboxImport({ onImported }: Props) {
       </p>
     </div>
   );
-}
-
-function guessMimeType(filename: string): string {
-  const ext = filename.split('.').pop()?.toLowerCase() ?? '';
-  const map: Record<string, string> = {
-    jpg: 'image/jpeg',
-    jpeg: 'image/jpeg',
-    png: 'image/png',
-    webp: 'image/webp',
-    heic: 'image/heic',
-    heif: 'image/heif',
-    tiff: 'image/tiff',
-    tif: 'image/tiff',
-  };
-  return map[ext] ?? 'image/jpeg';
 }

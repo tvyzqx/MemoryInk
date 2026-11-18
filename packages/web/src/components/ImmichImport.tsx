@@ -1,80 +1,80 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   getImmichConfig,
   setImmichConfig,
   clearImmichConfig,
   fetchAlbums,
-  fetchAlbum,
-  fetchThumbnailBlob,
+  fetchAlbumAssets,
+  fetchAssetForImport,
   fetchThumbnailBlobSmall,
   type ImmichAlbum,
   type ImmichAsset,
 } from '../api/immich';
-import { useAppStore } from '../store';
-import type { ProjectImage, ImageMetadata } from '@memoryink/core';
-import { generateId } from '@memoryink/core';
+import { useRemoteImport, progressLabel } from '../hooks/useRemoteImport';
+import { RemoteThumb, useThumbnailCache, type ThumbnailCache } from './RemoteThumb';
 
 interface Props {
+  /** Name typed in the import step (an unchanged default is replaced by the album name) */
+  projectName: string;
   onImported: () => void;
 }
 
-export function ImmichImport({ onImported }: Props) {
-  const { project, addImages, bookTemplates, createProject } = useAppStore();
-  const [projectName] = useState('Mein Fotobuch');
+const inputStyle = {
+  width: '100%',
+  padding: 'var(--spacing-sm) var(--spacing-md)',
+  borderRadius: 'var(--radius-md)',
+  border: '1px solid var(--color-border)',
+  fontSize: '0.875rem',
+} as const;
 
+export function ImmichImport({ projectName, onImported }: Props) {
   // Connection state
   const existingConfig = getImmichConfig();
   const [url, setUrl] = useState(existingConfig?.url ?? '');
   const [apiKey, setApiKey] = useState(existingConfig?.apiKey ?? '');
   const [connected, setConnected] = useState(!!existingConfig);
   const [connecting, setConnecting] = useState(false);
-  const [error, setError] = useState('');
+  const [connectError, setConnectError] = useState('');
 
   // Album state
   const [albums, setAlbums] = useState<ImmichAlbum[]>([]);
+  const [albumFilter, setAlbumFilter] = useState('');
   const [selectedAlbum, setSelectedAlbum] = useState<ImmichAlbum | null>(null);
   const [albumAssets, setAlbumAssets] = useState<ImmichAsset[]>([]);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [loadingAlbum, setLoadingAlbum] = useState(false);
-  const [importing, setImporting] = useState(false);
 
-  // Thumbnail cache
-  const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
+  const thumbs = useThumbnailCache(fetchThumbnailBlobSmall);
+  const { run, cancel, progress, importing, error, setError } = useRemoteImport(projectName, onImported);
+  const albumRequest = useRef(0);
 
   const loadAlbums = useCallback(async () => {
     try {
-      const data = await fetchAlbums();
-      setAlbums(data);
-      setError('');
-    } catch (err: any) {
-      setError('Fehler beim Laden der Alben: ' + err.message);
+      setAlbums(await fetchAlbums());
+      setConnectError('');
+    } catch (err) {
+      setConnectError('Fehler beim Laden der Alben: ' + (err instanceof Error ? err.message : String(err)));
     }
   }, []);
 
-  // Load albums on mount if already configured
   useEffect(() => {
-    if (connected) {
-      loadAlbums();
-    }
+    if (connected) loadAlbums();
   }, [connected, loadAlbums]);
 
   const handleConnect = async () => {
     if (!url || !apiKey) {
-      setError('URL und API-Key erforderlich');
+      setConnectError('URL und API-Key erforderlich');
       return;
     }
     setConnecting(true);
-    setError('');
-
+    setConnectError('');
     setImmichConfig({ url: url.replace(/\/+$/, ''), apiKey });
-
     try {
-      await fetchAlbums().then((data) => {
-        setAlbums(data);
-        setConnected(true);
-      });
+      setAlbums(await fetchAlbums());
+      setConnected(true);
     } catch {
       clearImmichConfig();
-      setError('Verbindung fehlgeschlagen. Bitte URL und API-Key prüfen.');
+      setConnectError('Verbindung fehlgeschlagen. Bitte URL und API-Key prüfen.');
     } finally {
       setConnecting(false);
     }
@@ -86,98 +86,53 @@ export function ImmichImport({ onImported }: Props) {
     setAlbums([]);
     setSelectedAlbum(null);
     setAlbumAssets([]);
-    setThumbnails({});
   };
 
   const handleSelectAlbum = async (album: ImmichAlbum) => {
+    const request = ++albumRequest.current;
     setLoadingAlbum(true);
     setSelectedAlbum(album);
+    setAlbumAssets([]);
+    setError('');
     try {
-      const data = await fetchAlbum(album.id);
-      const imageAssets = (data.assets ?? []).filter((a) => a.type === 'IMAGE');
-      setAlbumAssets(imageAssets);
-
-      // Load thumbnails for visible assets
-      const first24 = imageAssets.slice(0, 24);
-      for (const asset of first24) {
-        if (!thumbnails[asset.id]) {
-          fetchThumbnailBlobSmall(asset.id).then((blobUrl) => {
-            setThumbnails((prev) => ({ ...prev, [asset.id]: blobUrl }));
-          });
-        }
+      const assets = await fetchAlbumAssets(album.id);
+      if (request !== albumRequest.current) return;
+      setAlbumAssets(assets);
+      setChosen(new Set(assets.map((a) => a.id)));
+    } catch (err) {
+      if (request === albumRequest.current) {
+        setError('Fehler beim Laden des Albums: ' + (err instanceof Error ? err.message : String(err)));
       }
-    } catch (err: any) {
-      setError('Fehler beim Laden des Albums: ' + err.message);
     } finally {
-      setLoadingAlbum(false);
+      if (request === albumRequest.current) setLoadingAlbum(false);
     }
   };
 
-  const handleImportAlbum = async () => {
-    if (!albumAssets.length) return;
-    setImporting(true);
+  const toggle = (id: string) =>
+    setChosen((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
-    // Create project if not exists
-    if (!project && bookTemplates.length > 0) {
-      const firstTemplate = bookTemplates[0];
-      if (firstTemplate) {
-        createProject(projectName, firstTemplate);
-      }
-    }
-
-    try {
-      // Load preview thumbnails for all assets
-      const images: ProjectImage[] = await Promise.all(
-        albumAssets.map(async (asset) => {
-          const thumbnailUrl = thumbnails[asset.id] || await fetchThumbnailBlob(asset.id);
-
-          const metadata: ImageMetadata = {
-            filename: asset.originalFileName,
-            path: thumbnailUrl,
-            width: 0,
-            height: 0,
-            fileSize: 0,
-            mimeType: asset.originalMimeType || 'image/jpeg',
-            exif: {
-              dateTaken: asset.exifInfo?.dateTimeOriginal
-                ? new Date(asset.exifInfo.dateTimeOriginal)
-                : undefined,
-              make: asset.exifInfo?.make,
-              model: asset.exifInfo?.model,
-              gps: asset.exifInfo?.latitude
-                ? { latitude: asset.exifInfo.latitude, longitude: asset.exifInfo.longitude! }
-                : undefined,
-            },
-          };
-
-          return {
-            id: generateId(),
-            metadata,
-            used: false,
-          };
-        })
-      );
-
-      addImages(images);
-      onImported();
-    } catch (err: any) {
-      setError('Fehler beim Importieren: ' + err.message);
-    } finally {
-      setImporting(false);
-    }
+  const handleImport = () => {
+    if (!selectedAlbum) return;
+    const assets = albumAssets.filter((a) => chosen.has(a.id));
+    run(
+      assets.map((asset) => ({
+        name: asset.originalFileName || `${asset.id}.jpg`,
+        mimeType: asset.originalMimeType,
+        load: (signal?: AbortSignal) => fetchAssetForImport(asset, signal),
+      })),
+      selectedAlbum.albumName,
+    );
   };
 
-  // Load album thumbnails
-  useEffect(() => {
-    if (!albums.length) return;
-    for (const album of albums) {
-      if (album.albumThumbnailAssetId && !thumbnails[album.albumThumbnailAssetId]) {
-        fetchThumbnailBlobSmall(album.albumThumbnailAssetId).then((blobUrl) => {
-          setThumbnails((prev) => ({ ...prev, [album.albumThumbnailAssetId!]: blobUrl }));
-        });
-      }
-    }
-  }, [albums, thumbnails]);
+  const visibleAlbums = useMemo(() => {
+    const q = albumFilter.trim().toLowerCase();
+    return q ? albums.filter((a) => a.albumName.toLowerCase().includes(q)) : albums;
+  }, [albums, albumFilter]);
 
   // Not connected — show setup form
   if (!connected) {
@@ -192,44 +147,18 @@ export function ImmichImport({ onImported }: Props) {
           <label style={{ display: 'block', marginBottom: 'var(--spacing-xs)', fontWeight: 500, fontSize: '0.875rem' }}>
             Server-URL
           </label>
-          <input
-            type="url"
-            placeholder="https://foto.example.de"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            style={{
-              width: '100%',
-              padding: 'var(--spacing-sm) var(--spacing-md)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--color-border)',
-              fontSize: '0.875rem',
-            }}
-          />
+          <input type="url" placeholder="https://foto.example.de" value={url} onChange={(e) => setUrl(e.target.value)} style={inputStyle} />
         </div>
 
         <div style={{ marginBottom: 'var(--spacing-md)' }}>
           <label style={{ display: 'block', marginBottom: 'var(--spacing-xs)', fontWeight: 500, fontSize: '0.875rem' }}>
             API-Key
           </label>
-          <input
-            type="password"
-            placeholder="API-Schlüssel"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            style={{
-              width: '100%',
-              padding: 'var(--spacing-sm) var(--spacing-md)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--color-border)',
-              fontSize: '0.875rem',
-            }}
-          />
+          <input type="password" placeholder="API-Schlüssel" value={apiKey} onChange={(e) => setApiKey(e.target.value)} style={inputStyle} />
         </div>
 
-        {error && (
-          <div style={{ color: 'var(--color-danger)', fontSize: '0.875rem', marginBottom: 'var(--spacing-sm)' }}>
-            {error}
-          </div>
+        {connectError && (
+          <div style={{ color: 'var(--color-danger)', fontSize: '0.875rem', marginBottom: 'var(--spacing-sm)' }}>{connectError}</div>
         )}
 
         <button className="btn btn-primary" onClick={handleConnect} disabled={connecting} style={{ width: '100%' }}>
@@ -241,50 +170,82 @@ export function ImmichImport({ onImported }: Props) {
 
   // Connected, viewing album contents
   if (selectedAlbum) {
+    const count = chosen.size;
     return (
       <div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)', marginBottom: 'var(--spacing-md)' }}>
-          <button className="btn btn-secondary" onClick={() => { setSelectedAlbum(null); setAlbumAssets([]); }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)', marginBottom: 'var(--spacing-md)', flexWrap: 'wrap' }}>
+          <button
+            className="btn btn-secondary"
+            disabled={importing}
+            onClick={() => {
+              albumRequest.current++;
+              setSelectedAlbum(null);
+              setAlbumAssets([]);
+              setLoadingAlbum(false);
+              setError('');
+            }}
+          >
             ← Alben
           </button>
           <span style={{ fontWeight: 500 }}>{selectedAlbum.albumName}</span>
           <span style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem' }}>
-            {albumAssets.length} Bilder
+            {count} von {albumAssets.length} gewählt
           </span>
-          <button
-            className="btn btn-primary"
-            onClick={handleImportAlbum}
-            disabled={importing || !albumAssets.length}
-            style={{ marginLeft: 'auto' }}
-          >
-            {importing ? 'Importiere...' : `${albumAssets.length} Bilder importieren`}
-          </button>
+          {importing ? (
+            <>
+              <span style={{ marginLeft: 'auto', fontSize: '0.875rem' }} role="status">
+                {progressLabel(progress, '')}
+              </span>
+              <button className="btn btn-secondary" onClick={cancel}>
+                Abbrechen
+              </button>
+            </>
+          ) : (
+            <button className="btn btn-primary" onClick={handleImport} disabled={!count || loadingAlbum} style={{ marginLeft: 'auto' }}>
+              {count === 1 ? '1 Bild importieren' : `${count} Bilder importieren`}
+            </button>
+          )}
         </div>
 
-        {loadingAlbum ? (
-          <div style={{ textAlign: 'center', padding: 'var(--spacing-xl)', color: 'var(--color-text-muted)' }}>
-            Lade Album...
-          </div>
-        ) : (
-          <div className="image-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
-            {albumAssets.map((asset) => (
-              <div
-                key={asset.id}
-                className="image-thumbnail"
-                style={{
-                  background: thumbnails[asset.id]
-                    ? `url(${thumbnails[asset.id]}) center/cover`
-                    : 'var(--color-background)',
-                }}
-              />
-            ))}
-          </div>
+        {error && (
+          <div style={{ color: 'var(--color-danger)', fontSize: '0.875rem', marginBottom: 'var(--spacing-sm)' }}>{error}</div>
         )}
 
-        {error && (
-          <div style={{ color: 'var(--color-danger)', fontSize: '0.875rem', marginTop: 'var(--spacing-sm)' }}>
-            {error}
-          </div>
+        {loadingAlbum ? (
+          <div style={{ textAlign: 'center', padding: 'var(--spacing-xl)', color: 'var(--color-text-muted)' }}>Lade Album...</div>
+        ) : albumAssets.length === 0 ? (
+          <p style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem', textAlign: 'center', padding: 'var(--spacing-lg)' }}>
+            Keine Bilder in diesem Album.
+          </p>
+        ) : (
+          <>
+            <div style={{ display: 'flex', gap: 'var(--spacing-sm)', marginBottom: 'var(--spacing-sm)' }}>
+              <button
+                className="btn btn-secondary"
+                style={{ fontSize: '0.75rem' }}
+                disabled={importing}
+                onClick={() => setChosen(new Set(albumAssets.map((a) => a.id)))}
+              >
+                Alle auswählen
+              </button>
+              <button className="btn btn-secondary" style={{ fontSize: '0.75rem' }} disabled={importing} onClick={() => setChosen(new Set())}>
+                Auswahl aufheben
+              </button>
+            </div>
+            <div className="remote-grid" role="group" aria-label="Bilder im Album">
+              {albumAssets.map((asset) => (
+                <RemoteThumb
+                  key={asset.id}
+                  id={asset.id}
+                  title={asset.originalFileName}
+                  cache={thumbs}
+                  selected={chosen.has(asset.id)}
+                  disabled={importing}
+                  onToggle={() => toggle(asset.id)}
+                />
+              ))}
+            </div>
+          </>
         )}
       </div>
     );
@@ -293,43 +254,72 @@ export function ImmichImport({ onImported }: Props) {
   // Connected, viewing album list
   return (
     <div>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 'var(--spacing-md)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)', marginBottom: 'var(--spacing-md)' }}>
         <span style={{ fontWeight: 500 }}>{albums.length} Alben</span>
-        <button className="btn btn-secondary" onClick={handleDisconnect} style={{ fontSize: '0.75rem' }}>
+        {albums.length > 6 && (
+          <input
+            type="search"
+            placeholder="Alben filtern"
+            aria-label="Alben filtern"
+            value={albumFilter}
+            onChange={(e) => setAlbumFilter(e.target.value)}
+            style={{ ...inputStyle, flex: 1, width: 'auto', padding: '4px var(--spacing-sm)' }}
+          />
+        )}
+        <button className="btn btn-secondary" onClick={handleDisconnect} style={{ fontSize: '0.75rem', marginLeft: 'auto' }}>
           Trennen
         </button>
       </div>
 
-      {error && (
-        <div style={{ color: 'var(--color-danger)', fontSize: '0.875rem', marginBottom: 'var(--spacing-sm)' }}>
-          {error}
-        </div>
+      {connectError && (
+        <div style={{ color: 'var(--color-danger)', fontSize: '0.875rem', marginBottom: 'var(--spacing-sm)' }}>{connectError}</div>
       )}
 
       <div className="album-grid">
-        {albums.map((album) => (
-          <div
-            key={album.id}
-            className="album-card"
-            onClick={() => handleSelectAlbum(album)}
-          >
-            <div
-              className="album-card-thumb"
-              style={{
-                background: album.albumThumbnailAssetId && thumbnails[album.albumThumbnailAssetId]
-                  ? `url(${thumbnails[album.albumThumbnailAssetId]}) center/cover`
-                  : 'var(--color-background)',
-              }}
-            />
-            <div className="album-card-info">
-              <div style={{ fontWeight: 500, fontSize: '0.875rem' }}>{album.albumName}</div>
-              <div style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>
-                {album.assetCount} Bilder
+        {visibleAlbums.map((album) => {
+          const period = albumPeriod(album);
+          return (
+            <button key={album.id} type="button" className="album-card" onClick={() => handleSelectAlbum(album)}>
+              <AlbumCover assetId={album.albumThumbnailAssetId} cache={thumbs} />
+              <div className="album-card-info">
+                <div style={{ fontWeight: 500, fontSize: '0.875rem' }}>{album.albumName}</div>
+                <div style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>
+                  {album.assetCount} {album.assetCount === 1 ? 'Bild' : 'Bilder'}
+                  {period && ` · ${period}`}
+                </div>
               </div>
-            </div>
-          </div>
-        ))}
+            </button>
+          );
+        })}
       </div>
     </div>
   );
+}
+
+function AlbumCover({ assetId, cache }: { assetId?: string; cache: ThumbnailCache }) {
+  const [src, setSrc] = useState<string | undefined>(assetId ? cache.get(assetId) : undefined);
+  useEffect(() => {
+    if (!assetId) return;
+    let alive = true;
+    cache.load(assetId).then((u) => {
+      if (alive && u) setSrc(u);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [assetId, cache]);
+  return <div className="album-card-thumb" style={{ background: src ? `url(${src}) center/cover` : 'var(--color-background)' }} />;
+}
+
+const monthFormat = new Intl.DateTimeFormat('de-DE', { month: 'short', year: 'numeric' });
+
+/** „Juni 2026“ or „Juni 2026 – Aug. 2026“ from immich's startDate/endDate */
+function albumPeriod(album: ImmichAlbum): string {
+  if (!album.startDate) return '';
+  const start = new Date(album.startDate);
+  const end = album.endDate ? new Date(album.endDate) : start;
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return '';
+  const a = monthFormat.format(start);
+  const b = monthFormat.format(end);
+  return a === b ? a : `${a} – ${b}`;
 }

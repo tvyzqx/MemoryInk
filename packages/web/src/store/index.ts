@@ -183,7 +183,11 @@ export interface AppState {
 
   // Current project
   project: BookProject | null;
-  createProject: (name: string, bookTemplate: BookTemplate) => void;
+  /**
+   * New empty project; switches to the template step unless `stayOnStep` (the photo-service
+   * import creates the project first and continues once the downloads are done)
+   */
+  createProject: (name: string, bookTemplate: BookTemplate, options?: { stayOnStep?: boolean }) => void;
 
   // Local project management
   savedProjects: ProjectSummary[];
@@ -487,7 +491,7 @@ export const useAppStore = create<AppState>()(
 
     // Project
     project: null,
-    createProject: (name, bookTemplate) => {
+    createProject: (name, bookTemplate, options) => {
       const project: BookProject = {
         id: generateId(),
         name,
@@ -505,7 +509,7 @@ export const useAppStore = create<AppState>()(
         images: [],
         fonts: bookTemplate.fonts ?? [],
       };
-      set({ project, step: 'template', exportSettings: DEFAULT_EXPORT_SETTINGS });
+      set({ project, exportSettings: DEFAULT_EXPORT_SETTINGS, ...(options?.stayOnStep ? {} : { step: 'template' as const }) });
     },
 
     // Local project management

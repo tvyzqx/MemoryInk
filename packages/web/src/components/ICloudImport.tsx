@@ -1,184 +1,145 @@
-import { useState, useCallback } from 'react';
-import { useAppStore } from '../store';
-import type { ProjectImage, ImageMetadata } from '@memoryink/core';
-import { generateId } from '@memoryink/core';
+import { useState, useCallback, useMemo, useRef } from 'react';
+import {
+  listFolder,
+  collectImages,
+  downloadFile,
+  folderName,
+  folderUrl,
+  thumbnailUrl,
+  type WebDavAuth,
+  type WebDavEntry,
+} from '../api/webdav';
+import { isImageName, type RemoteImageSource } from '../api/remote-import';
+import { useRemoteImport, progressLabel } from '../hooks/useRemoteImport';
+import { RemoteThumb, useThumbnailCache } from './RemoteThumb';
 
 // ============================================
 // WebDAV / iCloud Photos Import
 // ============================================
-// iCloud Photos can be accessed as a WebDAV server via third-party proxies
-// or self-hosted solutions (e.g. davc, davfs2, or direct iCloud WebDAV URL).
-// The user must provide a WebDAV base URL and credentials.
-//
-// WebDAV methods used:
-//   PROPFIND / (Depth: 1) — list directory contents
-//   GET /path/to/image.jpg — download file
-
-interface WebDavFile {
-  href: string;
-  name: string;
-  contentType: string;
-  size: number;
-  isDirectory: boolean;
-}
+// Any WebDAV server (Nextcloud, ownCloud, NAS, iCloud via a WebDAV bridge). The browser
+// talks to it directly; the server has to allow the MemoryInk origin via CORS.
 
 interface Props {
+  /** Name typed in the import step (an unchanged default is replaced by the folder name) */
+  projectName: string;
   onImported: () => void;
 }
 
-type Phase = 'config' | 'browsing' | 'picked';
+const inputStyle = {
+  padding: 'var(--spacing-sm)',
+  borderRadius: 'var(--radius-md)',
+  border: '1px solid var(--color-border)',
+  width: '100%',
+} as const;
 
-const IMAGE_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/heic',
-  'image/heif',
-  'image/tiff',
-]);
+const MAX_SUBFOLDER_IMAGES = 2000;
 
-const IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif', '.tiff', '.tif'];
-
-function isImageFile(name: string, contentType: string): boolean {
-  if (IMAGE_TYPES.has(contentType.toLowerCase().split(';')[0]?.trim() ?? '')) return true;
-  const ext = name.toLowerCase().slice(name.lastIndexOf('.'));
-  return IMAGE_EXTS.includes(ext);
-}
-
-/**
- * Parse a WebDAV PROPFIND XML response into a list of files.
- * Handles the standard DAV: namespace.
- */
-function parsePropfind(xml: string, baseUrl: string): WebDavFile[] {
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(xml, 'text/xml');
-  const responses = Array.from(doc.getElementsByTagNameNS('DAV:', 'response'));
-
-  return responses
-    .map((resp) => {
-      const href = resp.getElementsByTagNameNS('DAV:', 'href')[0]?.textContent?.trim() ?? '';
-      const displayName =
-        resp.getElementsByTagNameNS('DAV:', 'displayname')[0]?.textContent?.trim() ?? href.split('/').filter(Boolean).pop() ?? '';
-      const contentType =
-        resp.getElementsByTagNameNS('DAV:', 'getcontenttype')[0]?.textContent?.trim() ?? '';
-      const sizeText =
-        resp.getElementsByTagNameNS('DAV:', 'getcontentlength')[0]?.textContent?.trim() ?? '0';
-      const collection = resp.getElementsByTagNameNS('DAV:', 'collection').length > 0;
-
-      return {
-        href: href.startsWith('http') ? href : `${new URL(baseUrl).origin}${href}`,
-        name: displayName,
-        contentType,
-        size: parseInt(sizeText, 10) || 0,
-        isDirectory: collection,
-      };
-    })
-    .filter((f) => f.href !== baseUrl && f.href !== baseUrl + '/');
-}
-
-export function ICloudImport({ onImported }: Props) {
-  const { project, addImages, bookTemplates, createProject } = useAppStore();
-
-  const [phase, setPhase] = useState<Phase>('config');
+export function ICloudImport({ projectName, onImported }: Props) {
+  const [phase, setPhase] = useState<'config' | 'browsing'>('config');
   const [baseUrl, setBaseUrl] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [currentPath, setCurrentPath] = useState<string>('');
-  const [files, setFiles] = useState<WebDavFile[]>([]);
-  const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
+  const [rootUrl, setRootUrl] = useState('');
+  const [currentPath, setCurrentPath] = useState('');
+  const [entries, setEntries] = useState<WebDavEntry[]>([]);
+  /** Images of the current folder that are NOT chosen (everything is chosen by default) */
+  const [unchosen, setUnchosen] = useState<Set<string>>(new Set());
+  const [withSubfolders, setWithSubfolders] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [importing, setImporting] = useState(false);
+  const [collecting, setCollecting] = useState('');
+  const [browseError, setBrowseError] = useState('');
+  const browseRequest = useRef(0);
 
-  const authHeader = `Basic ${btoa(`${username}:${password}`)}`;
+  const auth: WebDavAuth = useMemo(() => ({ username, password }), [username, password]);
+  const authRef = useRef(auth);
+  authRef.current = auth;
+  const entriesRef = useRef<Map<string, WebDavEntry>>(new Map());
+
+  const thumbs = useThumbnailCache(
+    useCallback(async (href: string) => {
+      const entry = entriesRef.current.get(href);
+      if (!entry) throw new Error('unknown');
+      const response = await downloadFile(entry, authRef.current);
+      if (!response.ok) throw new Error(String(response.status));
+      return thumbnailUrl(await response.blob());
+    }, []),
+  );
+  const { run, cancel, progress, importing, error, setError } = useRemoteImport(projectName, onImported);
 
   const browse = useCallback(
     async (url: string) => {
+      const request = ++browseRequest.current;
       setLoading(true);
+      setBrowseError('');
       setError('');
       try {
-        const response = await fetch(url, {
-          method: 'PROPFIND',
-          headers: {
-            Authorization: authHeader,
-            Depth: '1',
-            'Content-Type': 'application/xml',
-          },
-          body: `<?xml version="1.0" encoding="utf-8"?><propfind xmlns="DAV:"><prop><displayname/><getcontenttype/><getcontentlength/><resourcetype/></prop></propfind>`,
-        });
-
-        if (!response.ok) {
-          throw new Error(`WebDAV error: ${response.status} ${response.statusText}`);
-        }
-
-        const xml = await response.text();
-        const items = parsePropfind(xml, url);
-        setFiles(items);
-        setCurrentPath(url);
+        const items = await listFolder(url, auth);
+        if (request !== browseRequest.current) return;
+        for (const item of items) entriesRef.current.set(item.href, item);
+        setEntries(items);
+        setCurrentPath(folderUrl(url));
+        setUnchosen(new Set());
         setPhase('browsing');
-      } catch (err: unknown) {
-        setError('Verbindungsfehler: ' + String(err));
+      } catch (err) {
+        if (request === browseRequest.current) setBrowseError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoading(false);
+        if (request === browseRequest.current) setLoading(false);
       }
     },
-    [authHeader]
+    [auth, setError],
   );
 
   const handleConnect = useCallback(() => {
     if (!baseUrl.trim()) {
-      setError('Bitte gib eine WebDAV-URL ein.');
+      setBrowseError('Bitte gib eine WebDAV-URL ein.');
       return;
     }
-    browse(baseUrl.trim().replace(/\/$/, '') + '/');
+    const root = folderUrl(baseUrl);
+    setRootUrl(root);
+    browse(root);
   }, [baseUrl, browse]);
 
-  const toggleFile = useCallback((href: string) => {
-    setSelectedFiles((prev) => {
+  const imageFiles = entries.filter((f) => !f.isDirectory && isImageName(f.name, f.contentType));
+  const directories = entries.filter((f) => f.isDirectory);
+  const chosenFiles = imageFiles.filter((f) => !unchosen.has(f.href));
+
+  const toggleFile = (href: string) =>
+    setUnchosen((prev) => {
       const next = new Set(prev);
       if (next.has(href)) next.delete(href);
       else next.add(href);
       return next;
     });
-  }, []);
 
   const handleImport = useCallback(async () => {
-    const toImport = files.filter((f) => selectedFiles.has(f.href));
-    if (!toImport.length) return;
-    setImporting(true);
-    setError('');
-
-    if (!project && bookTemplates.length > 0) {
-      const firstTemplate = bookTemplates[0];
-      if (firstTemplate) createProject('Mein Fotobuch', firstTemplate);
+    let files = chosenFiles;
+    if (withSubfolders && directories.length) {
+      setCollecting('Durchsuche Unterordner …');
+      try {
+        const sub = await Promise.all(
+          directories.map((dir) =>
+            collectImages(dir.href, auth, {
+              maxDepth: 4,
+              maxImages: MAX_SUBFOLDER_IMAGES,
+              onFolder: (folder) => setCollecting(`Durchsuche ${folderName(folder)} …`),
+            }),
+          ),
+        );
+        files = [...files, ...sub.flatMap((s) => s.images)].slice(0, MAX_SUBFOLDER_IMAGES);
+      } catch (err) {
+        setError('Unterordner konnten nicht gelesen werden: ' + (err instanceof Error ? err.message : String(err)));
+        return;
+      } finally {
+        setCollecting('');
+      }
     }
-
-    try {
-      const images: ProjectImage[] = toImport.map((file) => {
-        // Use an authenticated proxy URL for display — in the browser we pass the auth header
-        // For src display, we construct a data URL (unrealistic for large files).
-        // In practice, the API backend would proxy these. For now we use the direct URL
-        // which works if CORS allows it or in same-origin deployments.
-        const metadata: ImageMetadata = {
-          filename: file.name,
-          path: file.href,
-          width: 0,
-          height: 0,
-          fileSize: file.size,
-          mimeType: file.contentType || 'image/jpeg',
-          exif: {},
-        };
-        return { id: generateId(), metadata, used: false };
-      });
-
-      addImages(images);
-      onImported();
-    } catch (err: unknown) {
-      setError('Fehler beim Importieren: ' + String(err));
-    } finally {
-      setImporting(false);
-    }
-  }, [files, selectedFiles, project, bookTemplates, createProject, addImages, onImported]);
+    const sources: RemoteImageSource[] = files.map((file) => ({
+      name: file.name,
+      mimeType: file.contentType,
+      load: (signal?: AbortSignal) => downloadFile(file, auth, signal),
+    }));
+    await run(sources, folderName(currentPath));
+  }, [chosenFiles, withSubfolders, directories, auth, run, currentPath, setError]);
 
   // ── Render ───────────────────────────────────────────────────────────────
 
@@ -186,42 +147,39 @@ export function ICloudImport({ onImported }: Props) {
     return (
       <div style={{ padding: 'var(--spacing-md)' }}>
         <p style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem', marginBottom: 'var(--spacing-md)' }}>
-          Verbinde mit einem WebDAV-Server (z.B. iCloud via WebDAV-Proxy, Nextcloud, ownCloud).
+          Verbinde mit einem WebDAV-Server (z.B. Nextcloud, ownCloud, NAS oder iCloud über eine WebDAV-Brücke) und wähle einen
+          Ordner. Der Server muss Zugriffe von dieser Seite erlauben (CORS).
         </p>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)' }}>
           <input
             type="url"
+            aria-label="WebDAV-URL"
             value={baseUrl}
             onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder="https://dav.icloud.com/..."
-            style={{ padding: 'var(--spacing-sm)', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', width: '100%' }}
+            placeholder="https://cloud.example.de/remote.php/dav/files/name/Fotos"
+            style={inputStyle}
           />
           <input
             type="text"
+            aria-label="Benutzername"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             placeholder="Benutzername / Apple-ID"
-            style={{ padding: 'var(--spacing-sm)', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', width: '100%' }}
+            style={inputStyle}
           />
           <input
             type="password"
+            aria-label="Passwort"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder="Passwort / App-spezifisches Passwort"
-            style={{ padding: 'var(--spacing-sm)', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', width: '100%' }}
+            style={inputStyle}
           />
 
-          {error && (
-            <div style={{ color: 'var(--color-danger)', fontSize: '0.875rem' }}>{error}</div>
-          )}
+          {browseError && <div style={{ color: 'var(--color-danger)', fontSize: '0.875rem' }}>{browseError}</div>}
 
-          <button
-            className="btn btn-primary"
-            onClick={handleConnect}
-            disabled={loading}
-            style={{ width: '100%' }}
-          >
+          <button className="btn btn-primary" onClick={handleConnect} disabled={loading} style={{ width: '100%' }}>
             {loading ? 'Verbinde...' : 'Verbinden'}
           </button>
         </div>
@@ -229,131 +187,124 @@ export function ICloudImport({ onImported }: Props) {
     );
   }
 
-  // phase === 'browsing'
-  const imageFiles = files.filter((f) => !f.isDirectory && isImageFile(f.name, f.contentType));
-  const directories = files.filter((f) => f.isDirectory);
+  const busy = importing || !!collecting;
+  const atRoot = currentPath === rootUrl;
+  const parent = atRoot ? null : folderUrl(currentPath).replace(/[^/]+\/$/, '');
+  const count = chosenFiles.length;
+  const label = withSubfolders && directories.length ? `${count} + Unterordner importieren` : count === 1 ? '1 Bild importieren' : `${count} Bilder importieren`;
 
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)', marginBottom: 'var(--spacing-md)', flexWrap: 'wrap' }}>
-        <button className="btn btn-secondary" onClick={() => { setPhase('config'); setFiles([]); }}>
+        <button
+          className="btn btn-secondary"
+          disabled={busy}
+          onClick={() => {
+            browseRequest.current++;
+            setPhase('config');
+            setEntries([]);
+            setLoading(false);
+          }}
+        >
           ← Einstellungen
         </button>
-        <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {currentPath}
+        <span style={{ fontWeight: 500 }} title={currentPath}>
+          📁 {folderName(currentPath) || currentPath}
         </span>
-        <button
-          className="btn btn-primary"
-          onClick={handleImport}
-          disabled={selectedFiles.size === 0 || importing}
-        >
-          {importing ? 'Importiere...' : `${selectedFiles.size} importieren`}
-        </button>
+        {busy ? (
+          <>
+            <span style={{ marginLeft: 'auto', fontSize: '0.875rem' }} role="status">
+              {collecting || progressLabel(progress, '')}
+            </span>
+            {importing && (
+              <button className="btn btn-secondary" onClick={cancel}>
+                Abbrechen
+              </button>
+            )}
+          </>
+        ) : (
+          <button
+            className="btn btn-primary"
+            onClick={handleImport}
+            disabled={loading || (count === 0 && !(withSubfolders && directories.length))}
+            style={{ marginLeft: 'auto' }}
+          >
+            {label}
+          </button>
+        )}
       </div>
 
-      {error && (
-        <div style={{ color: 'var(--color-danger)', fontSize: '0.875rem', marginBottom: 'var(--spacing-sm)' }}>
-          {error}
-        </div>
+      {(browseError || error) && (
+        <div style={{ color: 'var(--color-danger)', fontSize: '0.875rem', marginBottom: 'var(--spacing-sm)' }}>{browseError || error}</div>
       )}
 
-      {/* Subdirectories */}
-      {directories.length > 0 && (
-        <div style={{ marginBottom: 'var(--spacing-sm)' }}>
+      {/* Folders */}
+      {(parent || directories.length > 0) && (
+        <div style={{ marginBottom: 'var(--spacing-sm)', display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+          {parent && (
+            <button className="btn btn-secondary" style={{ fontSize: '0.8125rem' }} disabled={busy || loading} onClick={() => browse(parent)}>
+              ↑ Übergeordneter Ordner
+            </button>
+          )}
           {directories.map((dir) => (
             <button
               key={dir.href}
               className="btn btn-secondary"
-              style={{ display: 'block', width: '100%', textAlign: 'left', marginBottom: '2px', fontSize: '0.875rem' }}
+              style={{ fontSize: '0.8125rem' }}
+              disabled={busy || loading}
               onClick={() => browse(dir.href)}
             >
-              📁 {dir.name}/
+              📁 {dir.name}
             </button>
           ))}
         </div>
       )}
 
-      {/* Image files */}
-      {imageFiles.length === 0 && !loading && (
-        <p style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem', textAlign: 'center', padding: 'var(--spacing-lg)' }}>
-          Keine Bilder in diesem Verzeichnis.
-        </p>
+      {directories.length > 0 && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-xs)', fontSize: '0.875rem', marginBottom: 'var(--spacing-sm)' }}>
+          <input type="checkbox" checked={withSubfolders} disabled={busy} onChange={(e) => setWithSubfolders(e.target.checked)} />
+          Bilder aus Unterordnern mit importieren
+        </label>
       )}
 
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(4, 1fr)',
-          gap: '4px',
-          maxHeight: '300px',
-          overflowY: 'auto',
-        }}
-      >
-        {imageFiles.map((file) => {
-          const isSelected = selectedFiles.has(file.href);
-          return (
-            <div
-              key={file.href}
-              onClick={() => toggleFile(file.href)}
-              style={{
-                aspectRatio: '1',
-                background: 'var(--color-surface)',
-                border: isSelected ? '2px solid var(--color-primary)' : '2px solid transparent',
-                borderRadius: 'var(--radius-sm)',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '0.6rem',
-                color: 'var(--color-text-muted)',
-                overflow: 'hidden',
-                padding: '2px',
-                textAlign: 'center',
-                position: 'relative',
-              }}
-              title={file.name}
+      {loading ? (
+        <div style={{ textAlign: 'center', padding: 'var(--spacing-lg)', color: 'var(--color-text-muted)' }}>Lade Ordner...</div>
+      ) : imageFiles.length === 0 ? (
+        <p style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem', textAlign: 'center', padding: 'var(--spacing-lg)' }}>
+          Keine Bilder in diesem Ordner.
+        </p>
+      ) : (
+        <>
+          <div style={{ display: 'flex', gap: 'var(--spacing-sm)', alignItems: 'center', marginBottom: 'var(--spacing-sm)' }}>
+            <span style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem' }}>
+              {count} von {imageFiles.length} gewählt
+            </span>
+            <button className="btn btn-secondary" style={{ fontSize: '0.75rem' }} disabled={busy} onClick={() => setUnchosen(new Set())}>
+              Alle auswählen
+            </button>
+            <button
+              className="btn btn-secondary"
+              style={{ fontSize: '0.75rem' }}
+              disabled={busy}
+              onClick={() => setUnchosen(new Set(imageFiles.map((f) => f.href)))}
             >
-              <span style={{ wordBreak: 'break-all' }}>📷 {file.name}</span>
-              {isSelected && (
-                <div style={{
-                  position: 'absolute',
-                  top: 2,
-                  right: 2,
-                  background: 'var(--color-primary)',
-                  borderRadius: '50%',
-                  width: 14,
-                  height: 14,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: 'white',
-                  fontSize: '9px',
-                }}>
-                  ✓
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      {imageFiles.length > 0 && (
-        <div style={{ marginTop: 'var(--spacing-sm)', display: 'flex', gap: 'var(--spacing-sm)' }}>
-          <button
-            className="btn btn-secondary"
-            style={{ fontSize: '0.75rem' }}
-            onClick={() => setSelectedFiles(new Set(imageFiles.map((f) => f.href)))}
-          >
-            Alle auswählen
-          </button>
-          <button
-            className="btn btn-secondary"
-            style={{ fontSize: '0.75rem' }}
-            onClick={() => setSelectedFiles(new Set())}
-          >
-            Auswahl aufheben
-          </button>
-        </div>
+              Auswahl aufheben
+            </button>
+          </div>
+          <div className="remote-grid" role="group" aria-label="Bilder im Ordner">
+            {imageFiles.map((file) => (
+              <RemoteThumb
+                key={file.href}
+                id={file.href}
+                title={file.name}
+                cache={thumbs}
+                selected={!unchosen.has(file.href)}
+                disabled={busy}
+                onToggle={() => toggleFile(file.href)}
+              />
+            ))}
+          </div>
+        </>
       )}
     </div>
   );

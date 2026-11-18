@@ -120,4 +120,22 @@ describe('proxy-image', () => {
     expect(res.statusCode).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('asks Google for the original file with download=1, otherwise for a scaled version', async () => {
+    await connect(tokenA);
+    fetchMock.mockClear();
+    const base = 'https://lh3.googleusercontent.com/photo';
+    for (const [query, expected] of [
+      ['&download=1', `${base}=d`],
+      ['&w=200&h=300', `${base}=w200-h300`],
+    ] as const) {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/google-photos/proxy-image?url=${encodeURIComponent(base)}${query}`,
+        headers: bearer(tokenA),
+      });
+      expect(res.statusCode).toBe(200);
+      expect(String(fetchMock.mock.calls.at(-1)![0])).toBe(expected);
+    }
+  });
 });

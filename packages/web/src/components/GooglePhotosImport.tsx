@@ -8,26 +8,30 @@ import {
   pollSession,
   getMediaItems,
   getProxyImageUrl,
+  getProxyDownloadUrl,
   type PickedMediaItem,
 } from '../api/google-photos';
-import { useAppStore } from '../store';
-import type { ProjectImage, ImageMetadata } from '@memoryink/core';
-import { generateId } from '@memoryink/core';
+import { apiFetch } from '../api/client';
+import type { RemoteImageSource } from '../api/remote-import';
+import { useRemoteImport, progressLabel } from '../hooks/useRemoteImport';
 
 interface Props {
+  /** Name typed in the import step */
+  projectName: string;
   onImported: () => void;
 }
 
 type Phase = 'loading' | 'not-configured' | 'not-connected' | 'connected' | 'picking' | 'picked';
 
-export function GooglePhotosImport({ onImported }: Props) {
-  const { project, addImages, bookTemplates, createProject } = useAppStore();
-  const [projectName] = useState('Mein Fotobuch');
+export function GooglePhotosImport({ projectName, onImported }: Props) {
+  const { run, cancel, progress, importing, error: importError, setError: setImportError } = useRemoteImport(
+    projectName,
+    onImported,
+  );
 
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState('');
   const [pickedItems, setPickedItems] = useState<PickedMediaItem[]>([]);
-  const [importing, setImporting] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Check configuration and auth status on mount
@@ -111,50 +115,23 @@ export function GooglePhotosImport({ onImported }: Props) {
     }
   }, []);
 
-  const handleImport = useCallback(async () => {
-    if (!pickedItems.length) return;
-    setImporting(true);
-
-    // Create project if not exists
-    if (!project && bookTemplates.length > 0) {
-      const firstTemplate = bookTemplates[0];
-      if (firstTemplate) {
-        createProject(projectName, firstTemplate);
-      }
+  const handleImport = useCallback(() => {
+    const sources: RemoteImageSource[] = pickedItems
+      .filter((item) => (item.mediaFile?.mimeType || item.mimeType || '').startsWith('image/'))
+      .map((item) => {
+        const baseUrl = item.mediaFile?.baseUrl || item.baseUrl;
+        return {
+          name: item.mediaFile?.filename || `google-photo-${item.id}.jpg`,
+          mimeType: item.mediaFile?.mimeType || item.mimeType,
+          load: (signal?: AbortSignal) => apiFetch(getProxyDownloadUrl(baseUrl), { signal }),
+        };
+      });
+    if (!sources.length) {
+      setImportError('Keine Bilder in der Auswahl (Videos werden nicht importiert).');
+      return;
     }
-
-    try {
-      const images: ProjectImage[] = pickedItems
-        .filter((item) => item.mimeType?.startsWith('image/'))
-        .map((item) => {
-          const baseUrl = item.mediaFile?.baseUrl || item.baseUrl;
-          const thumbnailUrl = getProxyImageUrl(baseUrl, 800, 800);
-
-          const metadata: ImageMetadata = {
-            filename: item.mediaFile?.filename || `google-photo-${item.id}`,
-            path: thumbnailUrl,
-            width: 0,
-            height: 0,
-            fileSize: 0,
-            mimeType: item.mediaFile?.mimeType || item.mimeType || 'image/jpeg',
-            exif: {},
-          };
-
-          return {
-            id: generateId(),
-            metadata,
-            used: false,
-          };
-        });
-
-      addImages(images);
-      onImported();
-    } catch (err: any) {
-      setError('Fehler beim Importieren: ' + err.message);
-    } finally {
-      setImporting(false);
-    }
-  }, [pickedItems, project, bookTemplates, createProject, projectName, addImages, onImported]);
+    run(sources);
+  }, [pickedItems, run, setImportError]);
 
   if (phase === 'loading') {
     return (
@@ -213,25 +190,31 @@ export function GooglePhotosImport({ onImported }: Props) {
     return (
       <div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)', marginBottom: 'var(--spacing-md)' }}>
-          <button className="btn btn-secondary" onClick={() => { setPhase('connected'); setPickedItems([]); }}>
+          <button className="btn btn-secondary" disabled={importing} onClick={() => { setPhase('connected'); setPickedItems([]); }}>
             ← Zurück
           </button>
           <span style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem' }}>
             {pickedItems.filter((i) => i.mimeType?.startsWith('image/')).length} Fotos ausgewählt
           </span>
-          <button
-            className="btn btn-primary"
-            onClick={handleImport}
-            disabled={importing}
-            style={{ marginLeft: 'auto' }}
-          >
-            {importing ? 'Importiere...' : 'Importieren'}
-          </button>
+          {importing ? (
+            <>
+              <span style={{ marginLeft: 'auto', fontSize: '0.875rem' }} role="status">
+                {progressLabel(progress, '')}
+              </span>
+              <button className="btn btn-secondary" onClick={cancel}>
+                Abbrechen
+              </button>
+            </>
+          ) : (
+            <button className="btn btn-primary" onClick={handleImport} style={{ marginLeft: 'auto' }}>
+              Importieren
+            </button>
+          )}
         </div>
 
-        {error && (
+        {(error || importError) && (
           <div style={{ color: 'var(--color-danger)', fontSize: '0.875rem', marginBottom: 'var(--spacing-sm)' }}>
-            {error}
+            {importError || error}
           </div>
         )}
 
@@ -276,7 +259,8 @@ export function GooglePhotosImport({ onImported }: Props) {
       </button>
 
       <p style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem', marginTop: 'var(--spacing-sm)' }}>
-        Der Google Photos Picker öffnet sich in einem neuen Tab.
+        Der Google Photos Picker öffnet sich in einem neuen Tab. Dort findest du unter „Alben“ auch deine
+        Alben. Importiert werden die Originale.
       </p>
     </div>
   );

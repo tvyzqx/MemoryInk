@@ -89,7 +89,7 @@
 - [x] Google Photos API
 - [x] Dropbox Integration
 - [x] iCloud Photos (via WebDAV)
-- [ ] Album/Ordner-Auswahl
+- [x] Album/Ordner-Auswahl (immich-Album mit Einzelauswahl, WebDAV-Ordner mit Unterordnern; alle Dienste laden die Originale in IndexedDB, Projektname aus Album/Ordner; Auswahl vom 18. November 2026)
 
 ### 2.3 Export-Erweiterungen
 - [x] CMYK-Farbprofil-Unterstützung

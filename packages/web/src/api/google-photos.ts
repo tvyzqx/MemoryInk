@@ -86,3 +86,8 @@ export async function getMediaItems(sessionId: string): Promise<PickedMediaItem[
 export function getProxyImageUrl(baseUrl: string, width = 400, height = 400): string {
   return `${API_BASE}/api/google-photos/proxy-image?url=${encodeURIComponent(baseUrl)}&w=${width}&h=${height}`;
 }
+
+/** Original file (with EXIF) of a picked item through the API proxy */
+export function getProxyDownloadUrl(baseUrl: string): string {
+  return `${API_BASE}/api/google-photos/proxy-image?url=${encodeURIComponent(baseUrl)}&download=1`;
+}

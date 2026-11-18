@@ -7,7 +7,7 @@ Ein modernes Fotobuch-Erstellungstool mit automatischem Layout, Template-System 
 ## Features
 
 - **Bilder importieren** — Drag & Drop, EXIF-Daten automatisch auslesen
-- **Cloud-Import** — immich, Google Photos, Dropbox, WebDAV/iCloud
+- **Cloud-Import** — immich-Alben, WebDAV-/iCloud-Ordner (mit Unterordnern), Google Photos, Dropbox; es werden die Originale übernommen
 - **Intelligente Bildanalyse** — Qualitätsbewertung, Szenerkennung, Gesichtserkennung, Duplikat-Erkennung
 - **Automatische Sortierung** — Nach Datum, Format, GPS, Kamera
 - **Template-System** — Buch- und Seiten-Templates (JSON-basiert) mit visuellem Editor
@@ -348,15 +348,25 @@ Projekt-, Seiten- und Bild-IDs vergibt der Client (`[A-Za-z0-9_-]`, max. 64). `P
 ### Cloud-Importe
 
 ```
-GET  /immich/status           — immich Verbindungsstatus
-POST /immich/albums           — immich Alben auflisten
-POST /immich/import           — immich Fotos importieren
+GET  /api/immich/albums                      — Alben (Header x-immich-url, x-immich-key)
+GET  /api/immich/albums/:id/assets           — alle Bilder eines Albums (Album-Liste oder, bei neueren immich-Versionen, seitenweise über /search/metadata)
+GET  /api/immich/assets/:id/thumbnail?size=  — thumbnail | preview | fullsize
+GET  /api/immich/assets/:id/original         — Originaldatei
 
-GET  /google-photos/status    — Google Photos Status
-GET  /google-photos/auth-url  — OAuth URL
-GET  /google-photos/callback  — OAuth Callback
-POST /google-photos/picker    — Picker-Session erstellen
+GET  /api/google-photos/configured | status | auth-url | callback
+POST /api/google-photos/disconnect | sessions
+GET  /api/google-photos/sessions/:id[/media-items]
+GET  /api/google-photos/proxy-image?url=…&w=&h=   — verkleinerte Fassung; &download=1 = Original (=d, mit EXIF)
 ```
+
+**Album-/Ordner-Import:** Alle Foto-Dienste laden die **Originale** herunter und legen sie wie lokale Dateien in IndexedDB ab (EXIF, Hash, Export in voller Auflösung, übersteht einen Reload) — mit vier parallelen Downloads, in Achterpaketen, Fortschritt und „Abbrechen“. Fehlgeschlagene Bilder werden genannt, der Rest wird importiert. Ein neues Projekt bekommt den Namen des Albums bzw. Ordners, wenn im Namensfeld noch „Mein Fotobuch“ steht; es entsteht erst mit den ersten Bildern.
+
+| Quelle | Auswahl |
+|--------|---------|
+| immich | Album wählen (Filter ab sieben Alben, Zeitraum am Album), alle Bilder vorausgewählt, einzeln abwählbar; HEIC/RAW kommen als JPEG in voller Größe (`size=fullsize`, sonst `preview`) |
+| WebDAV / iCloud | Ordner durchblättern, Bilder des Ordners vorausgewählt, „Bilder aus Unterordnern mit importieren“ (bis 4 Ebenen, max. 2000 Bilder). Der Browser spricht den Server direkt an: der Server muss CORS für `PROPFIND`/`GET` mit `Authorization` erlauben. Vorschaubilder werden verkleinert im Speicher gehalten |
+| Google Photos | Auswahl im Google-Picker (dort auch Alben); die Picker-API liefert keine Albumliste an Apps |
+| Dropbox | Dateiauswahl im Dropbox Chooser (Direkt-Links); ganze Ordner bräuchten die Dropbox-API mit OAuth |
 
 ---
 

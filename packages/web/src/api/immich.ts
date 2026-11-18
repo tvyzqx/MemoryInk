@@ -4,7 +4,7 @@
 const STORAGE_KEY_URL = 'memoryink_immich_url';
 const STORAGE_KEY_KEY = 'memoryink_immich_key';
 
-import { API_BASE, apiFetch } from './client.js';
+import { apiFetch } from './client.js';
 
 export interface ImmichConfig {
   url: string;
@@ -47,7 +47,9 @@ export interface ImmichAlbum {
   description?: string;
   assetCount: number;
   albumThumbnailAssetId?: string;
-  assets?: ImmichAsset[];
+  /** First and last capture date of the album (ISO) */
+  startDate?: string;
+  endDate?: string;
 }
 
 export interface ImmichAsset {
@@ -73,36 +75,35 @@ export async function fetchAlbums(): Promise<ImmichAlbum[]> {
   return response.json();
 }
 
-export async function fetchAlbum(id: string): Promise<ImmichAlbum> {
-  const response = await apiFetch(`/api/immich/albums/${id}`, {
+/** All image assets of an album (the API proxy pages through immich's search if needed) */
+export async function fetchAlbumAssets(id: string): Promise<ImmichAsset[]> {
+  const response = await apiFetch(`/api/immich/albums/${encodeURIComponent(id)}/assets`, {
     headers: getHeaders(),
   });
   if (!response.ok) throw new Error(`Failed to fetch album: ${response.status}`);
   return response.json();
 }
 
-export function getAssetThumbnailUrl(assetId: string): string {
-  const config = getImmichConfig();
-  if (!config) return '';
-  // Encode config in URL params since <img src> can't send custom headers
-  // We'll use a special proxy endpoint that reads from query params as fallback
-  return `${API_BASE}/api/immich/assets/${assetId}/thumbnail?size=preview`;
-}
-
-export function getAssetOriginalUrl(assetId: string): string {
-  return `${API_BASE}/api/immich/assets/${assetId}/original`;
+/**
+ * Original file of an asset for the import. Browsers cannot show HEIC/HEIF (and RAW), so for
+ * those the full-size JPEG rendition is used (immich ≥ 1.120), else the large preview.
+ */
+export async function fetchAssetForImport(asset: ImmichAsset, signal?: AbortSignal): Promise<Response> {
+  const headers = getHeaders();
+  const mime = (asset.originalMimeType || '').toLowerCase();
+  const browserSafe = /^image\/(jpeg|png|webp|gif|avif)$/.test(mime);
+  if (browserSafe) {
+    return apiFetch(`/api/immich/assets/${encodeURIComponent(asset.id)}/original`, { headers, signal });
+  }
+  const full = await apiFetch(`/api/immich/assets/${encodeURIComponent(asset.id)}/thumbnail?size=fullsize`, {
+    headers,
+    signal,
+  });
+  if (full.ok) return full;
+  return apiFetch(`/api/immich/assets/${encodeURIComponent(asset.id)}/thumbnail?size=preview`, { headers, signal });
 }
 
 // For <img> tags we need to fetch as blob since we can't add headers to src
-export async function fetchThumbnailBlob(assetId: string): Promise<string> {
-  const response = await apiFetch(`/api/immich/assets/${assetId}/thumbnail?size=preview`,
-    { headers: getHeaders() }
-  );
-  if (!response.ok) throw new Error('Failed to fetch thumbnail');
-  const blob = await response.blob();
-  return URL.createObjectURL(blob);
-}
-
 export async function fetchThumbnailBlobSmall(assetId: string): Promise<string> {
   const response = await apiFetch(`/api/immich/assets/${assetId}/thumbnail?size=thumbnail`,
     { headers: getHeaders() }

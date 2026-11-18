@@ -266,10 +266,10 @@ export async function googlePhotosRoutes(fastify: FastifyInstance) {
   );
 
   // Proxy image from baseUrl (requires auth)
-  fastify.get<{ Querystring: { url: string; w?: string; h?: string } }>(
+  fastify.get<{ Querystring: { url: string; w?: string; h?: string; download?: string } }>(
     '/api/google-photos/proxy-image',
     async (request, reply) => {
-      const { url, w, h } = request.query;
+      const { url, w, h, download } = request.query;
       if (!url) return reply.status(400).send({ error: 'Missing url parameter' });
       if (!isGooglePhotoUrl(url)) return reply.status(400).send({ error: 'Only Google Photos URLs are allowed' });
       const size = (v: string | undefined) => (v && /^\d{1,5}$/.test(v) ? v : '800');
@@ -277,8 +277,11 @@ export async function googlePhotosRoutes(fastify: FastifyInstance) {
       try {
         const token = await ensureAccessToken(currentUser(request).id);
         // Append size parameters to baseUrl
+        // `=d` = original file with metadata (EXIF); otherwise a scaled version
         let imageUrl = url;
-        if (w || h) {
+        if (download === '1') {
+          imageUrl += '=d';
+        } else if (w || h) {
           imageUrl += `=w${size(w)}-h${size(h)}`;
         }
 

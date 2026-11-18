@@ -7,13 +7,15 @@ import { AccountPanel } from './AccountPanel';
 import { SavedProjects } from './SavedProjects';
 import { DropboxImport } from './DropboxImport';
 import { ICloudImport } from './ICloudImport';
+import { DEFAULT_PROJECT_NAME } from '../api/remote-import';
 
 type ImportTab = 'files' | 'immich' | 'google' | 'dropbox' | 'icloud';
 
 export function ImportStep() {
   const { project, addImagesWithFiles, setStep, bookTemplates, createProject } = useAppStore();
-  const [projectName, setProjectName] = useState('Mein Fotobuch');
+  const [projectName, setProjectName] = useState(DEFAULT_PROJECT_NAME);
   const [activeTab, setActiveTab] = useState<ImportTab>('files');
+  const goToTemplates = useCallback(() => setStep('template'), [setStep]);
 
   const onDrop = useCallback(
     async (acceptedFiles: File[]) => {
@@ -141,22 +143,22 @@ export function ImportStep() {
 
         {/* immich tab */}
         {activeTab === 'immich' && (
-          <ImmichImport onImported={() => setStep('template')} />
+          <ImmichImport projectName={projectName} onImported={goToTemplates} />
         )}
 
         {/* Google Photos tab */}
         {activeTab === 'google' && (
-          <GooglePhotosImport onImported={() => setStep('template')} />
+          <GooglePhotosImport projectName={projectName} onImported={goToTemplates} />
         )}
 
         {/* Dropbox tab */}
         {activeTab === 'dropbox' && (
-          <DropboxImport onImported={() => setStep('template')} />
+          <DropboxImport projectName={projectName} onImported={goToTemplates} />
         )}
 
         {/* WebDAV / iCloud tab */}
         {activeTab === 'icloud' && (
-          <ICloudImport onImported={() => setStep('template')} />
+          <ICloudImport projectName={projectName} onImported={goToTemplates} />
         )}
 
         {project && project.images.length > 0 && (
