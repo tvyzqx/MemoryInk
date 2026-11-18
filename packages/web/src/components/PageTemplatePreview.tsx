@@ -4,6 +4,8 @@ interface PageTemplatePreviewProps {
   template: PageTemplate;
   width?: number;
   height?: number;
+  /** Scale to the container width (keeps the aspect ratio) */
+  fluid?: boolean;
 }
 
 const SLOT_COLORS: Record<string, string> = {
@@ -22,15 +24,16 @@ const SLOT_OPACITY: Record<string, number> = {
  * Renders a schematic SVG preview of a page template's slot layout.
  * Slots are drawn as semi-transparent rectangles with icons.
  */
-export function PageTemplatePreview({ template, width = 120, height = 90 }: PageTemplatePreviewProps) {
+export function PageTemplatePreview({ template, width = 120, height = 90, fluid = false }: PageTemplatePreviewProps) {
   const scale = (v: number, dim: number) => (v / 100) * dim;
 
   return (
     <svg
-      width={width}
-      height={height}
+      width={fluid ? '100%' : width}
+      height={fluid ? undefined : height}
       viewBox={`0 0 ${width} ${height}`}
       style={{
+        ...(fluid ? { height: 'auto' } : {}),
         border: '1px solid var(--color-border)',
         borderRadius: '3px',
         background: 'var(--color-surface)',

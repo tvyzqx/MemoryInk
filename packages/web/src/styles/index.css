@@ -148,6 +148,22 @@ body {
   gap: var(--spacing-sm);
 }
 
+.template-grid-compact {
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--spacing-xs);
+}
+
+.template-grid-compact .template-card {
+  padding: 0.25rem;
+  aspect-ratio: auto;
+}
+
+.sidebar-hint {
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+  margin: 0 0 var(--spacing-xs);
+}
+
 .template-card {
   aspect-ratio: 1;
   background: var(--color-background);
@@ -190,6 +206,17 @@ body {
   aspect-ratio: 1;
   cursor: pointer;
   overflow: hidden;
+  display: flex;
+  padding: 0.5rem 0.5rem 1.5rem;
+}
+
+.page-miniature {
+  position: relative;
+  max-width: 100%;
+  max-height: 100%;
+  margin: auto;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
 }
 
 .page-thumbnail-empty {

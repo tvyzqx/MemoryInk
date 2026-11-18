@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useAppStore } from '../store';
+import { PageMiniature } from './PageMiniature';
 
 export function Sidebar() {
   const {
@@ -108,6 +109,7 @@ export function Sidebar() {
                 cursor: isCoverPart ? 'pointer' : 'grab',
               }}
             >
+              <PageMiniature page={page} template={template} project={project} />
               <div
                 style={{
                   position: 'absolute',
