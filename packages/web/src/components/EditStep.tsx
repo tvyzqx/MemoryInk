@@ -126,18 +126,23 @@ export function EditStep() {
             value={colorInputValue(pageBackground(currentPage, template))}
             onChange={(e) => setPageBackground(pageIndex, e.target.value)}
           />
-          {currentPage.background && (
+          {/* always takes its space (hidden without own colour): the bar must not change its
+              wrapping from page to page */}
+          {
             <button
               type="button"
               className="btn btn-secondary"
-              style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}
+              style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', visibility: currentPage.background ? 'visible' : 'hidden' }}
               data-testid="page-color-reset"
               onClick={() => setPageBackground(pageIndex, undefined)}
+              disabled={!currentPage.background}
+              aria-hidden={!currentPage.background}
+              tabIndex={currentPage.background ? undefined : -1}
               title="Farbe der Seitenvorlage verwenden"
             >
               Vorlage
             </button>
-          )}
+          }
         </label>
         <button
           className={`btn btn-secondary editor-view-toggle${showGuides ? ' active' : ''}`}

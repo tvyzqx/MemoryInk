@@ -996,12 +996,8 @@ body {
 .editor-bar {
   margin-bottom: var(--spacing-md);
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  justify-content: safe center;
   gap: var(--spacing-sm);
-  white-space: nowrap;
-  /* narrow screens scroll instead of wrapping (wrapping would change the height) */
-  overflow-x: auto;
 }

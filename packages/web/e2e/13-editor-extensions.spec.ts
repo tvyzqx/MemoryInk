@@ -71,7 +71,7 @@ test.describe('Editor-Ausbau', () => {
 
     await page.getByTestId('page-color-reset').click();
     await expect(preview).toHaveCSS('background-color', before);
-    await expect(page.getByTestId('page-color-reset')).toHaveCount(0);
+    await expect(page.getByTestId('page-color-reset')).toBeHidden();
   });
 
   test('Bild drehen, spiegeln und Sepia — bleibt nach dem Neuladen', async ({ page }) => {
