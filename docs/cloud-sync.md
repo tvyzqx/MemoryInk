@@ -501,3 +501,45 @@ Unabhängig von der gewählten Option:
 **Tests:** core 51 Tests (`merge.test.ts`: Felder, Exporteinstellungen, Seiten, Slots, Titelseite/Rückseite, Reihenfolge, Bilder, Löschen vs. Ändern, ohne `base`, `prefer`, Zurückholen). Web: Engine mit simuliertem Server (verschiedene Seiten → beide Änderungen, dieselbe Einheit → Gewinner + Eintrag, Zurückholen als Fast-Forward, Server zieht während des Merges weiter, Seiten auf beiden Geräten hinzugefügt, ohne `base`, Editor-Stand als „lokal“, Editor ändert sich während des Merges), IndexedDB v3, Beschriftungen. E2E `11-cloud-sync.spec.ts`: beide Geräte fügen gleichzeitig eine Seite hinzu → nach dem Abgleich haben beide alle Seiten, kein Hinweis, keine Kopie; beide ändern das Layout derselben Seite → genau ein Gerät zeigt den Hinweis, „Zurückholen“ setzt das Layout des anderen Geräts und synchronisiert es.
 
 **Umgesetzt (18. November 2026).** Restpunkte: Der Hinweis erscheint nur auf dem zusammenführenden Gerät; das andere Gerät erfährt nicht, dass seine Änderung überschrieben wurde. Bei „Löschen vs. Ändern“ bleibt die Seite ohne Hinweis erhalten.
+
+---
+
+## 17. Etappe 5 im Detail: Zweites Gerät
+
+**Ziel:** Ein zweites Gerät arbeitet mit einem Cloud-Projekt, ohne alle Originale zu laden: Es zeigt zuerst Vorschauen vom Server, Originale kommen nur bei Bedarf oder für Projekte, die „Offline verfügbar“ sein sollen. Der Server erzeugt die Vorschauen (auch aus HEIC, Entscheidung 6) und exportiert synchronisierte Projekte direkt aus den Blobs. Die Liste „In der Cloud“ bleibt per `since` aktuell, und ein Projekt lässt sich „Überall löschen“.
+
+### Entscheidungen (18. November 2026, vor Etappe 5)
+
+| Thema | Entscheidung |
+|-------|--------------|
+| HEIC-Konvertierung | Die vorgebauten sharp-Binaries dekodieren kein HEVC. Der Server ruft deshalb ein **externes Werkzeug** auf, einstellbar per `HEIC_CONVERTER` (`auto`: `heif-dec`, `heif-convert`, `magick`, `convert` in dieser Reihenfolge; oder ein Name; `none`). Das Docker-Image bringt `libheif-examples` (`heif-dec`) mit. Das Ergebnis ist ein JPEG in voller Größe im Cache, aus dem Vorschauen und Export entstehen. Ohne Werkzeug liefert die Vorschau `415` und der Export meldet das Bild als fehlend. |
+| Bilder auf dem Zweitgerät | **Vorschau, Original bei Bedarf.** Beim Öffnen werden fehlende Bilder als Vorschau (1024 px) geladen. Originale nur für Projekte mit **„Offline verfügbar halten“** (Schalter pro Projekt, im Sync-Status) oder wenn sie gebraucht werden (Export ohne Server, Sync ausschalten). Entscheidung 7 wird damit präzisiert. |
+| Tombstone auf einem anderen Gerät | **Ohne lokale Änderungen wird die lokale Kopie entfernt.** Mit lokalen Änderungen (Stand ≠ `base`, offene Uploads) fragt das Gerät: „Wiederherstellen“ (wieder in die Cloud) oder „Auch hier löschen“. |
+| Export synchronisierter Projekte | **Auf dem Server aus den Blobs.** Die App synchronisiert zuerst und ruft dann `POST /projects/:id/export` auf; die Originale müssen nicht auf dem Gerät liegen. Gelingt der Abgleich nicht (offline, Uploads offen), exportiert sie wie bisher über `POST /export` und lädt dafür fehlende Originale. Nicht synchronisierte Projekte unverändert. |
+
+### Server
+
+**Konfiguration**
+
+| Variable | Default | Bedeutung |
+|----------|---------|-----------|
+| `PREVIEW_DIR` | `$DATA_DIR/previews` | Cache für Vorschauen und konvertierte HEIC-Bilder |
+| `HEIC_CONVERTER` | `auto` | Werkzeug für HEIC/HEIF (s. o.) |
+
+- `BlobStore.localPath(sha256)`: Pfad im Dateisystem (für sharp und den Export). Ein späteres S3-Backend lädt dafür in eine Temp-Datei.
+- `services/image-derivatives.ts`: `heicConverter()` (Erkennung einmal pro Prozess, `execFile` mit Zeitlimit, keine Shell), `decodablePath(sha256, mime)` (Original oder konvertiertes JPEG `…/<sha256>.full.jpg`), `preview(sha256, mime, width)` → Datei `…/<ab>/<sha256>-w<width>.webp`. Erzeugt wird mit `rotate()` (EXIF-Ausrichtung), `resize` „inside“ ohne Vergrößern und WebP q 80 (Transparenz bleibt). sharp übernimmt keine Metadaten, GPS-EXIF fällt also weg (Entscheidung 5). Gleichzeitige Anfragen nach derselben Datei warten auf eine Erzeugung; geschrieben wird per Temp-Datei und `rename`.
+- `GET /sync/blobs/:sha256/preview?w=1024`: nur für den Besitzer (sonst 404). Breiten 256, 512, 1024, 2048; andere Werte werden auf die nächste erlaubte Stufe aufgerundet (höchstens 2048), ohne `w` gilt 1024. `ETag: "<sha256>-w<w>"`, `Cache-Control: private, max-age=31536000, immutable`, `If-None-Match` → `304`. `415 {error: 'heic_unsupported'}` ohne Konverter, `422` wenn das Bild nicht lesbar ist.
+- `POST /projects/:id/export` für synchronisierte Projekte: Bilder mit `metadata.sha256`, die der Besitzer als Blob hat, zeigen auf `decodablePath` (HEIC wird dabei konvertiert). Andere bleiben leer und erscheinen im Preflight als `IMAGE_MISSING`. Der Body darf zusätzlich `templates` (eigene Seitenvorlagen wie bei `POST /export`) enthalten.
+- Der Vorschau-Cache wird mit dem Aufräumjob für Blobs (Etappe 6) bereinigt. Tombstones bleiben bis dahin erhalten (Aufbewahrung ist Entscheidung 13).
+
+### Web
+
+- **Bild-Store:** `StoredImage.preview?: true` markiert eine Vorschau (kein neues Schema, das Feld ist optional). Wo ein Original nötig ist — Upload über die Outbox, `findImagesBySha256` für die Wiederverwendung, `POST /export` —, zählen nur Einträge ohne `preview`. Ein heruntergeladenes Original ersetzt die Vorschau.
+- **Engine:** `loadPreviews(projectId)` lädt für Bilder mit Hash und ohne lokalen Eintrag die Vorschau. `downloadOriginals(projectId, imageIds?)` (bisher `downloadMissingImages`) ersetzt Vorschauen und fehlende Einträge durch Originale. `SyncState.offline` (Default: aus auf Geräten, die das Projekt aus der Cloud geladen haben; das Gerät, das ein Projekt einschaltet, hat die Originale ohnehin).
+- **Auslöser:** Beim Öffnen eines synchronisierten Projekts nach dem Abgleich zuerst `loadPreviews`, dann bei `offline` `downloadOriginals`. „Offline verfügbar halten“ einschalten lädt sofort alle Originale. Sync ausschalten lädt vorher die fehlenden Originale (sonst bliebe ein lokales Projekt mit Vorschauen); scheitert das, wird nicht ausgeschaltet.
+- **Liste „In der Cloud“:** `refreshRemoteProjects` merkt sich die vollständige Liste und `serverTime` und fragt danach nur mit `since` ab. Abgefragt wird beim Anzeigen der Startseite, bei `visibilitychange`/`online` und alle 60 s. Tombstones in der Antwort entfernen Einträge aus der Liste und lösen für lokal synchronisierte Projekte die Tombstone-Regel aus.
+- **Tombstone-Regel** (`handleRemoteDeleted`, auch bei `410`/`409 deleted` im Abgleich): Keine lokalen Änderungen → lokale Kopie mit Bildern, Sync-Zustand und Outbox entfernen (ist das Projekt offen, zurück zur Startseite mit Hinweis). Sonst `SyncState.remoteDeleted = revision` und im Sync-Status „In der Cloud gelöscht“ mit „Wiederherstellen“ (`PUT` mit der Tombstone-Revision) und „Auch hier löschen“.
+- **Löschen:** Bei einem synchronisierten Projekt fragt die App „Nur auf diesem Gerät“ / „Überall (auch in der Cloud)“ / „Abbrechen“. „Überall“ ruft `DELETE /sync/projects/:id` mit `remoteRevision` auf. Bei `409` (inzwischen anderswo geändert) fragt sie noch einmal nach und löscht dann mit der neuen Revision. Erst nach Erfolg wird lokal gelöscht.
+- **Export:** `exportProject` nimmt für synchronisierte Projekte den Server-Weg (vorher `syncNow`, muss `idle` ohne lokale Änderungen enden) und schickt Einstellungen und eigene Vorlagen als JSON. Antwort und Downloads wie beim bisherigen Export (`/exports/:id/…`).
+
+**Tests:** API: Vorschau (Breiten, Rundung, Ausrichtung, kein EXIF, Owner-Isolation, ETag/304, Cache-Treffer, HEIC mit gefälschtem und — falls vorhanden — echtem Konverter, `415` ohne Konverter), Export eines synchronisierten Projekts aus Blobs (mit eigenem Template, fehlender Blob → `IMAGE_MISSING`). Web: Engine (Vorschau laden, Original ersetzt Vorschau, Outbox lädt nie Vorschauen hoch, Tombstone mit/ohne lokale Änderungen, Wiederherstellen), `since`-Liste. E2E (Token-Modus, zwei Geräte): B lädt ein Projekt und hat nur Vorschauen, „Offline verfügbar halten“ lädt Originale, Export auf B über den Server, A löscht „Überall“ → B verliert die Kopie bzw. fragt bei lokalen Änderungen.
