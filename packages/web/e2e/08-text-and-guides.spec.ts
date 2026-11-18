@@ -29,10 +29,11 @@ test.describe('Text-Toolbar und Hilfslinien', () => {
     const text = slot.locator('[contenteditable]');
 
     await page.getByRole('button', { name: 'Unten ausrichten' }).click();
-    await expect(text).toHaveCSS('align-items', 'flex-end');
+    // newer Chromium reports flex-end/flex-start as flow-end/flow-start
+    await expect(text).toHaveCSS('align-items', /^(flex|flow)-end$/);
     await expect(page.getByRole('button', { name: 'Unten ausrichten' })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: 'Oben ausrichten' }).click();
-    await expect(text).toHaveCSS('align-items', 'flex-start');
+    await expect(text).toHaveCSS('align-items', /^(flex|flow)-start$/);
 
     const fontSize = parseFloat(await text.evaluate((el) => getComputedStyle(el).fontSize));
     await page.getByLabel('Zeilenabstand').selectOption('2');
