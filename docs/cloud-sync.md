@@ -1,6 +1,6 @@
 # Konzept: Optionale Cloud-Synchronisation
 
-Stand: 18. November 2026 · Status: **Entwurf, Etappen 1–5 umgesetzt**
+Stand: 18. November 2026 · Status: **Entwurf, Etappen 1–5 umgesetzt, Etappe 6 geplant**
 
 Das Web-Frontend speichert Projekte und Originalbilder heute nur lokal in IndexedDB. Die API bietet `/projects`-Endpunkte (SQLite), aber das Frontend nutzt sie nicht. Dieses Dokument beschreibt, wie beides optional zusammenkommen kann, ohne das lokale Arbeiten aufzugeben.
 
@@ -279,9 +279,22 @@ Unabhängig von der gewählten Option:
 | – | Tombstone auf anderen Geräten | Ohne lokale Änderungen wird die Kopie entfernt, sonst „Wiederherstellen“ / „Auch hier löschen“. |
 | – | Export synchronisierter Projekte | Auf dem Server aus den Blobs, Fallback über `POST /export`. |
 
+### Getroffen (18. November 2026, vor Etappe 6)
+
+| # | Thema | Entscheidung |
+|---|-------|--------------|
+| 13 | Kontingent | **`QUOTA_BYTES` als Default** (ohne Angabe unbegrenzt), pro Nutzer per `memoryink user quota <name> 20G\|default\|unlimited` überschreibbar. Gezählt werden die Originale (Blobs) des Kontos. |
+| 13 | Aufbewahrung | **Tombstones 90 Tage** (`TOMBSTONE_TTL_DAYS`), danach endgültig entfernt. Bilder, die nur noch in gelöschten Projekten vorkommen, werden nach der Schonfrist sofort freigegeben. **Inaktive oder widerrufene Konten werden nie automatisch gelöscht** (`memoryink user delete`). |
+| 14 | Teilen/Kollaboration | **Später, kein Umbau jetzt.** `owner_id` bleibt; eine Tabelle `project_members` käme bei Bedarf mit einer Migration. |
+| – | Aufräumjob | Im API-Prozess (`GC_INTERVAL_HOURS`, Default 24) und per CLI `memoryink gc [--dry-run]`. |
+| – | Konto | Export (ZIP mit Dokumenten und Originalen) und „Cloud-Daten löschen“ in der Web-App und per CLI; das Konto selbst entfernt nur der Admin. |
+| – | Monitoring | `GET /metrics` (Prometheus) und `GET /health` mit Prüfung von Datenbank und Speicher. |
+
+Details in Abschnitt 18.
+
 ### Noch offen
 
-13 (Kontingent und Aufbewahrung), 14 (Teilen und Kollaboration). Die Vorschläge stehen jeweils in den Abschnitten oben.
+Keine. (Die Vorschläge der ursprünglichen Liste stehen in den Abschnitten oben.)
 
 <details><summary>Ursprüngliche Liste</summary>
 
@@ -312,7 +325,7 @@ Unabhängig von der gewählten Option:
 3. **Dokument-Sync ohne Konflikte:** `GET/PUT /sync/projects/:id` mit Revision. Push/Pull nur als Fast-Forward, bei 409 vorerst „Kopie anlegen“ (Detailplan in Abschnitt 15, mit Etappe 4 abgelöst).
 4. **`merge3` in core** mit umfangreichen Unit-Tests, dann im Sync-Worker verwenden. Dazu Konflikt-Hinweis in der UI (Detailplan in Abschnitt 16).
 5. **Zweites Gerät:** Liste „In der Cloud“, Lazy-Load der Bilder, Vorschau-Route (Detailplan in Abschnitt 17).
-6. **Betrieb:** Kontingente, Konto löschen/exportieren, Aufräumjob für Blobs, Monitoring.
+6. **Betrieb:** Kontingente, Konto löschen/exportieren, Aufräumjob für Blobs, Monitoring (Detailplan in Abschnitt 18).
 
 **Tests:** Unit-Tests für `merge3`, Outbox-Retry und IndexedDB-Migration (fake-indexeddb). API-Tests für Owner-Isolation (Projekt eines anderen Kontos → 404), ETag/409 und Blob-Hash-Prüfung. E2E mit zwei Browser-Kontexten als „zwei Geräte“: A ändert, B sieht die Änderung. Beide ändern offline verschiedene Seiten → nach dem Sync sind beide Änderungen da.
 
@@ -566,3 +579,76 @@ Unabhängig von der gewählten Option:
 - Tests: API 12 (`sync-preview.test.ts`: Breiten, Ausrichtung, kein EXIF, Transparenz, Cache, gleichzeitige Anfragen, 304, Owner-Isolation, HEIC mit gefälschtem und echtem Konverter, `415`, Export aus Blobs mit eigener Vorlage und ignoriertem Client-Pfad). Web 8 (Engine: Vorschau → Original, Vorschau nie hochladen, Offline, Teil-Download, Tombstone ohne/mit Änderungen, Wiederherstellen, „Überall löschen“ mit `409`, Tombstone aus der Liste). E2E: zweiter Test in `11-cloud-sync.spec.ts` (B hat nur Vorschauen, Export auf dem Server ohne `IMAGE_MISSING`, Offline lädt Originale, B ändert offline während A überall löscht → „Wiederherstellen“, A lädt es wieder, B löscht überall → A entfernt die Kopie mit Hinweis).
 
 **Restpunkte:** Aufräumen von Vorschau-Cache, Tombstones und nicht mehr referenzierten Blobs (Etappe 6, Entscheidung 13). Ein Gerät, das „Original bei Bedarf“ nutzt, zeigt beim Zoomen weiterhin die 1024-px-Vorschau. Auf dem importierenden Gerät zeigen Browser außer Safari HEIC-Originale weiterhin nicht an (die Vorschau-Route hilft nur Geräten ohne Original). Aus Etappe 3/4 offen: Originale von Google Photos/immich über deren API holen, Hinweis „überschrieben“ nur auf dem zusammenführenden Gerät, „Löschen vs. Ändern“ ohne Hinweis.
+
+---
+
+## 18. Etappe 6 im Detail: Betrieb
+
+**Ziel:** Ein selbst betriebener Server bleibt ohne Handarbeit sauber und überschaubar: Ein Aufräumjob gibt Speicher frei, den kein Projekt mehr braucht, ein Kontingent begrenzt den Speicher pro Konto, Nutzer können alle ihre Daten herunterladen oder aus der Cloud löschen, und der Betrieb lässt sich per `/metrics` und `/health` überwachen.
+
+### Entscheidungen (18. November 2026, vor Etappe 6)
+
+| Thema | Entscheidung |
+|-------|--------------|
+| Kontingent (13) | `QUOTA_BYTES` (z. B. `10G`; ohne Angabe unbegrenzt) gilt für alle Konten, `memoryink user quota <name> <Größe\|default\|unlimited>` überschreibt es pro Konto. Gezählt wird die Summe der Originale (`blobs.size`) des Kontos; Dokumente und Vorschauen zählen nicht. |
+| Tombstones (13) | Bleiben **90 Tage** (`TOMBSTONE_TTL_DAYS`), dann werden Projektzeile und abgeleitete Tabellen entfernt. Ein Gerät, das länger offline war, bekommt `404` und lädt das Projekt als neu hoch (wie bei einem verlorenen Server-Stand). |
+| Bilder gelöschter Projekte | Werden **nach der Schonfrist sofort** freigegeben. „Wiederherstellen“ lädt fehlende Originale über `422 missingBlobs` erneut hoch, wenn das Gerät sie hat. |
+| Inaktive Konten (13) | **Nie automatisch löschen.** `user list` zeigt belegten Speicher und letzte Aktivität. |
+| Teilen (14) | **Später**, kein Umbau jetzt. |
+| Aufräumjob | Im API-Prozess alle `GC_INTERVAL_HOURS` (Default 24, `0` = aus) und per CLI `memoryink gc [--dry-run]`. |
+| Vorschau-Cache | Verwaiste Einträge (Blob weg) sofort, dazu Größenlimit `PREVIEW_CACHE_MAX_BYTES` (Default 2 GB): die am längsten nicht gebrauchten zuerst. |
+| Konto | Web und CLI: **ZIP-Export** (Dokumente + Originale) und **„Cloud-Daten löschen“** (Projekte, Bilder, Vorschauen; das Konto und das Token bleiben). `memoryink user delete <name>` entfernt das Konto mit allen Daten. |
+| Monitoring | `GET /metrics` im Prometheus-Textformat (mit `METRICS_TOKEN` oder nur von Loopback), `GET /health` prüft Datenbank und Speicherverzeichnisse (`503` bei Fehler). |
+
+### Server
+
+**Konfiguration**
+
+| Variable | Default | Bedeutung |
+|----------|---------|-----------|
+| `QUOTA_BYTES` | unbegrenzt | Speicher pro Konto für Originale; Zahl in Bytes oder mit Einheit `K`/`M`/`G`/`T` (Basis 1024) |
+| `GC_INTERVAL_HOURS` | `24` | Aufräumjob im API-Prozess (erster Lauf 10 min nach dem Start), `0` = aus |
+| `GC_BLOB_GRACE_HOURS` | `72` | Schonfrist für nicht referenzierte Bilder (Uploads kommen vor dem Dokument; Geräte mit offener Outbox) |
+| `TOMBSTONE_TTL_DAYS` | `90` | Aufbewahrung gelöschter Projekte |
+| `PREVIEW_CACHE_MAX_BYTES` | `2G` | Obergrenze des Vorschau-Caches (`0` = keine) |
+| `METRICS_TOKEN` | — | Bearer-Token für `/metrics`; ohne Angabe nur Anfragen von `127.0.0.1`/`::1` |
+
+**Datenmodell:** `users.quota_bytes` (`NULL` = Default, `-1` = unbegrenzt), `users.data_reset_at` (Zeitpunkt von „Cloud-Daten löschen“), Tabelle `server_meta (key, value)` für das Ergebnis des letzten Aufräumlaufs (gemeinsam für API und CLI).
+
+**Aufräumjob** (`services/gc.ts`, `runGc(options)` → Bericht; `dryRun` zählt nur):
+
+1. **Tombstones** mit `deleted_at` älter als `TOMBSTONE_TTL_DAYS`: Zeilen in `projects`, `pages`, `images` (abgeleitete Tabellen) entfernen.
+2. **Blob-Zeilen** pro Owner: referenziert ist ein Hash, wenn ein nicht gelöschtes Projekt des Owners ihn im Dokument hat (`json_each(document, '$.images')` → `metadata.sha256`). Nicht referenzierte Zeilen, die älter als die Schonfrist sind, werden in **einer** `IMMEDIATE`-Transaktion gelöscht (Referenzen werden darin neu bestimmt; ein gleichzeitiges `PUT` sieht danach `422 missingBlobs` und lädt neu hoch).
+3. **Dateien:** Hat kein Owner mehr eine Zeile für den Hash, werden Original und alle Ableitungen im Vorschau-Cache gelöscht. Upload und Aufräumen sperren denselben Hash (`BlobLocks`) im API-Prozess, damit eine gerade wiederhochgeladene Datei nicht verschwindet.
+4. **Integrität:** Zeilen, deren Datei fehlt, werden entfernt (Log-Warnung, Metrik); Clients bekommen dann `422 missingBlobs` bzw. `missing` und laden neu hoch. Dateien im Store ohne Zeile (älter als die Schonfrist) und `tmp/*.part` älter als 24 h werden gelöscht.
+5. **Vorschau-Cache:** Einträge zu Hashes ohne Blob-Zeile weg; danach, solange die Summe über `PREVIEW_CACHE_MAX_BYTES` liegt, die Dateien mit der ältesten Änderungszeit (ein Cache-Treffer setzt sie neu) zuerst.
+6. **Sitzungen:** abgelaufene Zeilen in `sessions` entfernen.
+
+Der Bericht (`{ startedAt, durationMs, tombstones, blobRows, blobFiles, blobBytes, previewFiles, previewBytes, danglingRows, orphanFiles, sessions, dryRun }`) wird geloggt und in `server_meta` gespeichert. Läufe im API-Prozess überlappen nie.
+
+**Kontingent:** `PUT /sync/blobs/:sha256` prüft vor dem Lesen (mit `Content-Length`) und nach dem Hashen, ob `belegt + Größe > Kontingent` (nur wenn der Blob für dieses Konto neu ist). Antwort `507 {error: 'quota_exceeded', usedBytes, quotaBytes}`. Bewusst nicht `413`, weil Clients `413` als dauerhafte Ablehnung des Bildes werten.
+
+**Konto-API** (angemeldet, CSRF wie überall):
+
+```
+GET    /account             — {user: {name, createdAt}, storage: {usedBytes, quotaBytes|null, blobs, projects}}
+GET    /account/export      — ZIP (gestreamt, Content-Disposition), Originale unkomprimiert, ZIP64
+DELETE /account/data        — Body {confirm: <Nutzername>} → {projects, blobs, bytes}; setzt data_reset_at
+```
+
+- **ZIP-Inhalt:** `account.json` (Name, Anlage, Exportzeit, Speicher), pro nicht gelöschtem Projekt `projects/<Name>-<id>/project.json` (Dokument mit Revision) und `…/images/<Dateiname>` (Original des Blobs; doppelte Namen bekommen `-2`, `-3`). Bilder, die nur in keinem Projekt vorkommen, unter `unassigned/<sha256>.<ext>`. Geschrieben mit `yazl` (Stream, ZIP64).
+- **Cloud-Daten löschen:** In einer Transaktion alle Projekte (inkl. Tombstones) und Blob-Zeilen des Kontos entfernen, `data_reset_at = jetzt`; danach Dateien und Vorschauen von Hashes ohne Owner löschen. Die Antworten `GET /sync/projects` (Feld `resetAt`), `404` von `GET /sync/projects/:id` und `409` von `PUT` (ohne Dokument) enthalten `resetAt`, damit andere Geräte erkennen, dass ihr Projekt nicht verloren, sondern bewusst gelöscht wurde.
+- **CLI:** `user list` (zusätzlich Speicher/Kontingent/letzte Aktivität = jüngstes `projects.updated_at`/`blobs.created_at`), `user quota <name> <Größe|default|unlimited>`, `user export <name> <datei.zip>`, `user delete <name> --yes` (Konto, Sitzungen, alle Daten), `gc [--dry-run]`, `stats`.
+
+**Monitoring:**
+
+- `GET /health`: `SELECT 1` auf der Datenbank und Schreibprobe in Blob- und Vorschau-Verzeichnis → `200 {status: 'ok', …}` bzw. `503 {status: 'error', checks}`. Öffentlich wie bisher, ohne Kennzahlen.
+- `GET /metrics` (öffentlich im Auth-Hook, eigene Prüfung): `memoryink_users`, `memoryink_projects{state="active|deleted"}`, `memoryink_blobs`, `memoryink_blob_bytes`, `memoryink_preview_cache_bytes`, `memoryink_preview_cache_files`, `memoryink_exports_running`, `memoryink_gc_last_run_timestamp_seconds`, `memoryink_gc_last_duration_seconds`, `memoryink_gc_last_freed_bytes`, `memoryink_gc_dangling_rows`, `memoryink_heic_converter_available`, `memoryink_quota_exceeded_total` (Zähler seit Start), `process_*`-Basiswerte (Speicher, Laufzeit). Die Cache-Größe wird höchstens alle 5 min neu gezählt.
+
+### Web
+
+- **Kontingent:** `uploadBlob` wirft bei `507` einen `QuotaExceededError`. Die Outbox behält den Eintrag (mit Backoff), das Projekt zeigt „Cloud-Speicher voll (x von y belegt)“; das Bild wird nicht wie bei `413` aus dem Dokument genommen.
+- **Verlorene/gelöschte Cloud-Kopie:** `404` beim Abgleich bzw. `409` ohne Dokument mit Revision 0 beim Schreiben: Liegt `resetAt` nach `lastSyncAt`, schaltet das Gerät den Sync für das Projekt ab (die lokale Kopie bleibt, Hinweis „Die Cloud-Daten wurden gelöscht – das Projekt ist jetzt nur auf diesem Gerät“). Sonst wird es als neu hochgeladen (bisheriges Verhalten bei `404`, jetzt auch beim Schreiben). Die Liste „In der Cloud“ löst das für alle lokal synchronisierten Projekte mit älterem `lastSyncAt` aus.
+- **Konto-Bereich** auf der Startseite (`AccountPanel`, nur wenn angemeldet bzw. bei `none` mit Cloud-Daten): Name, Speicherbalken „x von y“, **„Alle Daten herunterladen (ZIP)“** (Link auf `/account/export`, Cookie per Top-Level-Navigation) und **„Cloud-Daten löschen…“**. Der Dialog verlangt den Nutzernamen. Vorher lädt die App für alle lokal synchronisierten Projekte die fehlenden Originale; fehlen danach welche (nur Vorschau auf diesem Gerät), sagt sie wie viele und verlangt eine zweite Bestätigung. Danach wird der Sync für alle lokalen Projekte ausgeschaltet; die Kopien bleiben als lokale Projekte.
+
+**Tests:** API: Aufräumjob (Schonfrist, Referenz über Dokument, Tombstone-Bilder werden frei, geteilter Hash bei zwei Owners bleibt, Tombstones nach TTL, Vorschau-Cache verwaist und LRU, Integrität, `dryRun`, abgelaufene Sitzungen), Kontingent (`507` vor und nach dem Upload, Dedupe zählt nicht doppelt, Override per Nutzer), Konto (`GET /account`, ZIP-Inhalt mit doppelten Dateinamen, Owner-Isolation, Daten löschen mit falschem/richtigem Namen, `resetAt` in Liste/404/409), `/metrics` (Token, Loopback, Format), `/health` (`503` bei fehlendem Verzeichnis), CLI (`quota`, `delete`, `export`, `gc --dry-run`, `stats`). Web: Engine (`507` hält die Outbox, Reset trennt das Projekt, verlorenes Projekt wird beim Schreiben neu angelegt). E2E: Konto-Bereich zeigt Speicher, ZIP-Download, „Cloud-Daten löschen“ → Projekt bleibt lokal, zweites Gerät trennt sein Projekt ebenfalls.
