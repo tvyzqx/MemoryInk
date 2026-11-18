@@ -25,7 +25,7 @@ import { layoutContentPage, layoutCover, layoutSpread, type LayoutContext, type 
 import { pageSize, renderDocument } from './html.js';
 import { applyPageBoxes } from './boxes.js';
 import { grayNeutralColors } from './neutral-gray.js';
-import { fontCssForPages } from './fonts.js';
+import { fontCssForPages, prepareLocalFonts } from './fonts.js';
 import {
   convertToCmyk,
   effectivePdfXVersion,
@@ -39,7 +39,8 @@ import {
 export { escapeHtml, renderDocument, renderPage } from './html.js';
 export { layoutContentPage, layoutCover, layoutSpread, resolveImagePath } from './layout.js';
 export type { RenderPage, RenderElement } from './layout.js';
-export { applyPageBoxes, readPageBoxes, readInfo, readFontNames } from './boxes.js';
+export { applyPageBoxes, readPageBoxes, readInfo, readFontNames, readFonts } from './boxes.js';
+export type { PdfFontInfo } from './boxes.js';
 export { grayNeutralColors, grayNeutralOperators } from './neutral-gray.js';
 export {
   ghostscriptVersion,
@@ -76,7 +77,7 @@ export async function exportCapabilities(): Promise<ExportCapabilities> {
     fogra39: Boolean(profile && !profile.isFallback),
   };
 }
-export { bundledFontCss, usedBundledFamilies } from './fonts.js';
+export { bundledFontCss, usedBundledFamilies, prepareLocalFonts } from './fonts.js';
 
 // ============================================
 // Types
@@ -116,11 +117,15 @@ let browserPromise: Promise<Browser> | null = null;
 
 async function getBrowser(): Promise<Browser> {
   if (!browserPromise) {
-    browserPromise = puppeteer
-      .launch({
-        headless: true,
-        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
-      })
+    browserPromise = prepareLocalFonts()
+      .then((fontConfig) =>
+        puppeteer.launch({
+          headless: true,
+          args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+          // bundled fonts via fontconfig → embedded as TrueType instead of Type3 (fonts.ts)
+          ...(fontConfig ? { env: { ...process.env, FONTCONFIG_FILE: fontConfig } } : {}),
+        }),
+      )
       .then((browser) => {
         browser.on('disconnected', () => {
           browserPromise = null;

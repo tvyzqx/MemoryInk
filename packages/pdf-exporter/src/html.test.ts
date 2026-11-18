@@ -219,6 +219,8 @@ describe('fonts', async () => {
     expect(css).toContain("font-family: 'Lato'");
     expect(css).toContain('data:font/woff2;base64,');
     expect(css).not.toContain('./files/');
+    // local TrueType copy first (fontconfig → no Type3 fonts in the PDF), data URL as fallback
+    expect(css).toContain("src: local('MemoryInk lato-latin-400-normal'), url(data:font/woff2;base64,");
     expect(css).toMatch(/font-weight: 700/);
     expect(css).toMatch(/font-style: italic/);
   });

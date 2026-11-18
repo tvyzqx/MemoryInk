@@ -1,4 +1,4 @@
-import { PDFDocument, PDFDict, PDFHexString, PDFName, PDFString } from 'pdf-lib';
+import { PDFArray, PDFDocument, PDFDict, PDFHexString, PDFName, PDFRawStream, PDFStream, PDFString } from 'pdf-lib';
 import type { MmRect, PageGeometry } from '@memoryink/core';
 
 /** pdf-lib keeps getInfoDict() private */
@@ -110,21 +110,62 @@ export async function readInfo(pdfBytes: Uint8Array, key: string): Promise<strin
   return v?.toString();
 }
 
+export interface PdfFontInfo {
+  /** BaseFont without subset prefix ("" if a Type3 font has no name) */
+  name: string;
+  /** Font type, e.g. "Type3", "TrueType", "Type0/CIDFontType2", "Type1" */
+  type: string;
+  /** Font program embedded (FontFile/FontFile2/FontFile3); Type3 glyphs are always embedded */
+  embedded: boolean;
+}
+
+/** All fonts used on the pages (incl. form XObjects one level deep), with type and embedding */
+export async function readFonts(pdfBytes: Uint8Array): Promise<PdfFontInfo[]> {
+  const doc = await PDFDocument.load(pdfBytes, { updateMetadata: false });
+  const result = new Map<string, PdfFontInfo>();
+  const nameOf = (v: PDFName | undefined) => v?.decodeText().replace(/^\/?[A-Z]{6}\+/, '');
+  const hasFontFile = (d: PDFDict | undefined) =>
+    !!d && ['FontFile', 'FontFile2', 'FontFile3'].some((k) => d.has(PDFName.of(k)));
+
+  const visitResources = (resources: PDFDict | undefined, depth: number) => {
+    if (!resources) return;
+    const fonts = resources.lookupMaybe(PDFName.of('Font'), PDFDict);
+    for (const [, ref] of fonts?.entries() ?? []) {
+      const font = doc.context.lookupMaybe(ref, PDFDict);
+      if (!font) continue;
+      const subtype = font.lookupMaybe(PDFName.of('Subtype'), PDFName)?.decodeText() ?? '?';
+      let descriptor = font.lookupMaybe(PDFName.of('FontDescriptor'), PDFDict);
+      let type = subtype;
+      if (subtype === 'Type0') {
+        const descendants = font.lookupMaybe(PDFName.of('DescendantFonts'), PDFArray);
+        const cid = descendants ? doc.context.lookupMaybe(descendants.get(0), PDFDict) : undefined;
+        type = `Type0/${cid?.lookupMaybe(PDFName.of('Subtype'), PDFName)?.decodeText() ?? '?'}`;
+        descriptor = cid?.lookupMaybe(PDFName.of('FontDescriptor'), PDFDict);
+      }
+      // Type3 fonts carry the name (if at all) in /Name or the descriptor
+      const name =
+        nameOf(font.lookupMaybe(PDFName.of('BaseFont'), PDFName)) ??
+        nameOf(descriptor?.lookupMaybe(PDFName.of('FontName'), PDFName)) ??
+        nameOf(font.lookupMaybe(PDFName.of('Name'), PDFName)) ??
+        '';
+      const info = { name, type, embedded: subtype === 'Type3' || hasFontFile(descriptor) };
+      result.set(`${name}|${type}|${info.embedded}`, info);
+    }
+    if (depth > 0) {
+      const xobjects = resources.lookupMaybe(PDFName.of('XObject'), PDFDict);
+      for (const [, ref] of xobjects?.entries() ?? []) {
+        const xo = doc.context.lookup(ref);
+        if (xo instanceof PDFRawStream || xo instanceof PDFStream) {
+          visitResources(xo.dict.lookupMaybe(PDFName.of('Resources'), PDFDict), depth - 1);
+        }
+      }
+    }
+  };
+  for (const page of doc.getPages()) visitResources(page.node.Resources(), 2);
+  return [...result.values()];
+}
+
 /** Names of all fonts used on the pages (BaseFont, subset prefix removed) */
 export async function readFontNames(pdfBytes: Uint8Array): Promise<string[]> {
-  const doc = await PDFDocument.load(pdfBytes, { updateMetadata: false });
-  const names = new Set<string>();
-  for (const page of doc.getPages()) {
-    const fonts = page.node.Resources()?.lookupMaybe(PDFName.of('Font'), PDFDict);
-    if (!fonts) continue;
-    for (const [, ref] of fonts.entries()) {
-      const font = doc.context.lookupMaybe(ref, PDFDict);
-      // Type3 fonts (Chromium uses them for some web fonts) carry the name only in the descriptor
-      const base =
-        font?.lookupMaybe(PDFName.of('BaseFont'), PDFName) ??
-        font?.lookupMaybe(PDFName.of('FontDescriptor'), PDFDict)?.lookupMaybe(PDFName.of('FontName'), PDFName);
-      if (base) names.add(base.decodeText().replace(/^\/?[A-Z]{6}\+/, ''));
-    }
-  }
-  return [...names];
+  return [...new Set((await readFonts(pdfBytes)).map((f) => f.name).filter(Boolean))];
 }

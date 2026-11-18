@@ -6,7 +6,7 @@ import sharp from 'sharp';
 import puppeteer from 'puppeteer';
 import type { BookProject, PageTemplate, ProjectImage } from '@memoryink/core';
 import { GS_BINARY } from './ghostscript.js';
-import { exportToPdf, closeBrowser, readPageBoxes, readInfo, readFontNames, ghostscriptVersion, PreflightError, supportsPdfXLevels } from './index.js';
+import { exportToPdf, closeBrowser, readPageBoxes, readInfo, readFontNames, readFonts, ghostscriptVersion, PreflightError, supportsPdfXLevels } from './index.js';
 
 // ============================================
 // Real end-to-end export: Chromium + sharp (+ Ghostscript for CMYK)
@@ -253,6 +253,49 @@ describe.skipIf(!chromeAvailable)('exportToPdf (integration)', () => {
     expect(w?.message).toContain('10.05');
     expect(w?.message).toContain(gsVersion!);
   }, 120_000);
+
+  it('embeds the bundled fonts as TrueType (not Type3), also after the CMYK conversion', async () => {
+    const p: BookProject = {
+      ...project,
+      pages: [
+        {
+          id: 'f1',
+          templateId: 'title',
+          content: [
+            { slotId: 'img', type: 'image', imageId: 'red' },
+            { slotId: 'text', type: 'text', text: 'Grüße aus Łódź', style: { fontFamily: 'Lato', fontStyle: 'italic', fontWeight: 'bold' } },
+          ],
+        },
+      ],
+    };
+    const variants: { name: string; settings: Parameters<typeof exportToPdf>[3] }[] = [
+      { name: 'rgb', settings: { target: 'content', includeCropMarks: false } },
+    ];
+    if (gsAvailable) {
+      variants.push({ name: 'x1a', settings: { target: 'content', includeCropMarks: false, colorProfile: 'CMYK', pdfXConformance: 'PDF/X-1a:2001' } });
+    }
+    if (gsHasX4) {
+      variants.push({ name: 'x4', settings: { target: 'content', includeCropMarks: false, colorProfile: 'CMYK', pdfXConformance: 'PDF/X-4:2010' } });
+    }
+    for (const v of variants) {
+      const r = await exportToPdf(p, templates, path.join(dir, `fonts-${v.name}`), v.settings);
+      const pdf = await fs.readFile(r.contentPath!);
+      const fonts = await readFonts(pdf);
+      expect(fonts.length, v.name).toBeGreaterThan(0);
+      expect(fonts.filter((f) => f.type === 'Type3'), v.name).toEqual([]);
+      expect(fonts.every((f) => f.embedded), v.name).toBe(true);
+      // latin and latin-ext subsets (Ł) of the bundled Lato Bold Italic
+      expect(fonts.map((f) => f.name), v.name).toEqual(
+        expect.arrayContaining([expect.stringMatching(/^Lato-BoldItalic-latin$/), expect.stringMatching(/^Lato-BoldItalic-latin-ext$/)]),
+      );
+      if (gsAvailable) {
+        // text stays extractable (ToUnicode survives)
+        const { execFileSync } = await import('node:child_process');
+        const text = execFileSync(GS_BINARY, ['-q', '-dNOPAUSE', '-dBATCH', '-sDEVICE=txtwrite', '-sOutputFile=-', r.contentPath!]).toString('utf-8');
+        expect(text, v.name).toContain('Grüße aus Łódź');
+      }
+    }
+  }, 180_000);
 
   it.skipIf(!gsAvailable)('produces CMYK PDF/X-1a with output intent', async () => {
     const out = path.join(dir, 'x1a');

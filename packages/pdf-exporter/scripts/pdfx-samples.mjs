@@ -16,7 +16,7 @@ import {
   closeBrowser,
   exportToPdf,
   ghostscriptVersion,
-  readFontNames,
+  readFonts,
   readInfo,
   readPageBoxes,
   resolveCmykProfile,
@@ -25,6 +25,14 @@ import {
 const run = promisify(execFile);
 const GS = process.env.GHOSTSCRIPT_PATH || 'gs';
 const outDir = path.resolve(process.argv[2] ?? 'pdfx-samples');
+
+/** "Lato-Regular-latin (Type0/CIDFontType2)" …; Type3 fonts are flagged (some preflights warn) */
+function fontLine(fonts) {
+  if (fonts.length === 0) return '–';
+  return fonts
+    .map((f) => `${f.name || '(ohne Namen)'} (${f.type}${f.embedded ? '' : ', NICHT eingebettet'})`)
+    .join(', ');
+}
 
 // ---- Test material ----------------------------------------------------------
 
@@ -149,7 +157,7 @@ async function describe(file, cmyk) {
     `- Datei: \`${path.relative(outDir, file)}\` (${Math.round(bytes.length / 1024)} KB, ${head.trim()}, ${boxes.length} Seite(n))`,
     `- MediaBox ${mm(b.media.width)} × ${mm(b.media.height)} mm, TrimBox ${b.trim ? `${mm(b.trim.width)} × ${mm(b.trim.height)} mm bei (${mm(b.trim.x)}, ${mm(b.trim.y)})` : 'fehlt'}, BleedBox ${b.bleed ? `${mm(b.bleed.width)} × ${mm(b.bleed.height)} mm` : 'fehlt'}`,
     `- GTS_PDFXVersion: ${(await readInfo(bytes, 'GTS_PDFXVersion')) ?? '–'}`,
-    `- Schriften: ${(await readFontNames(bytes)).join(', ') || '–'}`,
+    `- Schriften: ${fontLine(await readFonts(bytes))}`,
     `- DeviceRGB im Dokument: ${bytes.includes('/DeviceRGB') ? 'ja' : 'nein'}, OutputIntents: ${bytes.includes('/OutputIntents') ? 'ja' : 'nein'}`,
   ];
   if (cmyk) {

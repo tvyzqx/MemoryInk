@@ -52,7 +52,7 @@ Viele Druckereien haben einen kostenlosen Upload-Check (Datencheck). Am besten `
 | 3 | OutputIntent | vorhanden, `GTS_PDFX`, Bedingung „FOGRA39“ (mit echtem Profil) | 2–5 |
 | 4 | Farbräume | nur DeviceCMYK (X-1a), CMYK/ICC-basiert (X-3/X-4), **kein** DeviceRGB | 2–5 |
 | 5 | Transparenz | X-1a/X-3: keine; X-4: erlaubt | 2–5 |
-| 6 | Schriften | alle eingebettet (Playfair Display, Lato, Montserrat); Art notieren (Type3 / TrueType / CFF), siehe „Bekannte Punkte“ | alle |
+| 6 | Schriften | alle eingebettet (Playfair Display, Lato, Montserrat) als TrueType (Type0/CIDFontType2), **keine** Type3-Schriften | alle |
 | 7 | TrimBox | Endformat 210 × 210 mm, Innenteil; Umschlag 2 × 210 mm + Rücken | 1–5 |
 | 8 | BleedBox | TrimBox + 3 mm je Seite; Umschlag Hardcover: + 15 mm Einschlag | 1–5 |
 | 9 | Schnittmarken | außerhalb der BleedBox, kein Element ragt in die Marken | 1–5 |
@@ -70,8 +70,7 @@ Viele Druckereien haben einen kostenlosen Upload-Check (Datencheck). Am besten `
 - **Schwarz:** Chromium schreibt alle Farben als RGB. Vor der CMYK-Wandlung werden neutrale Text- und Vektorfarben (R = G = B) in Graustufen umgeschrieben (`neutral-gray.ts`), Ghostscript setzt Grau dann nur auf K. Ohne diesen Schritt wurde Schwarz zu etwa 72/67/67/88 % (≈ 300 % Farbauftrag). Graue Flächen und Linien sind dadurch ebenfalls reines K. Bilder werden nicht verändert; tiefe Schatten in Fotos bleiben Vierfarbschwarz.
 - **Gesamtfarbauftrag:** Die Wandlung nutzt das Ausgabeprofil (Fogra39: 330 %). Verlangt eine Druckerei weniger (z. B. 300 % für ungestrichenes Papier), braucht es deren Profil (`MEMORYINK_CMYK_ICC`).
 - **Überdrucken:** MemoryInk setzt kein Überdrucken. Schwarzer Text spart den Hintergrund aus; auf dunklen Seitenfarben kann das bei Passerschwankungen Blitzer geben. Falls die Druckerei „Schwarz überdrucken“ verlangt, macht sie das meist selbst im RIP — nachfragen.
-- **Type3-Schriften:** Chromium bettet die Webfonts (woff2 aus @fontsource) als Type3-Schriften ein, Ghostscript übernimmt sie so (lokal gesehen: `/Type3`, kein `/FontFile`). Das ist in PDF/X zulässig und druckt als Vektorkontur, manche Preflights warnen aber („Type 3 font used“). Wenn die Druckerei das beanstandet: als nächster Schritt die Schriften als TTF/OTF statt woff2 einbinden oder Text in Pfade wandeln lassen. `readFontNames` findet die Namen in den CMYK-Dateien deshalb nicht (Protokollzeile „Schriften: –“).
-- **Schriftname Montserrat:** Die @fontsource-Datei für Gewicht 400 heißt intern „MontserratThin-Regular“, druckt aber in normaler Stärke (Sichtprüfung bei 400 dpi) — nur ein Namensdetail.
+- **Schriften (behoben am 18. November 2026):** Chromium bettete die Webfonts (woff2 aus @fontsource) als Type3-Schriften ein, manche Preflights warnen dabei („Type 3 font used“). Seitdem werden die Schriften als TrueType über fontconfig geladen (README, „Pipeline“, Schritt 3) und landen als `Type0/CIDFontType2` mit `FontFile2` im PDF — auch nach der Ghostscript-Wandlung in allen PDF/X-Varianten (Integrationstest und `PRUEFPROTOKOLL.md`, Zeile „Schriften“ mit Typ). Pro Zeichensatz-Teil gibt es eine eigene Schrift (`Lato-Regular-latin`, `Lato-Regular-latin-ext` …); der Text bleibt kopierbar (ToUnicode). Erscheint im Protokoll doch `Type3`, hat Chromium die lokalen Schriften nicht gefunden (kein fontconfig, Temp-Verzeichnis nicht beschreibbar — Warnung im Log).
 - **TrimBox-Lage:** Chromium rundet die Seitenhöhe auf ganze Punkt; dadurch liegt unter dem Beschnitt 0,1 mm mehr Rand (TrimBox bei y = 13,1 statt 13 mm von unten). Endformat und Beschnitt sind exakt.
 - **PDF/X-1a unter Ghostscript 10.05:** wird bewusst mit dem alten Schalter `-dPDFX` erzeugt, weil `-dPDFX=1` die TrimBox/BleedBox verliert (README, „PDF/X-4“).
 
