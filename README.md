@@ -131,6 +131,10 @@ Für beide Arten gilt:
 - `POST /session` ist auf 10 Versuche pro Minute und IP begrenzt (`LOGIN_RATE_LIMIT`), Uploads auf 600 pro Minute und Nutzer (`UPLOAD_RATE_LIMIT`).
 - Google-Photos-Verbindungen gelten pro Nutzer.
 
+### In der Cloud sichern (Synchronisation)
+
+Projekte bleiben lokal im Browser. Pro Projekt lässt sich im Editor-Kopf **„In der Cloud sichern“** einschalten (bei `token` mit Anmeldung): Dann gehen das Projekt und die Originalbilder an die API, Änderungen werden nach dem automatischen Speichern übertragen und beim Öffnen abgeglichen. Auf einem zweiten Gerät erscheint das Projekt auf der Startseite unter **„In der Cloud“** und lässt sich laden; die Originale kommen beim Öffnen nach. Haben zwei Geräte gleichzeitig geändert, wird die eigene Version als Kopie „… (Konflikt …)“ gespeichert und der Stand aus der Cloud übernommen. Lokales Löschen entfernt nur die Kopie auf diesem Gerät. Details: [docs/cloud-sync.md](./docs/cloud-sync.md).
+
 ---
 
 ## Umgebungsvariablen
@@ -161,6 +165,7 @@ Für beide Arten gilt:
 | `EXPORT_DIR` | Verzeichnis für Exports | `./data/exports` |
 | `BLOB_DIR` | Bilder für die Cloud-Synchronisation (inhaltsadressiert, `/sync/blobs`) | `$DATA_DIR/blobs` |
 | `BLOB_MAX_BYTES` | Größte Bilddatei für `/sync/blobs` | `52428800` (50 MB) |
+| `SYNC_DOC_MAX_BYTES` | Größtes Projekt-Dokument für `PUT /sync/projects/:id` | `2097152` (2 MB) |
 | `GOOGLE_CLIENT_ID` | Google OAuth Client ID | — |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth Client Secret | — |
 | `TEMP_DIR` | Arbeitsverzeichnis für temporäre Exporte | `./data/tmp` |
@@ -265,7 +270,24 @@ GET    /uploads/:filename    — Hochgeladenes Bild (nur für den Besitzer des P
 POST   /projects/:id/export  — PDF exportieren
 ```
 
+Die schreibenden Routen sind **veraltet** (Header `Deprecation: true`) und für Projekte, die über `/sync/projects` synchronisiert werden, gesperrt (409). Für solche Projekte liefert `GET /projects/:id` das gespeicherte Dokument.
+
 `GET /projects/:id` liefert `cover`, optional `backCover` und `pages` (nur Innenseiten; `pageCount` in der Liste zählt ebenfalls nur Innenseiten). Beim Template-Wechsel bleibt der Inhalt erhalten (wie im Editor). Template-IDs (`[A-Za-z0-9_-]`, max. 80) und Slot-Inhalte werden geprüft, ungültige Eingaben ergeben HTTP 400.
+
+### Synchronisation
+
+```
+POST   /sync/blobs/missing     — Welche Bilder fehlen? { sha256: [] } → { missing }
+PUT    /sync/blobs/:sha256     — Original hochladen (Rohdaten, Content-Type image/*), Hash wird geprüft
+GET    /sync/blobs/:sha256     — Original laden (nur eigene)
+GET    /sync/projects?since=   — Eigene synchronisierte Projekte (inkl. gelöschter) → { projects, serverTime }
+GET    /sync/projects/:id      — { id, revision, document }, ETag = Revision, If-None-Match → 304
+PUT    /sync/projects/:id      — { document, baseRevision } bzw. If-Match: 201/200 { revision },
+                                 409 (Revision veraltet, mit Serverdokument), 422 { missingBlobs }, 413
+DELETE /sync/projects/:id      — Mit If-Match, hinterlässt einen Tombstone (410 beim Abruf)
+```
+
+Projekt-, Seiten- und Bild-IDs vergibt der Client (`[A-Za-z0-9_-]`, max. 64).
 
 ### Cloud-Importe
 

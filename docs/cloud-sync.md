@@ -1,6 +1,6 @@
 # Konzept: Optionale Cloud-Synchronisation
 
-Stand: 18. November 2026 · Status: **Entwurf, Etappen 1 und 2 umgesetzt, Etappe 3 in Arbeit**
+Stand: 18. November 2026 · Status: **Entwurf, Etappen 1–3 umgesetzt**
 
 Das Web-Frontend speichert Projekte und Originalbilder heute nur lokal in IndexedDB. Die API bietet `/projects`-Endpunkte (SQLite), aber das Frontend nutzt sie nicht. Dieses Dokument beschreibt, wie beides optional zusammenkommen kann, ohne das lokale Arbeiten aufzugeben.
 
@@ -294,7 +294,7 @@ Unabhängig von der gewählten Option:
 
 1. **Absichern ohne Sync** (Detailplan in Abschnitt 13).
 2. **Bilder:** Hash beim Import, IndexedDB v2, `/sync/blobs/*` mit Tests (Hash-Prüfung, Berechtigung, Dedupe).
-3. **Dokument-Sync ohne Konflikte:** `GET/PUT /sync/projects/:id` mit Revision. Push/Pull nur als Fast-Forward, bei 409 vorerst „Kopie anlegen“.
+3. **Dokument-Sync ohne Konflikte:** `GET/PUT /sync/projects/:id` mit Revision. Push/Pull nur als Fast-Forward, bei 409 vorerst „Kopie anlegen“ (Detailplan in Abschnitt 15).
 4. **`merge3` in core** mit umfangreichen Unit-Tests, dann im Sync-Worker verwenden. Dazu Konflikt-Hinweis in der UI.
 5. **Zweites Gerät:** Liste „In der Cloud“, Lazy-Load der Bilder, Vorschau-Route.
 6. **Betrieb:** Kontingente, Konto löschen/exportieren, Aufräumjob für Blobs, Monitoring.
@@ -430,3 +430,17 @@ Unabhängig von der gewählten Option:
 - Löschen bleibt in Etappe 3 lokal („nur auf diesem Gerät“); das Projekt erscheint danach wieder unter „In der Cloud“. Die Rückfrage „Überall löschen“ kommt mit Etappe 5.
 
 **Tests:** API: Owner-Isolation (GET/PUT/DELETE fremder Projekte), ETag/`If-None-Match`, `409` mit Serverdokument, `422 missingBlobs`, `413`, `400` bei ungültigen IDs, Client-ID übernommen, `id_taken`, `since`-Liste mit Tombstones, gesperrte Einzelendpunkte. Web (vitest + fake-indexeddb): `toSyncDocument`, Engine mit gefälschter API (Erstkopplung mit Upload, Fast-Forward-Push, Pull, 409 → Kopie, 422 → Nachreichen, Cloud-Import-Hash). E2E mit zwei Browser-Kontexten im Token-Modus: Gerät A sichert ein Projekt in der Cloud, Gerät B lädt es aus „In der Cloud“ und sieht Bild und Seite. A ändert, B sieht die Änderung nach dem Öffnen.
+
+**Umgesetzt (18. November 2026)**, mit diesen Präzisierungen:
+
+- Commits: `0ae51d0` (API `/sync/projects`, gesperrte Einzelendpunkte), `cc609c4` (Web: Sync-Worker, Status, Liste „In der Cloud“), `16df34b` (abgelehnte Originale, E2E mit zwei Geräten).
+- Server: `services/document-service.ts` (Validierung, Revisionen in einer Transaktion), Routen in `routes/sync.ts`. `parsePageContent` liegt jetzt in `services/page-content.ts`. Die Sperre der Einzelendpunkte sitzt im Auth-Hook (`plugins/auth.ts`), wie die Besitzprüfung. `PUT` ohne `baseRevision` und ohne `If-Match` ergibt `428`, widersprüchliche Angaben `400`. Ein `409` wegen veralteter Revision enthält `deleted: true`, wenn das Projekt inzwischen gelöscht wurde.
+- `GET /projects/:id` liefert für synchronisierte Projekte das Dokument. Der serverseitige Export `POST /projects/:id/export` findet für solche Projekte die Bilder noch nicht (die Originale liegen als Blobs vor, `metadata.path` ist leer) — das kommt mit Etappe 5.
+- Web: `sync/document.ts` (Dokument, kanonisches JSON zum Vergleich, Kopie mit neuen IDs), `sync/engine.ts` (`SyncEngine`), `sync/runtime.ts` (Auslöser, Zustand für die UI), `components/SyncStatus.tsx`, Liste „In der Cloud“ in `SavedProjects.tsx`. Die Geräte-ID (`memoryink:device` in `localStorage`) geht als `deviceId` mit und landet in `updated_by_device`.
+- Push fragt `missing` nur für Bilder ab, die seit dem letzten synchronisierten Stand neu sind; was trotzdem fehlt, meldet der `422`.
+- Lehnt der Server ein Original ab (`413/415/422`, z. B. eine beschädigte Datei), wird das Projekt **ohne dieses Original** synchronisiert (das Bild fehlt dann auf anderen Geräten und zählt als „ohne Original“), statt den ganzen Abgleich zu blockieren. Die Ablehnung gilt für die laufende Sitzung.
+- Cloud-Import-Bilder: Der Worker lädt sie über ihre URL wie der Export. Google Photos liefert dabei die 800-px-Vorschau des Proxys, nicht das Original; immich-Bilder liegen als Objekt-URL der Vorschau vor und sind nur in der Sitzung des Imports ladbar. Die Originale dieser Quellen über die API zu holen, ist ein Restpunkt.
+- Ein vom Server übernommener Stand ersetzt den Editor-Zustand und leert den Undo-Verlauf. Hat der Editor ungespeicherte Änderungen, wird nicht übernommen; der nächste Push bekommt dann den `409` und legt die Kopie an. Die Kopie enthält den Editor-Stand.
+- Die Liste „In der Cloud“ fragt ohne `since` ab (vollständige Liste). `since` nutzt der Client erst mit dem periodischen Abgleich der Projektliste in Etappe 5.
+- Tests: API 19 neue Tests (`sync-projects.test.ts`) plus Migration, Web 13 Tests (`sync/engine.test.ts`) mit einem simulierten Server, E2E `11-cloud-sync.spec.ts` mit zwei Browser-Kontexten im Token-Modus (A sichert, B lädt mit Originalen, A fügt eine Seite hinzu, B sieht sie beim Öffnen, gleichzeitige Änderung → genau eine Konfliktkopie). Das Test-JPEG der E2E-Fixtures ist für sharp nicht lesbar; der Sync-Test verwendet deshalb PNGs.
+

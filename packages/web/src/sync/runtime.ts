@@ -191,7 +191,8 @@ export function startSync(): void {
     (s) => s.project,
     (project, previous) => {
       if (!project || project.id !== previous?.id) return;
-      void isSyncEnabled(project.id).then((enabled) => enabled && schedule(project.id));
+      // In-memory list instead of an IndexedDB read per edit (zoom/pan changes the project continuously)
+      if (useSyncStore.getState().syncedIds.includes(project.id)) schedule(project.id);
     },
   );
 
