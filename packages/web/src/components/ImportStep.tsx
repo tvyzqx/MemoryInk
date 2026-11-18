@@ -3,15 +3,14 @@ import { useDropzone } from 'react-dropzone';
 import { useAppStore } from '../store';
 import { ImmichImport } from './ImmichImport';
 import { GooglePhotosImport } from './GooglePhotosImport';
+import { SavedProjects } from './SavedProjects';
 import { DropboxImport } from './DropboxImport';
 import { ICloudImport } from './ICloudImport';
-import type { ProjectImage, ImageMetadata } from '@memoryink/core';
-import { generateId } from '@memoryink/core';
 
 type ImportTab = 'files' | 'immich' | 'google' | 'dropbox' | 'icloud';
 
 export function ImportStep() {
-  const { project, addImages, setStep, bookTemplates, createProject } = useAppStore();
+  const { project, addImagesWithFiles, setStep, bookTemplates, createProject } = useAppStore();
   const [projectName, setProjectName] = useState('Mein Fotobuch');
   const [activeTab, setActiveTab] = useState<ImportTab>('files');
 
@@ -25,39 +24,11 @@ export function ImportStep() {
         }
       }
 
-      // Process images
-      const images: ProjectImage[] = await Promise.all(
-        acceptedFiles.map(async (file) => {
-          // Create object URL for preview
-          const url = URL.createObjectURL(file);
-
-          // Get image dimensions
-          const dimensions = await getImageDimensions(url);
-
-          const metadata: ImageMetadata = {
-            filename: file.name,
-            path: url,
-            width: dimensions.width,
-            height: dimensions.height,
-            fileSize: file.size,
-            mimeType: file.type,
-            exif: {
-              // In real implementation, would extract EXIF from file
-              dateTaken: new Date(file.lastModified),
-            },
-          };
-
-          return {
-            id: generateId(),
-            metadata,
-            used: false,
-          };
-        })
-      );
-
-      addImages(images);
+      // Store the originals in IndexedDB so the book survives a reload and the
+      // export can upload the full-resolution files
+      await addImagesWithFiles(acceptedFiles);
     },
-    [project, projectName, bookTemplates, createProject, addImages]
+    [project, projectName, bookTemplates, createProject, addImagesWithFiles]
   );
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
@@ -232,21 +203,8 @@ export function ImportStep() {
           </div>
         )}
       </div>
+      <SavedProjects />
     </div>
   );
 }
 
-async function getImageDimensions(
-  url: string
-): Promise<{ width: number; height: number }> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      resolve({ width: img.naturalWidth, height: img.naturalHeight });
-    };
-    img.onerror = () => {
-      resolve({ width: 0, height: 0 });
-    };
-    img.src = url;
-  });
-}

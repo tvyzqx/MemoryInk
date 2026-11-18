@@ -318,7 +318,7 @@ export const useAppStore = create<AppState>()(
             height: dims.height,
             fileSize: file.size,
             mimeType: file.type,
-            exif: {},
+            exif: { dateTaken: new Date(file.lastModified) },
           },
           used: false,
         });

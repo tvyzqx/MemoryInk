@@ -1,81 +1,55 @@
 import { test, expect } from '@playwright/test';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createTestJpeg, TEST_IMAGE_NAME } from './fixtures/create-test-image.js';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import path from 'node:path';
+import { importImages, writeTestImages } from './helpers.js';
 
 test.describe('Bilder importieren', () => {
   let tmpDir: string;
-  let tmpImagePath: string;
 
   test.beforeAll(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'memoryink-e2e-'));
-    tmpImagePath = path.join(tmpDir, TEST_IMAGE_NAME);
-    fs.writeFileSync(tmpImagePath, createTestJpeg());
   });
 
   test.afterAll(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  test.beforeEach(async ({ page }) => {
-    await page.goto('/');
-  });
-
   test('zeigt Import-Schritt beim Start', async ({ page }) => {
+    await page.goto('/');
     await expect(page.getByText('Neues Fotobuch erstellen')).toBeVisible();
     await expect(page.getByText('Bilder hierher ziehen')).toBeVisible();
   });
 
-  test('zeigt Tabs für Dateien, immich und Google Photos', async ({ page }) => {
-    await expect(page.getByRole('button', { name: 'Dateien' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'immich' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Google Photos' })).toBeVisible();
+  test('zeigt Tabs für die Import-Quellen', async ({ page }) => {
+    await page.goto('/');
+    for (const name of ['Dateien', 'immich', 'Google Photos']) {
+      await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
+    }
   });
 
   test('zeigt immich-Formular beim Tab-Wechsel', async ({ page }) => {
-    await page.getByRole('button', { name: 'immich' }).click();
-    await expect(page.getByText(/immich/i)).toBeVisible();
+    await page.goto('/');
+    await page.getByRole('button', { name: 'immich', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'immich', exact: true })).toHaveClass(/active/);
   });
 
   test('Projektname kann geändert werden', async ({ page }) => {
-    const input = page.getByRole('textbox');
-    await input.clear();
-    await input.fill('Mein Urlaub 2024');
-    await expect(input).toHaveValue('Mein Urlaub 2024');
+    await page.goto('/');
+    const input = page.getByRole('textbox').first();
+    await input.fill('Mein Urlaub 2026');
+    await expect(input).toHaveValue('Mein Urlaub 2026');
   });
 
-  test('importiert Bilder per Datei-Upload', async ({ page }) => {
-    const fileInput = page.locator('input[type="file"]');
-    await fileInput.setInputFiles(tmpImagePath);
+  test('importiert Bilder und wechselt zur Template-Auswahl', async ({ page }) => {
+    await importImages(page, writeTestImages(tmpDir, 2, 'multi'));
+    await expect(page.getByText(/2 Bilder werden automatisch/i)).toBeVisible();
+  });
 
-    // Should show image count and "Weiter" button
-    await expect(page.getByText(/1 Bilder? importiert/i)).toBeVisible({ timeout: 5000 });
+  test('"Zurück" zeigt die Anzahl importierter Bilder', async ({ page }) => {
+    await importImages(page, writeTestImages(tmpDir, 1, 'single'));
+    await page.getByRole('button', { name: /Zurück/i }).click();
+    await expect(page.getByText(/1 Bilder importiert/i)).toBeVisible();
     await expect(page.getByRole('button', { name: /Weiter/i })).toBeVisible();
-  });
-
-  test('mehrere Bilder importieren', async ({ page }) => {
-    // Create a second test image
-    const img2Path = path.join(tmpDir, 'photo2.jpg');
-    fs.writeFileSync(img2Path, createTestJpeg());
-
-    const fileInput = page.locator('input[type="file"]');
-    await fileInput.setInputFiles([tmpImagePath, img2Path]);
-
-    await expect(page.getByText(/2 Bilder? importiert/i)).toBeVisible({ timeout: 5000 });
-  });
-
-  test('navigiert zum Template-Schritt nach dem Import', async ({ page }) => {
-    const fileInput = page.locator('input[type="file"]');
-    await fileInput.setInputFiles(tmpImagePath);
-
-    await expect(page.getByRole('button', { name: /Weiter/i })).toBeVisible({ timeout: 5000 });
-    await page.getByRole('button', { name: /Weiter/i }).click();
-
-    // Should now show template selection
-    await expect(page.getByText(/Template/i)).toBeVisible({ timeout: 3000 });
   });
 });
