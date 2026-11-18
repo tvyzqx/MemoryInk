@@ -135,3 +135,23 @@ export async function exportProject(
 export function getDownloadUrl(path: string): string {
   return `${API_BASE}${path}`;
 }
+
+/** Server capabilities for the export UI (mirrors ExportCapabilities in pdf-exporter) */
+export interface ExportCapabilities {
+  ghostscript: string | null;
+  cmyk: boolean;
+  pdfx4: boolean;
+  fogra39: boolean;
+}
+
+/** Ask the export server what it can produce; null if it is unreachable */
+export async function fetchExportCapabilities(): Promise<ExportCapabilities | null> {
+  try {
+    const res = await fetch(`${API_BASE}/export/presets`);
+    if (!res.ok) return null;
+    const body = (await res.json()) as { capabilities?: ExportCapabilities };
+    return body.capabilities ?? null;
+  } catch {
+    return null;
+  }
+}

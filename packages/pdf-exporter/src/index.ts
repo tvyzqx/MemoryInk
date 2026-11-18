@@ -29,6 +29,7 @@ import {
   effectivePdfXVersion,
   ghostscriptVersion,
   resolveCmykProfile,
+  supportsPdfXLevels,
   PDFX_LEVELS_MIN_GS_LABEL,
   type CmykProfile,
 } from './ghostscript.js';
@@ -49,6 +50,29 @@ export {
   PDFX_LEVELS_MIN_GS_LABEL,
 } from './ghostscript.js';
 export { ImagePreparer, getOrientedSize } from './images.js';
+
+/** What this server can produce — shown in the export UI */
+export interface ExportCapabilities {
+  /** Detected Ghostscript version, null if not installed */
+  ghostscript: string | null;
+  /** CMYK conversion possible (Ghostscript + CMYK profile) */
+  cmyk: boolean;
+  /** Native PDF/X-4 (Ghostscript ≥ 10.05); otherwise PDF/X-4 falls back to PDF/X-3 */
+  pdfx4: boolean;
+  /** A real Fogra39 profile is installed (not the generic Ghostscript profile) */
+  fogra39: boolean;
+}
+
+export async function exportCapabilities(): Promise<ExportCapabilities> {
+  const gs = await ghostscriptVersion();
+  const profile = gs ? await resolveCmykProfile() : null;
+  return {
+    ghostscript: gs,
+    cmyk: Boolean(gs && profile),
+    pdfx4: Boolean(gs && profile && supportsPdfXLevels(gs)),
+    fogra39: Boolean(profile && !profile.isFallback),
+  };
+}
 export { bundledFontCss, usedBundledFamilies } from './fonts.js';
 
 // ============================================

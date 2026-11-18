@@ -5,7 +5,7 @@ import * as crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { createWriteStream } from 'node:fs';
 import * as projectService from '../services/project-service.js';
-import { exportToPdf, PreflightError, type ExportResult } from '@memoryink/pdf-exporter';
+import { exportCapabilities, exportToPdf, PreflightError, type ExportResult } from '@memoryink/pdf-exporter';
 import {
   PRINT_SERVICE_PRESETS,
   PAPER_STOCKS,
@@ -166,6 +166,7 @@ export async function exportRoutes(fastify: FastifyInstance) {
   fastify.get('/export/presets', async () => ({
     presets: PRINT_SERVICE_PRESETS,
     paperStocks: PAPER_STOCKS,
+    capabilities: await exportCapabilities(),
   }));
 
   // ------------------------------------------

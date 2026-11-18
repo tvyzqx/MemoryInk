@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAppStore } from '../store';
 import {
   checkPageCount,
@@ -12,7 +12,9 @@ import {
 } from '@memoryink/core';
 import {
   exportProject,
+  fetchExportCapabilities,
   getDownloadUrl,
+  type ExportCapabilities,
   ExportError,
   type ExportProgress,
   type ExportResult,
@@ -43,7 +45,27 @@ const FORMATS: { label: string; conformance: PdfXConformance; hint: string }[] =
     conformance: 'PDF/X-3:2002',
     hint: 'CMYK mit OutputIntent (ICC) — von den meisten Druckereien akzeptiert.',
   },
+  {
+    label: 'PDF/X-4',
+    conformance: 'PDF/X-4:2010',
+    hint: 'CMYK mit OutputIntent, Transparenzen bleiben erhalten (PDF 1.6) — aktueller Standard vieler Druckereien.',
+  },
 ];
+
+/** Extra hint about what the export server can actually produce */
+function capabilityHint(conformance: PdfXConformance, caps: ExportCapabilities | null): string | null {
+  if (!caps || conformance === 'none') return null;
+  if (!caps.cmyk) {
+    return 'Auf dem Export-Server ist kein Ghostscript (oder kein CMYK-Profil) verfügbar — es wird ein RGB-PDF erzeugt.';
+  }
+  if (conformance === 'PDF/X-4:2010' && !caps.pdfx4) {
+    return `Der Export-Server (Ghostscript ${caps.ghostscript}) kann PDF/X-4 erst ab Ghostscript 10.05 — es wird PDF/X-3 erzeugt.`;
+  }
+  if (!caps.fogra39) {
+    return 'Auf dem Export-Server fehlt das Fogra39-Profil — es wird ein generisches CMYK-Profil verwendet.';
+  }
+  return null;
+}
 
 const SEVERITY_LABEL: Record<PreflightIssue['severity'], string> = {
   error: 'Fehler',
@@ -102,6 +124,16 @@ export function ExportStep() {
   const [errorIssues, setErrorIssues] = useState<PreflightIssue[]>([]);
 
   const preset = PRINT_SERVICE_PRESETS.find((p) => p.id === exportSettings.printServiceId);
+  const [capabilities, setCapabilities] = useState<ExportCapabilities | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetchExportCapabilities().then((c) => {
+      if (!cancelled) setCapabilities(c);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const paperStock = exportSettings.paperStock ?? '115gsm';
   const coverType = exportSettings.coverType ?? 'softcover';
 
@@ -230,6 +262,11 @@ export function ExportStep() {
             ))}
           </div>
           <p style={hintStyle}>{activeFormat.hint}</p>
+          {capabilityHint(activeFormat.conformance, capabilities) && (
+            <p style={{ ...hintStyle, color: SEVERITY_COLOR.warning }} data-testid="format-capability-hint">
+              {capabilityHint(activeFormat.conformance, capabilities)}
+            </p>
+          )}
         </div>
 
         {/* DPI */}

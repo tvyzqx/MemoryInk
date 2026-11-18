@@ -9,7 +9,8 @@ process.env.DATA_DIR = dataDir;
 process.env.EXPORT_DIR = path.join(dataDir, 'exports');
 process.env.TEMP_DIR = path.join(dataDir, 'tmp');
 
-const { sanitizeSettings } = await import('./export.js');
+const { sanitizeSettings, exportRoutes } = await import('./export.js');
+const { default: Fastify } = await import('fastify');
 const { closeDb } = await import('../db/schema.js');
 
 afterAll(() => {
@@ -36,5 +37,22 @@ describe('sanitizeSettings', () => {
   it('handles garbage input', () => {
     expect(sanitizeSettings(null)).toEqual({});
     expect(sanitizeSettings('x')).toEqual({});
+  });
+});
+
+describe('GET /export/presets', () => {
+  it('reports presets and server capabilities', async () => {
+    const app = Fastify();
+    await app.register(exportRoutes);
+    const res = await app.inject({ method: 'GET', url: '/export/presets' });
+    await app.close();
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.presets.length).toBeGreaterThan(0);
+    const caps = body.capabilities;
+    expect(Object.keys(caps).sort()).toEqual(['cmyk', 'fogra39', 'ghostscript', 'pdfx4']);
+    // PDF/X-4 is only claimed together with CMYK support
+    if (caps.pdfx4) expect(caps.cmyk).toBe(true);
+    if (!caps.ghostscript) expect(caps.cmyk).toBe(false);
   });
 });

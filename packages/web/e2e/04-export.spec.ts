@@ -33,6 +33,23 @@ test.describe('PDF exportieren', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  test('bietet PDF/X-4 an und nennt die Fähigkeiten des Servers', async ({ page }) => {
+    await goToExportStep(page, tmpDir);
+    await page.getByRole('button', { name: 'PDF/X-4', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'PDF/X-4', exact: true })).toHaveClass(/btn-primary/);
+    await expect(page.getByText(/Transparenzen bleiben erhalten/)).toBeVisible();
+    if (process.env.E2E_API) {
+      // The local API uses the system Ghostscript (< 10.05 → X-3 fallback, or ≥ 10.05 without hint)
+      const caps = await (await page.request.get(`${process.env.E2E_API_URL ?? 'http://localhost:3901'}/export/presets`)).json();
+      const hint = page.getByTestId('format-capability-hint');
+      if (caps.capabilities.cmyk && !caps.capabilities.pdfx4) {
+        await expect(hint).toContainText('10.05');
+      } else if (!caps.capabilities.cmyk) {
+        await expect(hint).toContainText('RGB-PDF');
+      }
+    }
+  });
+
   test('zeigt Exportziel-Auswahl', async ({ page }) => {
     await goToExportStep(page, tmpDir);
     await expect(page.getByRole('button', { name: 'Umschlag + Innenteil' })).toHaveClass(/btn-primary/);
