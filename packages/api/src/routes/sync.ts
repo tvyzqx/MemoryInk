@@ -97,7 +97,7 @@ export async function syncRoutes(fastify: FastifyInstance, opts: SyncRoutesOptio
   });
 
   // GET /sync/projects/:id — current document with its revision as ETag
-  fastify.get<{ Params: { id: string } }>('/sync/projects/:id', async (request, reply) => {
+  fastify.get<{ Params: { id: string }; Querystring: { conflictsAfter?: string } }>('/sync/projects/:id', async (request, reply) => {
     const user = currentUser(request);
     const result = documents.CLIENT_ID.test(request.params.id)
       ? documents.getDocument(user.id, request.params.id)
@@ -114,13 +114,19 @@ export async function syncRoutes(fastify: FastifyInstance, opts: SyncRoutesOptio
     if (parseRevisionHeader(request.headers['if-none-match']) === doc.revision) {
       return reply.status(304).send();
     }
-    return doc;
+    // Units overwritten by merges of other devices (the client passes the newest id it knows)
+    const after = Number(request.query.conflictsAfter);
+    return { ...doc, conflicts: documents.listConflicts(doc.id, Number.isSafeInteger(after) && after > 0 ? after : 0) };
   });
 
   // PUT /sync/projects/:id — write a new revision (fast-forward only)
-  fastify.put<{ Params: { id: string }; Body: { document?: unknown; baseRevision?: unknown; deviceId?: unknown } }>(
+  fastify.put<{
+    Params: { id: string };
+    Body: { document?: unknown; baseRevision?: unknown; deviceId?: unknown; overwritten?: unknown };
+  }>(
     '/sync/projects/:id',
-    { bodyLimit: maxDocumentBytes },
+    // Room for the overwritten units next to the document (its own size is checked below)
+    { bodyLimit: maxDocumentBytes + documents.CONFLICTS_PER_PROJECT * documents.MAX_CONFLICT_BYTES },
     async (request, reply) => {
       const user = currentUser(request);
       const { id } = request.params;
@@ -161,7 +167,15 @@ export async function syncRoutes(fastify: FastifyInstance, opts: SyncRoutesOptio
         return reply.status(413).send({ error: 'Payload Too Large', message: `Höchstens ${maxDocumentBytes} Bytes.` });
       }
 
-      const result = documents.putDocument({ ownerId: user.id, id, document, json, baseRevision, deviceId });
+      const result = documents.putDocument({
+        ownerId: user.id,
+        id,
+        document,
+        json,
+        baseRevision,
+        deviceId,
+        overwritten: documents.sanitizeConflicts(body.overwritten),
+      });
       switch (result.kind) {
         case 'created':
         case 'updated':
@@ -183,6 +197,7 @@ export async function syncRoutes(fastify: FastifyInstance, opts: SyncRoutesOptio
             document: result.current?.document ?? null,
             updatedAt: result.current?.updatedAt ?? null,
             resetAt: account.dataResetAt(user.id),
+            conflicts: result.current ? documents.listConflicts(id) : [],
           });
         case 'missing_blobs':
           return reply.status(422).send({

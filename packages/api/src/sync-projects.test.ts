@@ -321,3 +321,71 @@ describe('DELETE /sync/projects/:id', () => {
     expect((await getDoc(tokenA, 'p-nohash')).statusCode).toBe(200);
   });
 });
+
+describe('overwritten units for the other devices', () => {
+  const conflict = (path: string, overwritten: unknown) => ({
+    unit: { kind: 'field', path: [path] },
+    winner: 'local',
+    kept: 'B',
+    overwritten,
+  });
+
+  it('stores the units sent with a PUT and returns them with GET and 409', async () => {
+    const id = 'conf-1';
+    expect((await putDoc(tokenA, id, doc(id), 0)).statusCode).toBe(201);
+    const put = await app.inject({
+      method: 'PUT',
+      url: `/sync/projects/${id}`,
+      headers: bearer(tokenA),
+      payload: {
+        document: doc(id, { name: 'B' }),
+        baseRevision: 1,
+        deviceId: 'device-b',
+        overwritten: [conflict('name', 'A'), 'kein Objekt', { ohne: 'unit' }, conflict('big', 'x'.repeat(70_000))],
+      },
+    });
+    expect(put.statusCode).toBe(200);
+
+    const got = (await getDoc(tokenA, id)).json();
+    expect(got.conflicts).toHaveLength(1);
+    expect(got.conflicts[0]).toMatchObject({ revision: 2, deviceId: 'device-b', conflict: conflict('name', 'A') });
+    const after = await app.inject({ method: 'GET', url: `/sync/projects/${id}?conflictsAfter=${got.conflicts[0].id}`, headers: bearer(tokenA) });
+    expect(after.json().conflicts).toEqual([]);
+
+    const stale = await putDoc(tokenA, id, doc(id, { name: 'C' }), 1);
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().conflicts).toHaveLength(1);
+    // Other accounts see nothing (404)
+    expect((await getDoc(tokenB, id)).statusCode).toBe(404);
+  });
+
+  it('keeps at most 50 per project and drops them with the project', async () => {
+    const id = 'conf-2';
+    await putDoc(tokenA, id, doc(id), 0);
+    const many = Array.from({ length: 60 }, (_, i) => conflict(`f${i}`, i));
+    await app.inject({
+      method: 'PUT',
+      url: `/sync/projects/${id}`,
+      headers: bearer(tokenA),
+      payload: { document: doc(id, { name: 'X' }), baseRevision: 1, overwritten: many.slice(0, 30) },
+    });
+    await app.inject({
+      method: 'PUT',
+      url: `/sync/projects/${id}`,
+      headers: bearer(tokenA),
+      payload: { document: doc(id, { name: 'Y' }), baseRevision: 2, overwritten: many.slice(30) },
+    });
+    const list = (await getDoc(tokenA, id)).json().conflicts as Array<{ conflict: { overwritten: number } }>;
+    expect(list).toHaveLength(50);
+    expect(list[0]!.conflict.overwritten).toBe(10);
+    expect(list.at(-1)!.conflict.overwritten).toBe(59);
+
+    const { listConflicts, pruneConflicts, CONFLICT_TTL_MS } = await import('./services/document-service.js');
+    expect(pruneConflicts(Date.now() + CONFLICT_TTL_MS + 1000, true)).toBeGreaterThanOrEqual(50);
+    expect(listConflicts(id, 0, Date.now() + CONFLICT_TTL_MS + 1000)).toEqual([]);
+
+    const del = await app.inject({ method: 'DELETE', url: `/sync/projects/${id}`, headers: { ...bearer(tokenA), 'if-match': '"3"' } });
+    expect(del.statusCode).toBe(200);
+    expect(listConflicts(id)).toEqual([]);
+  });
+});

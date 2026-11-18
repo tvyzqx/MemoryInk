@@ -216,6 +216,8 @@ export interface PutInput {
   json: string;
   baseRevision: number;
   deviceId?: string;
+  /** Units this device's merge overwrote (shown on the other devices), already checked */
+  overwritten?: string[];
 }
 
 /** Insert or update the project row and its document (inside a transaction) */
@@ -285,6 +287,7 @@ const putDocumentTx = db.transaction((input: PutInput): PutResult => {
 
   const revision = current + 1;
   const now = writeDocument(state, ownerId, id, document, json, revision, input.deviceId ?? null);
+  if (input.overwritten?.length) addConflicts(id, revision, input.deviceId ?? null, input.overwritten, now);
   return { kind: state ? 'updated' : 'created', revision, updatedAt: now };
 });
 
@@ -311,11 +314,82 @@ const deleteDocumentTx = db.transaction((ownerId: string, id: string, baseRevisi
     id,
   );
   db.prepare('DELETE FROM project_documents WHERE project_id = ?').run(id);
+  db.prepare('DELETE FROM sync_conflicts WHERE project_id = ?').run(id);
   return { kind: 'deleted', revision };
 });
 
 export function deleteDocument(ownerId: string, id: string, baseRevision: number): DeleteResult {
   return deleteDocumentTx(ownerId, id, baseRevision);
+}
+
+// ============================================
+// Overwritten units (merge conflicts) for the other devices
+// ============================================
+
+/** Kept per project (the oldest go first) and at most this long */
+export const CONFLICTS_PER_PROJECT = 50;
+export const CONFLICT_TTL_MS = 30 * 24 * 3600_000;
+/** Size limit of one entry (JSON) */
+export const MAX_CONFLICT_BYTES = 64 * 1024;
+
+export interface StoredConflict {
+  id: number;
+  revision: number;
+  deviceId: string | null;
+  at: string;
+  /** The MergeConflict of @memoryink/core, as sent by the client */
+  conflict: unknown;
+}
+
+/**
+ * Check the `overwritten` field of a PUT: objects only, each at most MAX_CONFLICT_BYTES, at most
+ * CONFLICTS_PER_PROJECT. Invalid entries are dropped (the notice is a convenience, the write is not
+ * refused for it). Returns the JSON texts.
+ */
+export function sanitizeConflicts(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const result: string[] = [];
+  for (const entry of value.slice(-CONFLICTS_PER_PROJECT)) {
+    if (!isObject(entry) || !isObject(entry.unit)) continue;
+    const json = JSON.stringify(entry);
+    if (Buffer.byteLength(json) <= MAX_CONFLICT_BYTES) result.push(json);
+  }
+  return result;
+}
+
+function addConflicts(projectId: string, revision: number, deviceId: string | null, entries: string[], at: string): void {
+  const insert = db.prepare(
+    'INSERT INTO sync_conflicts (project_id, revision, device_id, created_at, conflict) VALUES (?, ?, ?, ?, ?)',
+  );
+  for (const entry of entries) insert.run(projectId, revision, deviceId, at, entry);
+  db.prepare(
+    `DELETE FROM sync_conflicts WHERE project_id = ? AND id NOT IN
+       (SELECT id FROM sync_conflicts WHERE project_id = ? ORDER BY id DESC LIMIT ?)`,
+  ).run(projectId, projectId, CONFLICTS_PER_PROJECT);
+}
+
+/** Overwritten units of the project newer than `afterId` and younger than CONFLICT_TTL_MS, oldest first */
+export function listConflicts(projectId: string, afterId = 0, now = Date.now()): StoredConflict[] {
+  const rows = db
+    .prepare(
+      `SELECT id, revision, device_id, created_at, conflict FROM sync_conflicts
+       WHERE project_id = ? AND id > ? AND created_at > ? ORDER BY id`,
+    )
+    .all(projectId, afterId, new Date(now - CONFLICT_TTL_MS).toISOString()) as Array<{
+    id: number;
+    revision: number;
+    device_id: string | null;
+    created_at: string;
+    conflict: string;
+  }>;
+  return rows.map((r) => ({ id: r.id, revision: r.revision, deviceId: r.device_id, at: r.created_at, conflict: JSON.parse(r.conflict) }));
+}
+
+/** Cleanup job: remove entries older than CONFLICT_TTL_MS (count only with dryRun) */
+export function pruneConflicts(now = Date.now(), dryRun = false): number {
+  const cutoff = new Date(now - CONFLICT_TTL_MS).toISOString();
+  if (dryRun) return (db.prepare('SELECT COUNT(*) AS n FROM sync_conflicts WHERE created_at <= ?').get(cutoff) as { n: number }).n;
+  return db.prepare('DELETE FROM sync_conflicts WHERE created_at <= ?').run(cutoff).changes;
 }
 
 export type ImportResult =

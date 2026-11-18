@@ -151,6 +151,24 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_blobs_owner_created ON blobs(owner_id, created_at);
 `);
 
+// ============================================
+// Overwritten units (merge conflicts) for the other devices
+// ============================================
+// One row per overwritten unit, sent by the device that merged (PUT body `overwritten`).
+// Kept 30 days and at most 50 per project (services/document-service.ts, cleanup job).
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS sync_conflicts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    device_id TEXT,
+    created_at TEXT NOT NULL,
+    conflict TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_sync_conflicts_project ON sync_conflicts(project_id, id);
+`);
+
 export function getMeta(key: string): string | null {
   const row = db.prepare('SELECT value FROM server_meta WHERE key = ?').get(key) as { value: string } | undefined;
   return row?.value ?? null;

@@ -6,6 +6,7 @@ import { SHA256_HEX, type BlobStore } from '../storage/blob-store.js';
 import type { BlobLocks } from '../storage/blob-locks.js';
 import * as blobs from './blob-service.js';
 import { formatSize } from './ops-config.js';
+import { pruneConflicts } from './document-service.js';
 
 // ============================================
 // Cleanup job (stage 6, section 18)
@@ -49,6 +50,8 @@ export interface GcReport {
   /** Files in the store without any row, and stale temp files */
   orphanFiles: number;
   sessions: number;
+  /** Notices about overwritten units older than 30 days (may be missing in older reports) */
+  conflicts?: number;
 }
 
 const GC_META_KEY = 'gc_last_report';
@@ -204,6 +207,7 @@ export async function runGc(options: GcOptions): Promise<GcReport> {
     danglingRows: 0,
     orphanFiles: 0,
     sessions: 0,
+    conflicts: 0,
   };
   const started = Date.now();
 
@@ -329,6 +333,9 @@ export async function runGc(options: GcOptions): Promise<GcReport> {
     report.sessions = db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now).changes;
   }
 
+  // 7. Notices about overwritten units after 30 days
+  report.conflicts = pruneConflicts(now, dryRun);
+
   report.durationMs = Date.now() - started;
   if (!dryRun) setMeta(GC_META_KEY, JSON.stringify(report));
   return report;
@@ -348,5 +355,6 @@ export function describeGcReport(r: GcReport): string {
     `  Einträge ohne Datei:             ${r.danglingRows}`,
     `  Verwaiste/temporäre Dateien:     ${r.orphanFiles}`,
     `  Abgelaufene Sitzungen:           ${r.sessions}`,
+    `  Alte Überschrieben-Hinweise:     ${r.conflicts ?? 0}`,
   ].join('\n');
 }
