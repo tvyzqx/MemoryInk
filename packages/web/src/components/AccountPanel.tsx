@@ -1,7 +1,21 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getSession, AuthRequiredError, type AuthMode } from '../api/client';
-import { ACCOUNT_EXPORT_URL, formatBytes, getAccount, type AccountInfo } from '../api/account';
-import { deleteAccountCloudData, prepareAccountDataDeletion, useSyncStore } from '../sync/runtime';
+import {
+  ACCOUNT_EXPORT_URL,
+  formatBytes,
+  getAccount,
+  importAccountZip,
+  type AccountImportReport,
+  type AccountInfo,
+} from '../api/account';
+import {
+  deleteAccountCloudData,
+  localCopiesOf,
+  prepareAccountDataDeletion,
+  reconnectProjects,
+  refreshRemoteProjects,
+  useSyncStore,
+} from '../sync/runtime';
 
 const backdropStyle = {
   position: 'fixed',
@@ -23,6 +37,8 @@ export function AccountPanel() {
   const [account, setAccount] = useState<AccountInfo | null>(null);
   const [authMode, setAuthMode] = useState<AuthMode | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const syncedCount = useSyncStore((s) => s.syncedIds.length);
 
   const load = useCallback(async () => {
@@ -88,7 +104,31 @@ export function AccountPanel() {
         >
           Cloud-Daten löschen …
         </button>
+        <button className="btn btn-secondary" onClick={() => fileInput.current?.click()} data-testid="account-import">
+          Aus ZIP wiederherstellen …
+        </button>
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".zip,application/zip"
+          hidden
+          data-testid="account-import-file"
+          onChange={(e) => {
+            const file = e.target.files?.[0] ?? null;
+            e.target.value = '';
+            if (file) setImportFile(file);
+          }}
+        />
       </div>
+      {importFile && (
+        <ImportAccountDialog
+          file={importFile}
+          onDone={() => {
+            setImportFile(null);
+            void load();
+          }}
+        />
+      )}
       {deleting && (
         <DeleteAccountDataDialog
           name={account.user.name}
@@ -218,6 +258,145 @@ function DeleteAccountDataDialog({ name, onDone }: { name: string; onDone: () =>
             </div>
           </>
         )}
+      </div>
+    </div>
+  );
+}
+
+function ImportAccountDialog({ file, onDone }: { file: File; onDone: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [report, setReport] = useState<AccountImportReport | null>(null);
+  /** Local projects with an imported ID and the sync off */
+  const [localCopies, setLocalCopies] = useState<string[]>([]);
+  const [reconnected, setReconnected] = useState(false);
+
+  const run = async () => {
+    setError(null);
+    setBusy('Hochladen … 0 %');
+    try {
+      const result = await importAccountZip(file, (share) => {
+        setBusy(share < 1 ? `Hochladen … ${Math.round(share * 100)} %` : 'Wird eingespielt …');
+      });
+      setReport(result);
+      const imported = result.projects
+        .filter((p) => p.result === 'created' || p.result === 'revived')
+        .map((p) => p.id);
+      setLocalCopies(await localCopiesOf(imported));
+      await refreshRemoteProjects({ full: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const reconnect = async () => {
+    setBusy('Synchronisation wird eingeschaltet …');
+    try {
+      await reconnectProjects(localCopies);
+      setReconnected(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const count = (r: string) => report?.projects.filter((p) => p.result === r).length ?? 0;
+  const imported = count('created') + count('revived') + count('renamed');
+  const missing = report?.projects.reduce((sum, p) => sum + (p.missingImages ?? 0), 0) ?? 0;
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+  return (
+    <div style={backdropStyle} onClick={() => !busy && onDone()}>
+      <div
+        className="card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="import-account-title"
+        style={{ maxWidth: '480px', width: '100%' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h3 id="import-account-title" style={{ marginBottom: 'var(--spacing-md)' }}>
+          Aus ZIP wiederherstellen
+        </h3>
+        {report ? (
+          <div role="status" style={{ fontSize: '0.875rem' }} data-testid="account-import-report">
+            <p style={{ marginBottom: 'var(--spacing-sm)' }}>
+              {plural(imported, 'Projekt', 'Projekte')} und {plural(report.images.imported, 'Bild', 'Bilder')} (
+              {formatBytes(report.images.bytes)}) eingespielt.
+              {count('exists') > 0 && ` ${plural(count('exists'), 'Projekt war', 'Projekte waren')} schon in der Cloud und ${count('exists') === 1 ? 'blieb' : 'blieben'} unverändert.`}
+            </p>
+            {count('renamed') > 0 && (
+              <p style={{ marginBottom: 'var(--spacing-sm)' }}>
+                {plural(count('renamed'), 'Projekt hat', 'Projekte haben')} eine neue ID bekommen (die alte gehört einem
+                anderen Konto auf diesem Server).
+              </p>
+            )}
+            {missing > 0 && (
+              <p style={{ marginBottom: 'var(--spacing-sm)' }}>
+                Für {plural(missing, 'Bild', 'Bilder')} enthielt die Datei kein Original. Geräte, die es haben, laden es beim
+                nächsten Abgleich hoch.
+              </p>
+            )}
+            {(count('invalid') > 0 || report.images.invalid > 0) && (
+              <p role="alert" style={{ marginBottom: 'var(--spacing-sm)', color: 'var(--color-danger)' }}>
+                Übersprungen (fehlerhaft): {plural(count('invalid'), 'Projekt', 'Projekte')},{' '}
+                {plural(report.images.invalid, 'Bild', 'Bilder')}.
+              </p>
+            )}
+            {localCopies.length > 0 &&
+              (reconnected ? (
+                <p style={{ marginBottom: 'var(--spacing-sm)' }}>
+                  Die Synchronisation ist für {plural(localCopies.length, 'Projekt', 'Projekte')} auf diesem Gerät wieder an.
+                </p>
+              ) : (
+                <p style={{ marginBottom: 'var(--spacing-sm)' }}>
+                  {plural(localCopies.length, 'Projekt liegt', 'Projekte liegen')} auch auf diesem Gerät, ohne
+                  Synchronisation. Wieder verbinden führt beide Stände zusammen.
+                </p>
+              ))}
+          </div>
+        ) : (
+          <p style={{ fontSize: '0.875rem', marginBottom: 'var(--spacing-sm)' }}>
+            Spielt Projekte und Originalbilder aus „{file.name}“ ({formatBytes(file.size)}) in dieses Konto ein. Projekte,
+            die schon in der Cloud sind, bleiben unverändert; gelöschte werden wiederhergestellt.
+          </p>
+        )}
+        {busy && (
+          <div role="status" style={{ fontSize: '0.875rem' }} data-testid="account-import-progress">
+            {busy}
+          </div>
+        )}
+        {error && (
+          <div role="alert" style={{ color: '#c0392b', fontSize: '0.875rem' }}>
+            {error}
+          </div>
+        )}
+        <div style={{ display: 'flex', gap: 'var(--spacing-sm)', justifyContent: 'flex-end', marginTop: 'var(--spacing-md)' }}>
+          {report ? (
+            <>
+              {localCopies.length > 0 && !reconnected && (
+                <button className="btn btn-secondary" onClick={() => void reconnect()} disabled={busy !== null}>
+                  Wieder verbinden
+                </button>
+              )}
+              <button className="btn btn-primary" onClick={onDone} disabled={busy !== null}>
+                Schließen
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="btn btn-secondary" onClick={onDone} disabled={busy !== null}>
+                Abbrechen
+              </button>
+              <button className="btn btn-primary" onClick={() => void run()} disabled={busy !== null}>
+                Importieren
+              </button>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

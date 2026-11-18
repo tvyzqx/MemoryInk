@@ -13,6 +13,8 @@ import { createTestPng } from './fixtures/create-test-image.js';
 const WEB = process.env.E2E_TOKEN_WEB;
 const TOKEN = process.env.E2E_ACCOUNT_TOKEN;
 const USER = process.env.E2E_ACCOUNT_USER ?? 'e2e-konto';
+/** API of E2E_TOKEN_WEB (for the clean-up before the test) */
+const API = process.env.E2E_TOKEN_API ?? 'http://localhost:3903';
 
 async function login(page: Page) {
   const dialog = page.getByRole('dialog', { name: 'Für die Cloud anmelden' });
@@ -27,8 +29,14 @@ test.describe('Cloud-Konto (MEMORYINK_AUTH=token)', () => {
   test.use({ baseURL: WEB });
 
   let tmpDir: string;
-  test.beforeAll(() => {
+  test.beforeAll(async ({ request }) => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'memoryink-account-'));
+    // The test ends with a restored project: start from an empty account (also after a failed run)
+    const res = await request.delete(`${API}/account/data`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+      data: { confirm: USER },
+    });
+    expect(res.ok(), `Aufräumen über ${API} (E2E_TOKEN_API)`).toBe(true);
   });
   test.afterAll(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -102,13 +110,38 @@ test.describe('Cloud-Konto (MEMORYINK_AUTH=token)', () => {
     await expect(savedA.getByTestId('synced-badge')).toHaveCount(0);
 
     // ---- Gerät B: trennt sein Projekt beim nächsten Blick in die Cloud-Liste
-    await b.reload();
-    await expect(b.getByTestId('sync-notice')).toContainText('Die Cloud-Daten wurden gelöscht', { timeout: 20_000 });
+    // (B may notice it already in the editor; the notice does not survive a reload, so only reload without it)
+    const notice = b.getByTestId('sync-notice');
+    await expect(async () => {
+      if (!(await notice.isVisible())) await b.reload();
+      await expect(notice).toContainText('Die Cloud-Daten wurden gelöscht', { timeout: 8000 });
+    }).toPass({ timeout: 40_000 });
     const savedB = b.getByTestId('saved-projects').getByRole('listitem').filter({ hasText: name });
     await expect(savedB).toBeVisible();
     await expect(savedB.getByTestId('synced-badge')).toHaveCount(0);
     await savedB.getByRole('button', { name: 'Öffnen' }).click();
     await expect(b.getByTestId('sync-status')).toHaveAttribute('data-phase', 'off');
+
+    // ---- Gerät A: das ZIP wieder einspielen und die lokale Kopie wieder verbinden
+    await a.getByTestId('account-import-file').setInputFiles(zip);
+    const importDialog = a.getByRole('dialog', { name: 'Aus ZIP wiederherstellen' });
+    await expect(importDialog).toContainText('konto.zip');
+    await importDialog.getByRole('button', { name: 'Importieren' }).click();
+    const report = a.getByTestId('account-import-report');
+    await expect(report).toContainText('1 Projekt und 2 Bilder', { timeout: 20_000 });
+    await expect(report).toContainText('1 Projekt liegt auch auf diesem Gerät');
+    await importDialog.getByRole('button', { name: 'Wieder verbinden' }).click();
+    await expect(report).toContainText('Die Synchronisation ist für 1 Projekt auf diesem Gerät wieder an', { timeout: 20_000 });
+    await importDialog.getByRole('button', { name: 'Schließen' }).click();
+    await expect(a.getByTestId('account-storage')).toContainText('1 Projekt, 2 Bilder');
+    await expect(savedA.getByTestId('synced-badge')).toBeVisible({ timeout: 10_000 });
+
+    // Importing the same ZIP again changes nothing
+    await a.getByTestId('account-import-file').setInputFiles(zip);
+    await importDialog.getByRole('button', { name: 'Importieren' }).click();
+    await expect(report).toContainText('0 Projekte und 0 Bilder', { timeout: 20_000 });
+    await expect(report).toContainText('1 Projekt war schon in der Cloud');
+    await importDialog.getByRole('button', { name: 'Schließen' }).click();
 
     await deviceA.close();
     await deviceB.close();

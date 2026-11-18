@@ -202,6 +202,25 @@ export async function deleteAccountCloudData(confirmName: string): Promise<accou
   return result;
 }
 
+/**
+ * After an account import: local projects with the same ID whose sync is off (e.g. detached by
+ * „Cloud-Daten löschen“) — `reconnect` switches it on again, which merges with the imported state.
+ */
+export async function localCopiesOf(ids: readonly string[]): Promise<string[]> {
+  const wanted = new Set(ids);
+  const result: string[] = [];
+  for (const p of await localDb.listProjects()) {
+    if (wanted.has(p.id) && !(await isSyncEnabled(p.id))) result.push(p.id);
+  }
+  return result;
+}
+
+export async function reconnectProjects(ids: readonly string[]): Promise<void> {
+  for (const id of ids) await syncEngine.enable(id);
+  await refreshSyncedIds();
+  await refreshRemoteProjects({ full: true });
+}
+
 /** „In der Cloud sichern“ for a project */
 export async function enableSync(projectId: string): Promise<SyncInfo> {
   // Make sure the latest editor state is in IndexedDB before the first upload
