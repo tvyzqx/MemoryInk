@@ -628,6 +628,27 @@ export const useAppStore = create<AppState>()(
 );
 
 // ============================================
+// Sync (stage 3)
+// ============================================
+
+/**
+ * Replace the open project with a state from the sync server (fast-forward) or with
+ * downloaded originals. Not an undo step; a new server state clears the undo history
+ * (its snapshots belong to the old state).
+ */
+export function replaceProjectFromSync(project: BookProject, options: { keepHistory?: boolean } = {}): void {
+  if (!options.keepHistory) {
+    history.past = [];
+    history.future = [];
+  }
+  useAppStore.setState((state) => ({
+    project,
+    selectedPageIndex: Math.min(state.selectedPageIndex, Math.max(project.pages.length - 1, 0)),
+    exportSettings: { ...DEFAULT_EXPORT_SETTINGS, ...project.exportSettings },
+  }));
+}
+
+// ============================================
 // Auto-save subscription
 // ============================================
 

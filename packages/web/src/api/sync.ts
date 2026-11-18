@@ -1,5 +1,5 @@
 /**
- * Sync API client — stage 2: content-addressed image blobs (`/sync/blobs/*`).
+ * Sync API client — image blobs (`/sync/blobs/*`, stage 2) and project documents (`/sync/projects`, stage 3).
  * Used by the sync worker from stage 3 on.
  */
 import { apiFetch, AuthRequiredError } from './client.js';
@@ -77,4 +77,116 @@ export async function downloadBlob(sha256: string): Promise<Blob | null> {
   if (res.status === 401) throw new AuthRequiredError();
   if (!res.ok) throw new Error(`Download fehlgeschlagen: ${await errorMessage(res)}`);
   return res.blob();
+}
+
+// ============================================
+// Project documents (stage 3)
+// ============================================
+
+export interface RemoteProjectInfo {
+  id: string;
+  name: string;
+  revision: number;
+  updatedAt: string;
+  deleted: boolean;
+}
+
+export interface RemoteDocument {
+  id: string;
+  revision: number;
+  /** BookProject as JSON (dates as ISO strings) */
+  document: Record<string, unknown>;
+  updatedAt: string;
+}
+
+/** The server refused the document for good (400/413) */
+export class DocumentRejectedError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'DocumentRejectedError';
+  }
+}
+
+/** Own synced projects changed since `since` (server time of the previous call), incl. tombstones */
+export async function listRemoteProjects(since?: string): Promise<{ projects: RemoteProjectInfo[]; serverTime: string }> {
+  const res = await apiFetch(`/sync/projects${since ? `?since=${encodeURIComponent(since)}` : ''}`);
+  if (res.status === 401) throw new AuthRequiredError();
+  if (!res.ok) throw new Error(`Cloud-Projekte konnten nicht geladen werden: ${await errorMessage(res)}`);
+  return res.json();
+}
+
+export type GetRemoteResult =
+  | { kind: 'ok'; doc: RemoteDocument }
+  | { kind: 'unchanged' }
+  | { kind: 'deleted'; revision: number }
+  | { kind: 'not_found' };
+
+/** Current document; `unchanged` if the server still has `knownRevision` */
+export async function getRemoteProject(id: string, knownRevision?: number): Promise<GetRemoteResult> {
+  const res = await apiFetch(`/sync/projects/${encodeURIComponent(id)}`, {
+    headers: knownRevision ? { 'If-None-Match': `"${knownRevision}"` } : {},
+    cache: 'no-store',
+  });
+  if (res.status === 304) return { kind: 'unchanged' };
+  if (res.status === 404) return { kind: 'not_found' };
+  if (res.status === 410) return { kind: 'deleted', revision: ((await res.json()) as { revision: number }).revision };
+  if (res.status === 401) throw new AuthRequiredError();
+  if (!res.ok) throw new Error(`Projekt konnte nicht geladen werden: ${await errorMessage(res)}`);
+  return { kind: 'ok', doc: (await res.json()) as RemoteDocument };
+}
+
+export type PutRemoteResult =
+  | { kind: 'ok'; revision: number; created: boolean }
+  | { kind: 'conflict'; revision: number; deleted: boolean; document: Record<string, unknown> | null }
+  | { kind: 'missing_blobs'; missing: string[] }
+  | { kind: 'id_taken' };
+
+/** Write the document as the successor of `baseRevision` (0: new project) */
+export async function putRemoteProject(
+  id: string,
+  document: unknown,
+  baseRevision: number,
+  deviceId?: string,
+): Promise<PutRemoteResult> {
+  const res = await apiFetch(`/sync/projects/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', 'If-Match': `"${baseRevision}"` },
+    body: JSON.stringify({ document, baseRevision, ...(deviceId ? { deviceId } : {}) }),
+  });
+  if (res.status === 401) throw new AuthRequiredError();
+  if (res.ok) {
+    const body = (await res.json()) as { revision: number };
+    return { kind: 'ok', revision: body.revision, created: res.status === 201 };
+  }
+  if (res.status === 409) {
+    const body = (await res.json()) as {
+      error: string;
+      revision?: number;
+      deleted?: boolean;
+      document?: Record<string, unknown> | null;
+    };
+    if (body.error === 'id_taken') return { kind: 'id_taken' };
+    return { kind: 'conflict', revision: body.revision ?? 0, deleted: body.deleted === true, document: body.document ?? null };
+  }
+  if (res.status === 422) {
+    const body = (await res.json()) as { missingBlobs?: string[] };
+    return { kind: 'missing_blobs', missing: body.missingBlobs ?? [] };
+  }
+  if (res.status === 400 || res.status === 413) throw new DocumentRejectedError(res.status, await errorMessage(res));
+  throw new Error(`Speichern in der Cloud fehlgeschlagen: ${await errorMessage(res)}`);
+}
+
+/** Delete in the cloud (tombstone); false if the revision did not match */
+export async function deleteRemoteProject(id: string, revision: number): Promise<boolean> {
+  const res = await apiFetch(`/sync/projects/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { 'If-Match': `"${revision}"` },
+  });
+  if (res.status === 401) throw new AuthRequiredError();
+  if (res.status === 409) return false;
+  if (!res.ok && res.status !== 404) throw new Error(`Löschen fehlgeschlagen: ${await errorMessage(res)}`);
+  return true;
 }

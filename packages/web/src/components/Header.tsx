@@ -1,4 +1,5 @@
 import { useAppStore } from '../store';
+import { SyncStatus } from './SyncStatus';
 
 export function Header() {
   const { step, setStep, project } = useAppStore();
@@ -60,6 +61,7 @@ export function Header() {
           {project.name}
         </div>
       )}
+      {project && <SyncStatus />}
     </header>
   );
 }

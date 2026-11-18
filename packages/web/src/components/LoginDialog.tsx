@@ -5,6 +5,8 @@ interface LoginDialogProps {
   authMode: AuthMode;
   onLoggedIn: (session: SessionInfo) => void;
   onCancel: () => void;
+  /** What the login is for (wording only) */
+  purpose?: 'export' | 'sync';
 }
 
 const backdropStyle = {
@@ -23,7 +25,7 @@ const backdropStyle = {
  * token: enter the access token from `memoryink user add <name>`.
  * proxy: the reverse proxy (Authelia, Authentik …) handles the login.
  */
-export function LoginDialog({ authMode, onLoggedIn, onCancel }: LoginDialogProps) {
+export function LoginDialog({ authMode, onLoggedIn, onCancel, purpose = 'export' }: LoginDialogProps) {
   const [token, setToken] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -63,7 +65,7 @@ export function LoginDialog({ authMode, onLoggedIn, onCancel }: LoginDialogProps
         onClick={(e) => e.stopPropagation()}
       >
         <h3 id="login-title" style={{ marginBottom: 'var(--spacing-md)' }}>
-          Beim Export-Server anmelden
+          {purpose === 'sync' ? 'Für die Cloud anmelden' : 'Beim Export-Server anmelden'}
         </h3>
 
         {authMode === 'proxy' ? (
@@ -84,9 +86,12 @@ export function LoginDialog({ authMode, onLoggedIn, onCancel }: LoginDialogProps
         ) : (
           <form onSubmit={submit}>
             <p style={{ fontSize: '0.875rem', marginBottom: 'var(--spacing-md)' }}>
-              Für den Export ist eine Anmeldung nötig. Das Zugangs-Token erhältst du von der Person, die den Server
-              betreibt (<code>memoryink user add &lt;name&gt;</code>). Deine Fotos bleiben im Browser und werden nur
-              für den Export übertragen.
+              {purpose === 'sync' ? 'Für die Sicherung in der Cloud' : 'Für den Export'} ist eine Anmeldung nötig. Das
+              Zugangs-Token erhältst du von der Person, die den Server betreibt (<code>memoryink user add &lt;name&gt;</code>
+              ).{' '}
+              {purpose === 'sync'
+                ? 'Projekt und Originalbilder werden auf diesem Server gespeichert.'
+                : 'Deine Fotos bleiben im Browser und werden nur für den Export übertragen.'}
             </p>
             <label className="section-title" htmlFor="login-token">
               Zugangs-Token
