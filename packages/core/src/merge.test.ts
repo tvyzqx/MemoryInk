@@ -435,6 +435,21 @@ describe('merge3: conflicts (last saved wins)', () => {
     expect('background' in applyMergeConflict(merged, toTemplate)!.cover).toBe(false);
   });
 
+  it('image edits are part of the slot unit; old slots without them stay unchanged', () => {
+    const base = project();
+    const local = edit(base, (d) => {
+      const c = d.pages[0]!.content.find((x) => x.type === 'image') as { rotation?: number; filter?: string };
+      c.rotation = 90;
+      c.filter = 'sepia';
+    });
+    const remote = edit(base, (d) => (d.pages[1]!.templateId = 'two'));
+    const { merged, conflicts } = merge3(base, local, remote);
+    expect(conflicts).toEqual([]);
+    expect(merged.pages[0]!.content.find((x) => x.type === 'image')).toMatchObject({ rotation: 90, filter: 'sepia' });
+    expect(merged.pages[1]!.templateId).toBe('two');
+    expect(JSON.stringify(merge3(base, base, base).merged.pages)).not.toMatch(/rotation|flipX|filter/);
+  });
+
   it('export setting conflict per key', () => {
     const base = project();
     const local = edit(base, (d) => (d.exportSettings!.dpi = 600));

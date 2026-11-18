@@ -1,5 +1,6 @@
 import { useAppStore } from '../store';
 import { TextToolbar } from './TextToolbar';
+import { ImageToolbar } from './ImageToolbar';
 import { PageCanvas } from './PageCanvas';
 import {
   getPageAt,
@@ -7,6 +8,7 @@ import {
   selectionLabel,
   selectionToPageIndex,
   spreadFor,
+  type ImageSlotContent,
   type TextSlotContent,
 } from '@memoryink/core';
 
@@ -40,6 +42,9 @@ export function EditStep() {
     ? currentPage.content.find((c) => c.slotId === activeSlotId && c.type === 'text') as TextSlotContent | undefined
     : undefined;
   const isTextSlotActive = activeSlot?.type === 'text';
+  const activeImageContent = activeSlotId
+    ? (currentPage.content.find((c) => c.slotId === activeSlotId && c.type === 'image') as ImageSlotContent | undefined)
+    : undefined;
 
   const spread = showSpreads ? spreadFor(selectedPageIndex, project.pages.length) : null;
   const portrait = project.size.height > project.size.width;
@@ -143,6 +148,9 @@ export function EditStep() {
             currentStyle={activeTextContent?.style ?? {}}
             templateStyle={activeSlot?.textStyle}
           />
+        )}
+        {activeSlot?.type === 'image' && activeImageContent?.imageId && (
+          <ImageToolbar pageIndex={pageIndex} slotId={activeSlot.id} content={activeImageContent} />
         )}
       </div>
 

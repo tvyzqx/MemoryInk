@@ -48,7 +48,7 @@
 - [x] Bilder per Drag & Drop zwischen Bildplätzen verschieben bzw. tauschen (auch seitenübergreifend)
 - [x] Seite duplizieren
 - [x] Hintergrundfarbe pro Seite (Editor und PDF; Sync-Einheit `pageBackground`)
-- [ ] Bild pro Bildplatz drehen (90°), spiegeln, Schwarzweiß/Sepia (Editor per CSS, Export mit sharp)
+- [x] Bild pro Bildplatz drehen (90°), spiegeln, Schwarzweiß/Sepia (Editor per CSS, Export mit sharp; Felder `rotation`, `flipX`, `filter` am Bildplatz)
 - [ ] (zurückgestellt) Projekt mit Originalen als Datei sichern/öffnen, ohne Cloud
 
 ### 1.5 Zuverlässiger PDF-Export (Auswahl vom 18. November 2026)

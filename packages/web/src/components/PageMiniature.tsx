@@ -1,4 +1,5 @@
-import { pageBackground, type BookProject, type ImageSlotContent, type Page, type PageTemplate } from '@memoryink/core';
+import { SlotImage } from './SlotImage';
+import { pageBackground, sizeToMm, type BookProject, type ImageSlotContent, type Page, type PageTemplate } from '@memoryink/core';
 
 /**
  * Small, non-interactive rendering of a page: images and text placeholders
@@ -13,6 +14,7 @@ export function PageMiniature({
   template: PageTemplate | undefined;
   project: BookProject;
 }) {
+  const pageMm = sizeToMm(project.size);
   return (
     <div
       className="page-miniature"
@@ -34,16 +36,24 @@ export function PageMiniature({
           transform: slot.rotation ? `rotate(${slot.rotation}deg)` : undefined,
         };
         if (slot.type === 'image') {
-          const imageId = content?.type === 'image' ? (content as ImageSlotContent).imageId : '';
-          const src = imageId ? project.images.find((i) => i.id === imageId)?.metadata.path : undefined;
+          const ic = content?.type === 'image' ? (content as ImageSlotContent) : undefined;
+          const src = ic?.imageId ? project.images.find((i) => i.id === ic.imageId)?.metadata.path : undefined;
           return (
-            <div
-              key={slot.id}
-              style={{
-                ...base,
-                background: src ? `url("${src}") center/cover no-repeat` : 'var(--color-border)',
-              }}
-            />
+            <div key={slot.id} style={{ ...base, overflow: 'hidden', background: src ? undefined : 'var(--color-border)' }}>
+              {src && ic && (
+                <SlotImage
+                  src={src}
+                  fit={ic.fit ?? slot.imageFit ?? 'cover'}
+                  slotAspect={(slot.width * pageMm.width) / (slot.height * pageMm.height)}
+                  zoom={ic.zoom}
+                  panX={ic.panX}
+                  panY={ic.panY}
+                  rotation={ic.rotation}
+                  flipX={ic.flipX}
+                  filter={ic.filter}
+                />
+              )}
+            </div>
           );
         }
         const hasText = content?.type === 'text' && content.text.trim().length > 0;

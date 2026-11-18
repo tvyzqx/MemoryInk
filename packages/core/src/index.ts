@@ -204,6 +204,40 @@ export interface ImageSlotContent extends SlotContent {
   panY?: number;
   /** Zoom level (1 = fit, >1 = zoom in) */
   zoom?: number;
+  /** Clockwise rotation of the image (after EXIF orientation); zoom/pan refer to the rotated image */
+  rotation?: ImageRotation;
+  /** Mirror horizontally (applied after the rotation) */
+  flipX?: boolean;
+  /** Colour filter (editor: CSS, export: the same colour matrix with sharp) */
+  filter?: ImageFilter;
+}
+
+export type ImageRotation = 0 | 90 | 180 | 270;
+export type ImageFilter = 'grayscale' | 'sepia';
+export const IMAGE_ROTATIONS: readonly ImageRotation[] = [0, 90, 180, 270];
+export const IMAGE_FILTERS: readonly ImageFilter[] = ['grayscale', 'sepia'];
+
+/**
+ * Colour matrices of the filters — identical to CSS `grayscale(1)` / `sepia(1)`
+ * (Filter Effects spec), so the editor and the PDF show the same tones.
+ */
+type Row3 = [number, number, number];
+export const IMAGE_FILTER_MATRICES: Record<ImageFilter, [Row3, Row3, Row3]> = {
+  grayscale: [
+    [0.2126, 0.7152, 0.0722],
+    [0.2126, 0.7152, 0.0722],
+    [0.2126, 0.7152, 0.0722],
+  ],
+  sepia: [
+    [0.393, 0.769, 0.189],
+    [0.349, 0.686, 0.168],
+    [0.272, 0.534, 0.131],
+  ],
+};
+
+/** Image size as shown after the slot rotation (90°/270° swap width and height) */
+export function rotatedSize(width: number, height: number, rotation: number | undefined): { width: number; height: number } {
+  return rotation === 90 || rotation === 270 ? { width: height, height: width } : { width, height };
 }
 
 export interface TextSlotContent extends SlotContent {

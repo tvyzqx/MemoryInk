@@ -523,6 +523,8 @@ Keine. (Die Vorschläge der ursprünglichen Liste stehen in den Abschnitten oben
 | Löschen vs. Ändern (Seite) | Seiten-ID | Die Änderung gewinnt, die Seite bleibt. |
 | `updatedAt` | – | das spätere der beiden |
 
+Drehung, Spiegelung und Farbfilter eines Bildes (`rotation`, `flipX`, `filter`, optional) gehören zum Slot-Inhalt und werden mit ihm als eine Einheit zusammengeführt; beim Verschieben in einen anderen Bildplatz wandern sie mit dem Bild. Die API prüft die Werte (`0/90/180/270`, Boolean, `grayscale`/`sepia`).
+
 - Ohne `base` (nie synchronisiert, z. B. ID schon in der Cloud) ist jeder Unterschied ein Konflikt; nichts geht verloren, Einfügungen beider Seiten bleiben.
 - Ein Konflikt ist `{ unit, winner, kept, overwritten, images? }`. `images` enthält Bilder, die der überschriebene Wert braucht, die aber nicht im Ergebnis sind (beim Zurückholen werden sie wieder angelegt).
 - `applyMergeConflict(project, conflict)` setzt den überschriebenen Wert in einen (späteren) Projektstand ein und liefert `null`, wenn Seite oder Bild inzwischen fehlen. Die Seitenreihenfolge wird nur für die noch vorhandenen Seiten wiederhergestellt; neue Seiten behalten ihren Platz.

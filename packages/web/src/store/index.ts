@@ -13,12 +13,16 @@ import type {
   TextStyle,
   ImageSlotContent,
 } from '@memoryink/core';
+
+export type ImageEdits = Partial<Pick<ImageSlotContent, 'rotation' | 'flipX' | 'filter'>>;
 import {
   generateId,
   DEFAULT_EXPORT_SETTINGS,
   DEFAULT_BACK_COVER_TEMPLATE,
   allPages,
   getPageAt,
+  IMAGE_FILTERS,
+  IMAGE_ROTATIONS,
   isPageColor,
   setPageAt,
 } from '@memoryink/core';
@@ -169,6 +173,8 @@ export interface AppState {
   moveSlotImage: (from: { pageIndex: number; slotId: string }, to: { pageIndex: number; slotId: string }) => void;
   setSlotText: (pageIndex: number, slotId: string, text: string) => void;
   setSlotZoomPan: (pageIndex: number, slotId: string, zoom: number, panX: number, panY: number) => void;
+  /** Rotation, mirroring and colour filter of an image slot (0 / false / undefined remove the field) */
+  setSlotImageEdits: (pageIndex: number, slotId: string, edits: ImageEdits) => void;
   setSlotTextStyle: (pageIndex: number, slotId: string, style: Partial<TextStyle>) => void;
 
   // Active slot (for zoom/pan and text editing)
@@ -663,6 +669,31 @@ export const useAppStore = create<AppState>()(
         return {
           project: { ...setPageAt(state.project, pageIndex, { ...page, content }), updatedAt: new Date() },
         };
+      }),
+
+    setSlotImageEdits: (pageIndex, slotId, edits) =>
+      set((state) => {
+        if (!state.project) return state;
+        const page = getPageAt(state.project, pageIndex);
+        const current = page?.content.find((c) => c.slotId === slotId);
+        if (!page || current?.type !== 'image') return state;
+        const next: ImageSlotContent = { ...current };
+        if ('rotation' in edits) {
+          if (edits.rotation && IMAGE_ROTATIONS.includes(edits.rotation)) next.rotation = edits.rotation;
+          else delete next.rotation;
+        }
+        if ('flipX' in edits) {
+          if (edits.flipX) next.flipX = true;
+          else delete next.flipX;
+        }
+        if ('filter' in edits) {
+          if (edits.filter && IMAGE_FILTERS.includes(edits.filter)) next.filter = edits.filter;
+          else delete next.filter;
+        }
+        if (JSON.stringify(next) === JSON.stringify(current)) return state;
+        pushHistory(state.project);
+        const content = page.content.map((c) => (c === current ? next : c));
+        return { project: { ...setPageAt(state.project, pageIndex, { ...page, content }), updatedAt: new Date() } };
       }),
 
     // Undo/Redo

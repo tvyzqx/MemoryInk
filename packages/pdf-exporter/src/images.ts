@@ -2,11 +2,14 @@ import sharp from 'sharp';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import {
+  IMAGE_FILTER_MATRICES,
   computeCoverCrop,
   effectiveDpi,
   imageDpiInRect,
   pixelsFor,
+  type ImageFilter,
   type ImageFit,
+  type ImageRotation,
   type MmRect,
 } from '@memoryink/core';
 
@@ -19,6 +22,7 @@ import {
 // * the crop matches the editor's zoom/pan (cover mode) incl. bleed extension
 // * the result is downsampled to the target DPI (never upsampled)
 // * colours are converted to sRGB (e.g. iPhone Display-P3 photos)
+// * the slot's rotation, mirroring and colour filter are applied like in the editor
 //
 // This keeps the PDF small, makes the effective resolution measurable and
 // avoids Chromium having to decode 50 MP originals.
@@ -31,6 +35,9 @@ export interface PrepareImageInput {
   zoom?: number;
   panX?: number;
   panY?: number;
+  rotation?: ImageRotation;
+  flipX?: boolean;
+  filter?: ImageFilter;
   dpi: number;
   quality: number;
   outDir: string;
@@ -87,6 +94,9 @@ export class ImagePreparer {
           full.zoom ?? 1,
           full.panX ?? 0.5,
           full.panY ?? 0.5,
+          full.rotation ?? 0,
+          full.flipX ?? false,
+          full.filter ?? null,
         ]),
       )
       .digest('hex')
@@ -101,24 +111,56 @@ export class ImagePreparer {
   }
 }
 
+/** Source as the editor shows it: EXIF orientation, then slot rotation and mirroring */
+interface Source {
+  width: number;
+  height: number;
+  /** A fresh pipeline on the oriented source */
+  open(): sharp.Sharp;
+}
+
+async function openSource(input: PrepareImageInput): Promise<Source> {
+  const rotation = input.rotation ?? 0;
+  // extract() (cover) needs the orientation materialised; plain resizes can stream
+  if (!rotation && !input.flipX && input.fit !== 'cover') {
+    const size = await getOrientedSize(input.sourcePath);
+    // EXIF orientation is applied by rotate() (as the first operation)
+    return { ...size, open: () => sharp(input.sourcePath, { failOn: 'none' }).rotate() };
+  }
+  // Materialise every step as raw sRGB pixels (no lossy re-encoding; sharp converts
+  // embedded profiles such as Display P3 to sRGB on output)
+  let img = await sharp(input.sourcePath, { failOn: 'none' })
+    .rotate()
+    .flatten({ background: '#ffffff' })
+    .toColourspace('srgb')
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const step = async (fn: (p: sharp.Sharp) => sharp.Sharp) => {
+    img = await fn(sharp(img.data, { raw: rawInfo(img.info) })).raw().toBuffer({ resolveWithObject: true });
+  };
+  if (rotation) await step((p) => p.rotate(rotation));
+  if (input.flipX) await step((p) => p.flop());
+  const { data, info } = img;
+  return { width: info.width, height: info.height, open: () => sharp(data, { raw: rawInfo(info) }) };
+}
+
+function rawInfo(info: sharp.OutputInfo): sharp.Raw {
+  return { width: info.width, height: info.height, channels: info.channels as 1 | 2 | 3 | 4 };
+}
+
 async function doPrepare(input: PrepareImageInput, key: string): Promise<PreparedImage> {
-  const { width: srcW, height: srcH } = await getOrientedSize(input.sourcePath);
+  const src = await openSource(input);
+  const { width: srcW, height: srcH } = src;
   const outPath = path.join(input.outDir, `img-${key}.jpg`);
   const { printRect } = input;
-
-  // Orientation must be applied before extract(), so materialise the rotation first
-  const base = () => sharp(input.sourcePath, { failOn: 'none' }).rotate();
+  const out = (pipeline: sharp.Sharp) => finish(pipeline, outPath, input.quality, input.filter);
 
   if (input.fit === 'contain') {
     const scale = Math.min(printRect.width / srcW, printRect.height / srcH); // mm per px
     const dpi = imageDpiInRect(srcW, srcH, 'contain', input.designRect, printRect);
     const targetW = Math.min(srcW, pixelsFor(srcW * scale, input.dpi));
     const targetH = Math.min(srcH, pixelsFor(srcH * scale, input.dpi));
-    const info = await finish(
-      base().resize(targetW, targetH, { fit: 'fill' }),
-      outPath,
-      input.quality,
-    );
+    const info = await out(src.open().resize(targetW, targetH, { fit: 'fill' }));
     return { path: outPath, width: info.width, height: info.height, effectiveDpi: dpi, objectFit: 'contain' };
   }
 
@@ -126,11 +168,7 @@ async function doPrepare(input: PrepareImageInput, key: string): Promise<Prepare
     const dpi = imageDpiInRect(srcW, srcH, 'fill', input.designRect, printRect);
     const targetW = Math.min(srcW, pixelsFor(printRect.width, input.dpi));
     const targetH = Math.min(srcH, pixelsFor(printRect.height, input.dpi));
-    const info = await finish(
-      base().resize(targetW, targetH, { fit: 'fill' }),
-      outPath,
-      input.quality,
-    );
+    const info = await out(src.open().resize(targetW, targetH, { fit: 'fill' }));
     return { path: outPath, width: info.width, height: info.height, effectiveDpi: dpi, objectFit: 'fill' };
   }
 
@@ -148,13 +186,7 @@ async function doPrepare(input: PrepareImageInput, key: string): Promise<Prepare
   const targetW = Math.min(crop.width, pixelsFor(printRect.width, input.dpi));
   const targetH = Math.min(crop.height, pixelsFor(printRect.height, input.dpi));
 
-  // Materialise the EXIF rotation so extract() works on oriented coordinates
-  const rotated = await base().toBuffer();
-  const info = await finish(
-    sharp(rotated).extract(crop).resize(targetW, targetH, { fit: 'fill' }),
-    outPath,
-    input.quality,
-  );
+  const info = await out(src.open().extract(crop).resize(targetW, targetH, { fit: 'fill' }));
   return { path: outPath, width: info.width, height: info.height, effectiveDpi: dpi, objectFit: 'fill' };
 }
 
@@ -162,12 +194,15 @@ async function finish(
   pipeline: sharp.Sharp,
   outPath: string,
   quality: number,
+  filter?: ImageFilter,
 ): Promise<sharp.OutputInfo> {
-  return pipeline
-    .flatten({ background: '#ffffff' })
-    .toColourspace('srgb')
-    .jpeg({ quality: Math.min(100, Math.max(50, quality)), chromaSubsampling: '4:4:4', mozjpeg: false })
-    .toFile(outPath);
+  const jpeg = { quality: Math.min(100, Math.max(50, quality)), chromaSubsampling: '4:4:4', mozjpeg: false } as const;
+  const rgb = pipeline.flatten({ background: '#ffffff' }).toColourspace('srgb');
+  const matrix = filter ? IMAGE_FILTER_MATRICES[filter] : undefined;
+  if (!matrix) return rgb.jpeg(jpeg).toFile(outPath);
+  // Colour matrix on the final sRGB pixels — the same values CSS grayscale()/sepia() use
+  const { data, info } = await rgb.raw().toBuffer({ resolveWithObject: true });
+  return sharp(data, { raw: rawInfo(info) }).recomb(matrix).jpeg(jpeg).toFile(outPath);
 }
 
 function round(r: MmRect): number[] {

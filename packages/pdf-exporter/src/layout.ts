@@ -18,6 +18,10 @@ import {
   insideSafeArea,
   imagePrintRect,
   pageBackground,
+  IMAGE_FILTERS,
+  IMAGE_ROTATIONS,
+  type ImageFilter,
+  type ImageRotation,
 } from '@memoryink/core';
 import type { ImagePreparer } from './images.js';
 
@@ -135,6 +139,9 @@ async function layoutSlots(
           zoom: ic.zoom,
           panX: ic.panX,
           panY: ic.panY,
+          rotation: IMAGE_ROTATIONS.includes(ic.rotation as ImageRotation) ? ic.rotation : undefined,
+          flipX: ic.flipX === true,
+          filter: IMAGE_FILTERS.includes(ic.filter as ImageFilter) ? ic.filter : undefined,
         });
 
         const dpi = Math.round(prepared.effectiveDpi);

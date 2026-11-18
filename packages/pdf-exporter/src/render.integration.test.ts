@@ -190,6 +190,16 @@ describe.skipIf(!chromeAvailable || !gsAvailable)('PDF comparison (Ghostscript r
         },
         // own page colour instead of the template's
         { id: 'p2', templateId: 'cmp', background: PAGE_COLOR, content: [] },
+        // image edits: rotation + mirroring, colour filters
+        {
+          id: 'p3',
+          templateId: 'cmp',
+          content: [
+            { slotId: 'hero', type: 'image', imageId: 'quad', filter: 'grayscale' },
+            { slotId: 'zoom', type: 'image', imageId: 'quad', rotation: 90, flipX: true },
+            { slotId: 'contain', type: 'image', imageId: 'quad', filter: 'sepia', rotation: 180 },
+          ],
+        },
       ],
     };
   });
@@ -297,7 +307,7 @@ describe.skipIf(!chromeAvailable || !gsAvailable)('PDF comparison (Ghostscript r
     }
     expect(at(r, 100, 204)).toEqual([255, 255, 255]);
 
-    // spreads: [_ | 1], [2 | _] — page 2 on the left incl. its outer bleed, right half white
+    // spreads: [_ | 1], [2 | 3] — page 2 on the left incl. its outer bleed, page 3 keeps the template colour
     const spreads = await exportToPdf(project, templates, path.join(dir, 'bg-spreads'), {
       target: 'content',
       pageLayout: 'spreads',
@@ -310,7 +320,33 @@ describe.skipIf(!chromeAvailable || !gsAvailable)('PDF comparison (Ghostscript r
     };
     expect(dist(px(-2, 100), hex(PAGE_COLOR))).toBeLessThan(12);
     expect(dist(px(199, 100), hex(PAGE_COLOR))).toBeLessThan(12);
-    expect(px(201, 100)).toEqual([255, 255, 255]);
+    expect(dist(px(201, 120), hex(BG))).toBeLessThan(12);
+  }, 120_000);
+
+  it('rotation, mirroring and colour filters as in the editor', async () => {
+    const res = await exportToPdf(project, templates, path.join(dir, 'edits'), { target: 'content' });
+    const r = await renderPage(res.contentPath!, 3);
+    // CSS grayscale(1) / sepia(1) matrices (Chromium applies them to sRGB values)
+    const apply = (m: number[][], c: Rgb) => m.map((row) => Math.min(255, Math.round(row.reduce((a, k, i) => a + k * c[i]!, 0)))) as Rgb;
+    const gray = (c: Rgb) => apply([[0.2126, 0.7152, 0.0722], [0.2126, 0.7152, 0.0722], [0.2126, 0.7152, 0.0722]], c);
+    const sepia = (c: Rgb) =>
+      apply([[0.393, 0.769, 0.189], [0.349, 0.686, 0.168], [0.272, 0.534, 0.131]], c);
+
+    expect(dist(at(r, 50, 20), gray(QUAD.tl))).toBeLessThan(6);
+    expect(dist(at(r, 150, 60), gray(QUAD.br))).toBeLessThan(6);
+
+    // 90° clockwise, then mirrored = transposed: red top left, blue top right, green bottom left
+    const t: Record<string, Rgb> = { ...QUAD, bg: hex(BG) };
+    expect(classify(at(r, 30, 110), t)).toBe('tl');
+    expect(classify(at(r, 70, 110), t)).toBe('bl');
+    expect(classify(at(r, 30, 150), t)).toBe('tr');
+    expect(classify(at(r, 70, 150), t)).toBe('br');
+    expect(Math.abs(edge(r, t, { y: 110 }, [40, 89], 'tl', 'bl')! - 50)).toBeLessThan(0.3);
+
+    // 180° + sepia in the contain slot: yellow (bottom right) is now top left
+    const sp: Record<string, Rgb> = Object.fromEntries(Object.entries(QUAD).map(([k, c]) => [k, sepia(c)]));
+    expect(dist(at(r, 130, 120), sp.br!)).toBeLessThan(6);
+    expect(dist(at(r, 180, 140), sp.tl!)).toBeLessThan(6);
   }, 120_000);
 
   it('CMYK (PDF/X-3) export keeps positions and roughly the colours', async () => {

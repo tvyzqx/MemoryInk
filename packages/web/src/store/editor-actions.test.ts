@@ -114,3 +114,28 @@ describe('setPageBackground', () => {
     expect(state().project!.pages[1]!.background).toBeUndefined();
   });
 });
+
+describe('setSlotImageEdits', () => {
+  it('sets rotation, mirroring and filter; neutral values remove the fields', () => {
+    state().setSlotImageEdits(0, 'b', { rotation: 90, flipX: true, filter: 'sepia' });
+    expect(slot(0, 'b')).toMatchObject({ imageId: 'i2', rotation: 90, flipX: true, filter: 'sepia', zoom: 1.5 });
+    state().setSlotImageEdits(0, 'b', { rotation: 0, flipX: false, filter: undefined });
+    expect(Object.keys(slot(0, 'b')!).sort()).toEqual(['imageId', 'panX', 'panY', 'slotId', 'type', 'zoom']);
+    state().undo();
+    expect(slot(0, 'b')!.rotation).toBe(90);
+  });
+
+  it('ignores invalid values, text slots and no-ops', () => {
+    const before = state().project;
+    state().setSlotImageEdits(0, 'b', { rotation: 45 as never, filter: 'blur' as never });
+    state().setSlotImageEdits(0, 'text', { rotation: 90 });
+    state().setSlotImageEdits(0, 'a', { flipX: false });
+    expect(state().project).toBe(before);
+  });
+
+  it('edits move with the image when it is dragged to another slot', () => {
+    state().setSlotImageEdits(0, 'a', { rotation: 270, filter: 'grayscale' });
+    state().moveSlotImage({ pageIndex: 0, slotId: 'a' }, { pageIndex: 1, slotId: 'x' });
+    expect(slot(1, 'x')).toMatchObject({ imageId: 'i1', rotation: 270, filter: 'grayscale', zoom: 1 });
+  });
+});

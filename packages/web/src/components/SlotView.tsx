@@ -6,7 +6,7 @@ import {
   DEFAULT_FONT_FAMILY,
   FRONT_COVER_EDGES,
   MM_PER_PT,
-  coverImageTransform,
+  rotatedSize,
   dpiLevel,
   minEffectiveDpiForPreset,
   sizeToMm,
@@ -17,6 +17,7 @@ import {
   type TextSlotContent,
 } from '@memoryink/core';
 import { useAppStore } from '../store';
+import { SlotImage } from './SlotImage';
 
 /** Drag data of an image dragged out of a slot: `{ pageIndex, slotId }` */
 export const SLOT_DRAG_TYPE = 'application/x-memoryink-slot';
@@ -70,8 +71,10 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
   const fit = imageContent?.fit ?? slot.imageFit ?? 'cover';
 
   // Effective print resolution — same computation as the export preflight
-  const imgW = image?.metadata.width ?? 0;
-  const imgH = image?.metadata.height ?? 0;
+  // (a slot rotation of 90°/270° swaps the proportions the slot sees)
+  const shown = rotatedSize(image?.metadata.width ?? 0, image?.metadata.height ?? 0, imageContent?.rotation);
+  const imgW = shown.width;
+  const imgH = shown.height;
   const dpi = useMemo(() => {
     if (slot.type !== 'image' || imgW <= 0 || imgH <= 0) return null;
     const outerEdges =
@@ -223,7 +226,6 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
     setSlotZoomPan(pageIndex, slot.id, 1, 0.5, 0.5);
   }, [pageIndex, slot.id, setSlotZoomPan]);
 
-  const t = coverImageTransform(fit === 'cover' ? zoom : 1, panX, panY);
 
   // An image can be dragged to another slot — except while it is being panned
   const canDrag = slot.type === 'image' && !!image && !(isActive && fit === 'cover' && zoom > 1);
@@ -280,19 +282,16 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
     >
       {/* Image slot */}
       {slot.type === 'image' && image ? (
-        <img
+        <SlotImage
           src={image.metadata.path}
-          alt=""
-          draggable={false}
-          style={{
-            width: '100%',
-            height: '100%',
-            objectFit: fit,
-            transform: t.scale > 1 ? `scale(${t.scale}) translate(${t.translateX}%, ${t.translateY}%)` : undefined,
-            transformOrigin: 'center center',
-            pointerEvents: 'none',
-            userSelect: 'none',
-          }}
+          fit={fit}
+          slotAspect={(slot.width * pageMm.width) / (slot.height * pageMm.height)}
+          zoom={zoom}
+          panX={panX}
+          panY={panY}
+          rotation={imageContent?.rotation}
+          flipX={imageContent?.flipX}
+          filter={imageContent?.filter}
         />
       ) : slot.type === 'image' ? (
         <span

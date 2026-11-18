@@ -206,4 +206,12 @@ describe('parsePageContent', () => {
     expect(parsePageContent([{ slotId: '', type: 'text', text: '' }])).toBeNull();
     expect(parsePageContent(new Array(201).fill({ slotId: 'a', type: 'text', text: '' }))).toBeNull();
   });
+  it('checks the optional image edits', () => {
+    const img = (extra: Record<string, unknown>) => [{ slotId: 'a', type: 'image', imageId: 'i', ...extra }];
+    expect(parsePageContent(img({ rotation: 90, flipX: true, filter: 'sepia' }))).toHaveLength(1);
+    expect(parsePageContent(img({ rotation: 0, flipX: false, filter: 'grayscale' }))).toHaveLength(1);
+    expect(parsePageContent(img({ rotation: 45 }))).toBeNull();
+    expect(parsePageContent(img({ flipX: 'yes' }))).toBeNull();
+    expect(parsePageContent(img({ filter: 'blur(5px)' }))).toBeNull();
+  });
 });
