@@ -102,7 +102,7 @@
 
 ### 4.1 Benutzerkonten
 - [ ] Registrierung/Login
-- [ ] Projekt-Speicherung in Cloud
+- [ ] Projekt-Speicherung in Cloud (Konzept: [docs/cloud-sync.md](./docs/cloud-sync.md), offene Entscheidungen dort in Abschnitt 11)
 - [ ] Projekt-Sharing
 
 ### 4.2 Mobile App

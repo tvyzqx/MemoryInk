@@ -308,7 +308,7 @@ MemoryInk liefert vorkonfigurierte Presets für gängige Druckereien. Seitenzahl
 
 ## Roadmap
 
-Siehe [ROADMAP.md](./ROADMAP.md) für den detaillierten Entwicklungsplan.
+Siehe [ROADMAP.md](./ROADMAP.md) für den detaillierten Entwicklungsplan. Konzept für die optionale Cloud-Synchronisation: [docs/cloud-sync.md](./docs/cloud-sync.md).
 
 ## Contributing
 
