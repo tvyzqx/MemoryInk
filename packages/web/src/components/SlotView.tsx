@@ -5,9 +5,9 @@ import {
   COVER_PAGE_INDEX,
   DEFAULT_FONT_FAMILY,
   FRONT_COVER_EDGES,
-  MIN_RECOMMENDED_DPI,
   MM_PER_PT,
   dpiLevel,
+  minEffectiveDpiForPreset,
   sizeToMm,
   slotEffectiveDpi,
   type SlotDefinition,
@@ -74,7 +74,9 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
       }),
     );
   }, [slot, imgW, imgH, pageIndex, pageMm.width, pageMm.height, bleed, imageContent?.fit, zoom, panX, panY]);
-  const quality = dpi === null ? null : dpiLevel(dpi);
+  // Warning threshold: the chosen print service preset, otherwise 200 dpi
+  const minDpi = useAppStore((s) => minEffectiveDpiForPreset(s.exportSettings.printServiceId));
+  const quality = dpi === null ? null : dpiLevel(dpi, minDpi);
 
   // Resolve text style: template defaults merged with content overrides
   const textStyle = {
@@ -319,7 +321,7 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
           title={
             quality === 'ok'
               ? `Effektive Auflösung: ${dpi} dpi`
-              : `Nur ${dpi} dpi (empfohlen: mindestens ${MIN_RECOMMENDED_DPI} dpi) – das Bild kann unscharf gedruckt werden. Weniger zoomen oder ein größeres Bild verwenden.`
+              : `Nur ${dpi} dpi (empfohlen: mindestens ${minDpi} dpi) – das Bild kann unscharf gedruckt werden. Weniger zoomen oder ein größeres Bild verwenden.`
           }
         >
           {quality !== 'ok' && <span aria-hidden="true">⚠ </span>}

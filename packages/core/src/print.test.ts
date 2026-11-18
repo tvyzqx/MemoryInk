@@ -9,6 +9,9 @@ import {
   effectiveDpi,
   pixelsFor,
   CROP_MARK_SLUG_MM,
+  MIN_RECOMMENDED_DPI,
+  dpiLevel,
+  minEffectiveDpiForPreset,
 } from './index.js';
 
 describe('computePageGeometry', () => {
@@ -257,5 +260,24 @@ describe('safety margin', () => {
     expect(slotInsideSafeArea({ x: 10, y: 90, width: 50, height: 8 }, 200, 200)).toBe(false);
     expect(slotInsideSafeArea({ x: 2, y: 10, width: 50, height: 10 }, 200, 200, 3)).toBe(true);
     expect(insideSafeArea({ x: 15, y: 15, width: 10, height: 10 }, { x: 10, y: 10, width: 100, height: 100 })).toBe(true);
+  });
+});
+
+describe('minEffectiveDpiForPreset', () => {
+  it('uses the preset threshold when a print service is chosen', () => {
+    expect(minEffectiveDpiForPreset('druckerei-professional')).toBe(250);
+    expect(minEffectiveDpiForPreset('pixum')).toBe(200);
+  });
+
+  it('falls back to MIN_RECOMMENDED_DPI without (known) preset', () => {
+    expect(minEffectiveDpiForPreset()).toBe(MIN_RECOMMENDED_DPI);
+    expect(minEffectiveDpiForPreset(null)).toBe(MIN_RECOMMENDED_DPI);
+    expect(minEffectiveDpiForPreset('')).toBe(MIN_RECOMMENDED_DPI);
+    expect(minEffectiveDpiForPreset('unknown')).toBe(MIN_RECOMMENDED_DPI);
+  });
+
+  it('feeds dpiLevel: 220 dpi is fine without preset but a warning for the professional preset', () => {
+    expect(dpiLevel(220, minEffectiveDpiForPreset())).toBe('ok');
+    expect(dpiLevel(220, minEffectiveDpiForPreset('druckerei-professional'))).toBe('warning');
   });
 });

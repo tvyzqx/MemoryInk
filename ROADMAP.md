@@ -31,7 +31,7 @@
 - [x] Doppelseiten-Ansicht im Editor (Seite 1 rechts, dann 2|3 …; Umschlag als Rückseite | Rücken | Vorderseite), Taste D
 - [x] Text-Toolbar: vertikale Ausrichtung, Zeilenabstand
 - [x] Hilfslinien für Beschnitt und Sicherheitsabstand (5 mm), Taste G
-- [x] Bildqualitäts-Warnung (effektive DPI) schon im Editor anzeigen (live, gleiche Berechnung wie der Export)
+- [x] Bildqualitäts-Warnung (effektive DPI) schon im Editor anzeigen (live, gleiche Berechnung wie der Export; Schwelle aus dem gewählten Druckerei-Preset)
 - [x] Bild-Zoom und Pan innerhalb Slots
 - [x] Text-Bearbeitung inline
 - [x] Undo/Redo Funktionalität

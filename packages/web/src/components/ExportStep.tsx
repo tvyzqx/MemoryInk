@@ -194,8 +194,8 @@ export function ExportStep() {
             ))}
           </select>
           <p style={hintStyle}>
-            Die Druckerei legt Format, Farbraum und Prüfregeln (Seitenzahl, Auflösung) fest. Maßgeblich sind immer die
-            aktuellen Vorgaben der Druckerei.
+            Die Druckerei legt Format, Farbraum und Prüfregeln (Seitenzahl, Auflösung) fest. Die Mindestauflösung gilt auch
+            für die dpi-Warnung im Editor. Maßgeblich sind immer die aktuellen Vorgaben der Druckerei.
           </p>
         </div>
 

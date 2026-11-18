@@ -68,4 +68,33 @@ test.describe('Bildauflösung im Editor', () => {
     await expect(badge).toHaveAttribute('data-level', 'warning');
     await expect(badge).toBeVisible();
   });
+  test('übernimmt die Warnschwelle aus dem gewählten Druckerei-Preset', async ({ page }) => {
+    const file = path.join(tmpDir, 'mittel.png');
+    fs.writeFileSync(file, await createTestPng(2000, 2000)); // ≈ 235 dpi on a 210 mm page
+    await importImages(page, [file]);
+    await page.getByRole('button', { name: /Layout generieren/i }).click();
+    await expect(page.getByTitle(/Rückgängig/i)).toBeVisible({ timeout: 5000 });
+
+    // without preset: 200 dpi threshold → ok
+    let badge = await firstBadge(page);
+    const dpi = Number(await badge.getAttribute('data-dpi'));
+    expect(dpi).toBeGreaterThanOrEqual(200);
+    expect(dpi).toBeLessThan(250);
+    await expect(badge).toHaveAttribute('data-level', 'ok');
+
+    // "Professionelle Druckerei" requires 250 dpi
+    await page.getByRole('button', { name: 'Exportieren →' }).click();
+    await page.locator('#export-preset').selectOption('druckerei-professional');
+    await page.getByRole('button', { name: /Zurück/ }).click();
+    badge = await firstBadge(page);
+    await expect(badge).toHaveAttribute('data-level', 'warning');
+    await expect(badge).toHaveAttribute('title', /mindestens 250 dpi/);
+
+    // back to own settings → 200 dpi again
+    await page.getByRole('button', { name: 'Exportieren →' }).click();
+    await page.locator('#export-preset').selectOption('');
+    await page.getByRole('button', { name: /Zurück/ }).click();
+    badge = await firstBadge(page);
+    await expect(badge).toHaveAttribute('data-level', 'ok');
+  });
 });

@@ -12,7 +12,7 @@
 // All values in millimetres, origin top-left of the media box.
 
 import type { SlotDefinition, Size, PaperStock, ImageFit } from './index.js';
-import { convertUnit, calculateSpine } from './index.js';
+import { convertUnit, calculateSpine, PRINT_SERVICE_PRESETS } from './index.js';
 
 export interface MmRect {
   x: number;
@@ -274,6 +274,17 @@ export function effectiveDpi(pixels: number, mm: number): number {
 export const MIN_RECOMMENDED_DPI = 200;
 /** Below this effective resolution the preflight reports an error */
 export const CRITICAL_DPI = 100;
+
+/**
+ * Warning threshold for the effective resolution in the editor: the
+ * `minEffectiveDpi` of the chosen print service preset (the export preflight
+ * uses the same value), otherwise MIN_RECOMMENDED_DPI.
+ */
+export function minEffectiveDpiForPreset(printServiceId?: string | null): number {
+  if (!printServiceId) return MIN_RECOMMENDED_DPI;
+  const preset = PRINT_SERVICE_PRESETS.find((p) => p.id === printServiceId);
+  return preset?.minEffectiveDpi ?? MIN_RECOMMENDED_DPI;
+}
 
 export type DpiLevel = 'ok' | 'warning' | 'critical';
 
