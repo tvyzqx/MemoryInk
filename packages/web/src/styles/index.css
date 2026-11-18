@@ -748,3 +748,79 @@ body {
   gap: 2px;
   color: var(--color-text);
 }
+
+/* ============================================
+   Spread view (two facing pages)
+   ============================================ */
+
+.page-spread {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  box-shadow: var(--shadow-lg);
+}
+
+.page-spread > .page-preview,
+.page-spread > .page-spread-empty {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: none;
+  box-shadow: none;
+}
+
+.page-spread-empty {
+  background: var(--color-background);
+  border: 1px dashed var(--color-border);
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.page-spread-add-back {
+  cursor: pointer;
+}
+
+.page-spread-add-back:hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+/* the fold between two content pages */
+.page-spread-gutter {
+  flex: 0 0 0;
+  position: relative;
+  z-index: 6;
+  pointer-events: none;
+}
+
+.page-spread-gutter::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -12px;
+  width: 24px;
+  background: linear-gradient(to right, transparent, rgba(0, 0, 0, 0.12) 50%, transparent);
+}
+
+.page-spread-spine {
+  flex: 0 0 14px;
+  background: #e2e8f0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.page-spread-spine span {
+  writing-mode: vertical-rl;
+  font-size: 0.5625rem;
+  color: var(--color-text-muted);
+  letter-spacing: 0.05em;
+}
+
+/* the page that receives toolbar and keyboard actions */
+.page-preview-selected {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  z-index: 1;
+}

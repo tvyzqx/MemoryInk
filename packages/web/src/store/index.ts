@@ -165,6 +165,9 @@ export interface AppState {
   /** Show safety margin and bleed guides */
   showGuides: boolean;
   setShowGuides: (show: boolean) => void;
+  /** Show left and right page side by side */
+  showSpreads: boolean;
+  setShowSpreads: (show: boolean) => void;
 
   // Undo/Redo
   undo: () => void;
@@ -561,6 +564,11 @@ export const useAppStore = create<AppState>()(
     setShowGuides: (show) => {
       writeViewOption('showGuides', show);
       set({ showGuides: show });
+    },
+    showSpreads: readViewOption('showSpreads', false),
+    setShowSpreads: (show) => {
+      writeViewOption('showSpreads', show);
+      set({ showSpreads: show });
     },
 
     setSlotZoomPan: (pageIndex, slotId, zoom, panX, panY) =>

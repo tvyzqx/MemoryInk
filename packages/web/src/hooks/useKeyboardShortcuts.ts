@@ -53,6 +53,13 @@ export function useKeyboardShortcuts() {
         return;
       }
 
+      // D: toggle spread view (left and right page side by side)
+      if (!mod && !e.altKey && (e.key === 'd' || e.key === 'D') && state.step === 'edit') {
+        e.preventDefault();
+        state.setShowSpreads(!state.showSpreads);
+        return;
+      }
+
       // Delete/Backspace: Remove content from active slot
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (state.activeSlotId && state.step === 'edit' && state.project) {

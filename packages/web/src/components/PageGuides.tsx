@@ -6,6 +6,8 @@ interface PageGuidesProps {
   widthMm: number;
   heightMm: number;
   bleed: number;
+  /** Spread view: edge at the fold — the bleed is not drawn over the facing page */
+  innerSide?: 'left' | 'right';
 }
 
 const pct = (mm: number, total: number) => `${(mm / total) * 100}%`;
@@ -15,10 +17,10 @@ const pct = (mm: number, total: number) => `${(mm / total) * 100}%`;
  * the bleed outside the trim edge and the safety margin inside it.
  * On the cover the spine side has no bleed — it continues into the spine.
  */
-export function PageGuides({ pageIndex, widthMm, heightMm, bleed }: PageGuidesProps) {
+export function PageGuides({ pageIndex, widthMm, heightMm, bleed, innerSide }: PageGuidesProps) {
   const spineSide =
     pageIndex === COVER_PAGE_INDEX ? 'left' : pageIndex === BACK_COVER_PAGE_INDEX ? 'right' : null;
-  const b = (side: 'left' | 'right' | 'top' | 'bottom') => (side === spineSide ? 0 : bleed);
+  const b = (side: 'left' | 'right' | 'top' | 'bottom') => (side === spineSide || side === innerSide ? 0 : bleed);
 
   return (
     <div className="page-guides" data-testid="page-guides" aria-hidden="true">

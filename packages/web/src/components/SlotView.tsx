@@ -26,15 +26,19 @@ interface SlotViewProps {
   onDragOver: (e: React.DragEvent) => void;
   /** Slot crosses the safety margin (highlighted while guides are shown) */
   unsafe?: boolean;
+  /** False for the facing page in the spread view: slots there are never active */
+  pageSelected?: boolean;
+  /** Make this slot's page the selected page (spread view) */
+  onSelectPage?: () => void;
 }
 
-export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, unsafe }: SlotViewProps) {
+export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, unsafe, pageSelected = true, onSelectPage }: SlotViewProps) {
   const { activeSlotId, setActiveSlotId, setSlotZoomPan, setSlotText } = useAppStore();
   const pageSize = useAppStore((s) => s.project?.size);
   const bleed = useAppStore((s) => s.project?.bleed ?? 0);
   const pageMm = pageSize ? sizeToMm(pageSize) : { width: 210, height: 297 };
   const pageWidthMm = pageMm.width;
-  const isActive = activeSlotId === slot.id;
+  const isActive = pageSelected && activeSlotId === slot.id;
   const containerRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
   const [isPanning, setIsPanning] = useState(false);
@@ -106,16 +110,18 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
 
   const handleClick = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
+    onSelectPage?.();
     if (slot.type === 'image' && image) {
       setActiveSlotId(slot.id);
     } else if (slot.type === 'text') {
       setActiveSlotId(slot.id);
     }
-  }, [slot.id, slot.type, image, setActiveSlotId]);
+  }, [slot.id, slot.type, image, setActiveSlotId, onSelectPage]);
 
   const handleDoubleClick = useCallback((e: React.MouseEvent) => {
     if (slot.type !== 'text') return;
     e.stopPropagation();
+    onSelectPage?.();
     setActiveSlotId(slot.id);
     setIsEditing(true);
     // Focus the contentEditable after it renders
@@ -130,7 +136,7 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
         selection?.addRange(range);
       }
     });
-  }, [slot.type, slot.id, setActiveSlotId]);
+  }, [slot.type, slot.id, setActiveSlotId, onSelectPage]);
 
   const handleTextBlur = useCallback(() => {
     if (!isEditing || !textRef.current) return;

@@ -53,3 +53,48 @@ export function selectionLabel(selection: number, contentPageCount: number): str
 export function allPages(project: BookProject): Page[] {
   return [project.cover, ...(project.backCover ? [project.backCover] : []), ...project.pages];
 }
+
+// ============================================
+// Spreads (two facing pages)
+// ============================================
+
+export interface Spread {
+  /** 'cover' = back cover | spine | front cover; 'pages' = facing content pages */
+  kind: 'cover' | 'pages';
+  /** Selection value of the left / right page, null if that side is empty */
+  left: number | null;
+  right: number | null;
+}
+
+/**
+ * The spread a selection belongs to, as the bound book shows it.
+ *
+ * Content page 1 is a right-hand page facing the inside of the cover, then
+ * 2|3, 4|5, … — an even last page stands alone on the left.
+ * Cover and back cover form the outside of the cover: back (left) | front (right).
+ */
+export function spreadFor(selection: number, contentPageCount: number): Spread {
+  if (selection <= 0) return { kind: 'cover', left: -1, right: 0 };
+  const n = contentPageCount;
+  const s = Math.min(Math.max(1, selection), Math.max(1, n));
+  if (s % 2 === 1) {
+    return { kind: 'pages', left: s > 1 ? s - 1 : null, right: s <= n ? s : null };
+  }
+  return { kind: 'pages', left: s, right: s + 1 <= n ? s + 1 : null };
+}
+
+/** All spreads of the book in reading order (cover first) */
+export function allSpreads(contentPageCount: number): Spread[] {
+  const spreads: Spread[] = [spreadFor(0, contentPageCount)];
+  for (let s = 1; s <= contentPageCount; s += s === 1 ? 1 : 2) {
+    spreads.push(spreadFor(s, contentPageCount));
+  }
+  return spreads;
+}
+
+/** Side of a content page in the bound book */
+export function pageSide(selection: number): 'left' | 'right' {
+  if (selection === 0) return 'right';
+  if (selection < 0) return 'left';
+  return selection % 2 === 1 ? 'right' : 'left';
+}

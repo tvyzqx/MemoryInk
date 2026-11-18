@@ -230,3 +230,29 @@ describe('page addressing', () => {
     expect(selectionOrder(project)).toEqual([0, -1, 1, 2]);
   });
 });
+
+describe('spreads', () => {
+  it('pairs pages like a bound book', async () => {
+    const { spreadFor } = await import('./pages.js');
+    expect(spreadFor(0, 6)).toEqual({ kind: 'cover', left: -1, right: 0 });
+    expect(spreadFor(-1, 6)).toEqual({ kind: 'cover', left: -1, right: 0 });
+    expect(spreadFor(1, 6)).toEqual({ kind: 'pages', left: null, right: 1 });
+    expect(spreadFor(2, 6)).toEqual({ kind: 'pages', left: 2, right: 3 });
+    expect(spreadFor(3, 6)).toEqual({ kind: 'pages', left: 2, right: 3 });
+    expect(spreadFor(6, 6)).toEqual({ kind: 'pages', left: 6, right: null });
+    expect(spreadFor(5, 5)).toEqual({ kind: 'pages', left: 4, right: 5 });
+    // out of range selections are clamped
+    expect(spreadFor(9, 3)).toEqual({ kind: 'pages', left: 2, right: 3 });
+    expect(spreadFor(1, 0)).toEqual({ kind: 'pages', left: null, right: null });
+  });
+
+  it('lists all spreads in reading order', async () => {
+    const { allSpreads, pageSide } = await import('./pages.js');
+    expect(allSpreads(4).map((s) => [s.left, s.right])).toEqual([[-1, 0], [null, 1], [2, 3], [4, null]]);
+    expect(allSpreads(0)).toHaveLength(1);
+    expect(pageSide(1)).toBe('right');
+    expect(pageSide(2)).toBe('left');
+    expect(pageSide(0)).toBe('right');
+    expect(pageSide(-1)).toBe('left');
+  });
+});

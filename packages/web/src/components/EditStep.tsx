@@ -1,21 +1,20 @@
 import { useAppStore } from '../store';
-import { SlotView } from './SlotView';
 import { TextToolbar } from './TextToolbar';
-import { PageGuides } from './PageGuides';
+import { PageCanvas } from './PageCanvas';
 import {
   getPageAt,
-  sizeToMm,
-  slotInsideSafeArea,
   selectionLabel,
   selectionToPageIndex,
-  type ImageSlotContent,
+  spreadFor,
   type TextSlotContent,
 } from '@memoryink/core';
 
 export function EditStep() {
-  const { project, pageTemplates, selectedPageIndex, setSlotImage, setActiveSlotId, activeSlotId, undo, redo, canUndo, canRedo } = useAppStore();
+  const { project, pageTemplates, selectedPageIndex, setSelectedPageIndex, ensureBackCover, activeSlotId, undo, redo, canUndo, canRedo } = useAppStore();
   const showGuides = useAppStore((s) => s.showGuides);
   const setShowGuides = useAppStore((s) => s.setShowGuides);
+  const showSpreads = useAppStore((s) => s.showSpreads);
+  const setShowSpreads = useAppStore((s) => s.setShowSpreads);
 
   if (!project) return null;
 
@@ -25,30 +24,37 @@ export function EditStep() {
 
   if (!currentPage || !template) return null;
 
-  const handleDrop = (slotId: string) => (e: React.DragEvent) => {
-    e.preventDefault();
-    const imageId = e.dataTransfer.getData('imageId');
-    if (imageId) setSlotImage(pageIndex, slotId, imageId);
-  };
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-  };
-
-  // Find images for slots
-  const getSlotImage = (slotId: string) => {
-    const content = currentPage.content.find((c) => c.slotId === slotId);
-    if (content?.type !== 'image') return null;
-    return project.images.find((img) => img.id === (content as ImageSlotContent).imageId) ?? null;
-  };
-
   // Check if active slot is a text slot
   const activeSlot = activeSlotId ? template.slots.find((s) => s.id === activeSlotId) : null;
   const activeTextContent = activeSlotId
     ? currentPage.content.find((c) => c.slotId === activeSlotId && c.type === 'text') as TextSlotContent | undefined
     : undefined;
   const isTextSlotActive = activeSlot?.type === 'text';
-  const pageMm = sizeToMm(project.size);
+
+  const spread = showSpreads ? spreadFor(selectedPageIndex, project.pages.length) : null;
+  const portrait = project.size.height > project.size.width;
+
+  /** One side of the spread: a page, the "design back cover" button or an empty placeholder */
+  const renderSide = (selection: number | null, side: 'left' | 'right') => {
+    if (selection === null) {
+      return <div className="page-spread-empty" data-testid={`spread-empty-${side}`} style={{ aspectRatio: `${project.size.width} / ${project.size.height}` }} />;
+    }
+    if (selection < 0 && !project.backCover) {
+      return (
+        <button
+          className="page-spread-empty page-spread-add-back"
+          style={{ aspectRatio: `${project.size.width} / ${project.size.height}` }}
+          onClick={() => {
+            ensureBackCover();
+            setSelectedPageIndex(-1);
+          }}
+        >
+          + Rückseite gestalten
+        </button>
+      );
+    }
+    return <PageCanvas selection={selection} selected={selection === selectedPageIndex} inSpread side={side} />;
+  };
 
   return (
     <>
@@ -79,6 +85,14 @@ export function EditStep() {
           <span style={{ fontWeight: 500 }}>{template.name}</span>
         </div>
         <button
+          className={`btn btn-secondary editor-view-toggle${showSpreads ? ' active' : ''}`}
+          onClick={() => setShowSpreads(!showSpreads)}
+          aria-pressed={showSpreads}
+          title="Linke und rechte Seite nebeneinander anzeigen (D)"
+        >
+          Doppelseite
+        </button>
+        <button
           className={`btn btn-secondary editor-view-toggle${showGuides ? ' active' : ''}`}
           onClick={() => setShowGuides(!showGuides)}
           aria-pressed={showGuides}
@@ -101,48 +115,28 @@ export function EditStep() {
         )}
       </div>
 
-      <div
-        className="page-preview"
-        data-testid="page-preview"
-        style={{
-          position: 'relative',
-          background: template.background ?? 'white',
-          // true page proportions; container queries scale text to print size
-          aspectRatio: `${project.size.width} / ${project.size.height}`,
-          containerType: 'inline-size',
-          maxWidth: project.size.height > project.size.width
-            ? `calc(600px * ${project.size.width / project.size.height})`
-            : undefined,
-        }}
-        onClick={() => setActiveSlotId(null)}
-      >
-        {template.slots.map((slot) => {
-          const image = slot.type === 'image' ? getSlotImage(slot.id) : null;
-          const content = currentPage.content.find((c) => c.slotId === slot.id);
-
-          return (
-            <SlotView
-              key={slot.id}
-              slot={slot}
-              image={image}
-              content={content}
-              pageIndex={pageIndex}
-              onDrop={handleDrop(slot.id)}
-              onDragOver={handleDragOver}
-              unsafe={
-                showGuides &&
-                slot.type === 'text' &&
-                content?.type === 'text' &&
-                !!(content as TextSlotContent).text.trim() &&
-                !slotInsideSafeArea(slot, pageMm.width, pageMm.height)
-              }
-            />
-          );
-        })}
-        {showGuides && (
-          <PageGuides pageIndex={pageIndex} widthMm={pageMm.width} heightMm={pageMm.height} bleed={project.bleed} />
-        )}
-      </div>
+      {spread ? (
+        <div
+          className={`page-spread page-spread-${spread.kind}`}
+          data-testid="page-spread"
+          style={{
+            // two pages side by side; portrait books get a narrower spread
+            maxWidth: portrait ? `calc(1000px * ${project.size.width / project.size.height})` : '1000px',
+          }}
+        >
+          {renderSide(spread.left, 'left')}
+          {spread.kind === 'cover' ? (
+            <div className="page-spread-spine" title="Buchrücken">
+              <span>Rücken</span>
+            </div>
+          ) : (
+            <div className="page-spread-gutter" aria-hidden="true" />
+          )}
+          {renderSide(spread.right, 'right')}
+        </div>
+      ) : (
+        <PageCanvas selection={selectedPageIndex} selected />
+      )}
 
       <div
         style={{
