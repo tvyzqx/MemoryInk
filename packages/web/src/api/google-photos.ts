@@ -1,6 +1,6 @@
 // Google Photos Picker API client — uses backend at /api/google-photos/*
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+import { API_BASE, apiFetch } from './client.js';
 
 export interface PickerSession {
   id: string;
@@ -25,7 +25,7 @@ export interface PickedMediaItem {
 
 export async function isGooglePhotosConfigured(): Promise<boolean> {
   try {
-    const response = await fetch(`${API_BASE}/api/google-photos/configured`);
+    const response = await apiFetch(`/api/google-photos/configured`);
     const data = await response.json();
     return data.configured;
   } catch {
@@ -34,23 +34,23 @@ export async function isGooglePhotosConfigured(): Promise<boolean> {
 }
 
 export async function getAuthStatus(): Promise<{ authenticated: boolean; configured: boolean }> {
-  const response = await fetch(`${API_BASE}/api/google-photos/status`);
+  const response = await apiFetch(`/api/google-photos/status`);
   return response.json();
 }
 
 export async function getAuthUrl(): Promise<string> {
-  const response = await fetch(`${API_BASE}/api/google-photos/auth-url`);
+  const response = await apiFetch(`/api/google-photos/auth-url`);
   if (!response.ok) throw new Error('Failed to get auth URL');
   const data = await response.json();
   return data.url;
 }
 
 export async function disconnect(): Promise<void> {
-  await fetch(`${API_BASE}/api/google-photos/disconnect`, { method: 'POST' });
+  await apiFetch(`/api/google-photos/disconnect`, { method: 'POST' });
 }
 
 export async function createPickerSession(): Promise<PickerSession> {
-  const response = await fetch(`${API_BASE}/api/google-photos/sessions`, {
+  const response = await apiFetch(`/api/google-photos/sessions`, {
     method: 'POST',
   });
   if (!response.ok) throw new Error('Failed to create picker session');
@@ -58,7 +58,7 @@ export async function createPickerSession(): Promise<PickerSession> {
 }
 
 export async function pollSession(sessionId: string): Promise<PickerSession> {
-  const response = await fetch(`${API_BASE}/api/google-photos/sessions/${sessionId}`);
+  const response = await apiFetch(`/api/google-photos/sessions/${sessionId}`);
   if (!response.ok) throw new Error('Failed to poll session');
   return response.json();
 }
@@ -71,8 +71,7 @@ export async function getMediaItems(sessionId: string): Promise<PickedMediaItem[
     const params = new URLSearchParams();
     if (pageToken) params.set('pageToken', pageToken);
 
-    const response = await fetch(
-      `${API_BASE}/api/google-photos/sessions/${sessionId}/media-items?${params}`
+    const response = await apiFetch(`/api/google-photos/sessions/${sessionId}/media-items?${params}`
     );
     if (!response.ok) throw new Error('Failed to get media items');
 

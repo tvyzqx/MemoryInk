@@ -19,6 +19,8 @@ import {
   type ExportProgress,
   type ExportResult,
 } from '../api/export';
+import { AuthRequiredError, getSession, logout, type AuthMode, type SessionInfo } from '../api/client';
+import { LoginDialog } from './LoginDialog';
 
 const selectStyle = {
   width: '100%',
@@ -134,6 +136,21 @@ export function ExportStep() {
       cancelled = true;
     };
   }, []);
+
+  // Login (MEMORYINK_AUTH=token|proxy on the export server)
+  const [session, setSession] = useState<SessionInfo | null>(null);
+  const [loginMode, setLoginMode] = useState<AuthMode | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    getSession().then((s) => {
+      if (!cancelled) setSession(s);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const needsLogin = session !== null && session.authMode !== 'none' && !session.authenticated;
+
   const paperStock = exportSettings.paperStock ?? '115gsm';
   const coverType = exportSettings.coverType ?? 'softcover';
 
@@ -157,7 +174,15 @@ export function ExportStep() {
 
   const pageIssues = preset ? checkPageCount(project.pages.length, preset) : [];
 
-  const handleExport = async () => {
+  const handleExport = () => {
+    if (needsLogin) {
+      setLoginMode(session.authMode);
+      return;
+    }
+    void runExport();
+  };
+
+  const runExport = async () => {
     setIsExporting(true);
     setResult(null);
     setError(null);
@@ -166,6 +191,12 @@ export function ExportStep() {
       const res = await exportProject(project, exportSettings, pageTemplates, setProgress);
       setResult(res);
     } catch (err) {
+      if (err instanceof AuthRequiredError) {
+        // Session expired or revoked meanwhile
+        setSession((s) => (s ? { ...s, authMode: err.authMode, authenticated: false } : s));
+        setLoginMode(err.authMode);
+        return;
+      }
       setError(err instanceof Error ? err.message : String(err));
       if (err instanceof ExportError && err.report) setErrorIssues(err.report.issues);
     } finally {
@@ -482,15 +513,55 @@ export function ExportStep() {
           </div>
         )}
 
+        {session && session.authMode !== 'none' && (
+          <div data-testid="export-login-status" style={{ ...hintStyle, marginBottom: 'var(--spacing-sm)' }}>
+            {session.authenticated ? (
+              <>
+                Angemeldet als <strong>{session.user?.name}</strong>
+                {session.authMode === 'token' && (
+                  <>
+                    {' · '}
+                    <button
+                      type="button"
+                      className="btn-link"
+                      style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', textDecoration: 'underline', cursor: 'pointer' }}
+                      onClick={async () => {
+                        await logout();
+                        setSession({ authMode: session.authMode, authenticated: false });
+                      }}
+                    >
+                      Abmelden
+                    </button>
+                  </>
+                )}
+              </>
+            ) : (
+              'Der Export-Server verlangt eine Anmeldung.'
+            )}
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: 'var(--spacing-md)' }}>
           <button className="btn btn-secondary" onClick={() => setStep('edit')} disabled={isExporting}>
             ← Zurück
           </button>
           <button className="btn btn-primary" onClick={handleExport} disabled={isExporting} style={{ flex: 1 }}>
-            {isExporting ? progressLabel(progress) : 'PDF exportieren'}
+            {isExporting ? progressLabel(progress) : needsLogin ? 'Anmelden und exportieren' : 'PDF exportieren'}
           </button>
         </div>
       </div>
+
+      {loginMode && (
+        <LoginDialog
+          authMode={loginMode}
+          onCancel={() => setLoginMode(null)}
+          onLoggedIn={(s) => {
+            setSession(s);
+            setLoginMode(null);
+            void runExport(); // continue with the export the user asked for
+          }}
+        />
+      )}
     </>
   );
 }

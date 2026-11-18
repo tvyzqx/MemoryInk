@@ -4,8 +4,7 @@
 const STORAGE_KEY_URL = 'memoryink_immich_url';
 const STORAGE_KEY_KEY = 'memoryink_immich_key';
 
-// Backend API base URL
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+import { API_BASE, apiFetch } from './client.js';
 
 export interface ImmichConfig {
   url: string;
@@ -67,7 +66,7 @@ export interface ImmichAsset {
 }
 
 export async function fetchAlbums(): Promise<ImmichAlbum[]> {
-  const response = await fetch(`${API_BASE}/api/immich/albums`, {
+  const response = await apiFetch(`/api/immich/albums`, {
     headers: getHeaders(),
   });
   if (!response.ok) throw new Error(`Failed to fetch albums: ${response.status}`);
@@ -75,7 +74,7 @@ export async function fetchAlbums(): Promise<ImmichAlbum[]> {
 }
 
 export async function fetchAlbum(id: string): Promise<ImmichAlbum> {
-  const response = await fetch(`${API_BASE}/api/immich/albums/${id}`, {
+  const response = await apiFetch(`/api/immich/albums/${id}`, {
     headers: getHeaders(),
   });
   if (!response.ok) throw new Error(`Failed to fetch album: ${response.status}`);
@@ -96,8 +95,7 @@ export function getAssetOriginalUrl(assetId: string): string {
 
 // For <img> tags we need to fetch as blob since we can't add headers to src
 export async function fetchThumbnailBlob(assetId: string): Promise<string> {
-  const response = await fetch(
-    `${API_BASE}/api/immich/assets/${assetId}/thumbnail?size=preview`,
+  const response = await apiFetch(`/api/immich/assets/${assetId}/thumbnail?size=preview`,
     { headers: getHeaders() }
   );
   if (!response.ok) throw new Error('Failed to fetch thumbnail');
@@ -106,8 +104,7 @@ export async function fetchThumbnailBlob(assetId: string): Promise<string> {
 }
 
 export async function fetchThumbnailBlobSmall(assetId: string): Promise<string> {
-  const response = await fetch(
-    `${API_BASE}/api/immich/assets/${assetId}/thumbnail?size=thumbnail`,
+  const response = await apiFetch(`/api/immich/assets/${assetId}/thumbnail?size=thumbnail`,
     { headers: getHeaders() }
   );
   if (!response.ok) throw new Error('Failed to fetch thumbnail');

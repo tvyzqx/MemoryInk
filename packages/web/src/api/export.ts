@@ -7,8 +7,7 @@
 
 import { allPages, type BookProject, type ExportReport, type ExportSettings, type Page, type PageTemplate } from '@memoryink/core';
 import { getProjectImageBlobs } from '../store/local-db.js';
-
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+import { API_BASE, apiFetch, AuthRequiredError, isApiUrl, type AuthMode } from './client.js';
 
 export interface ExportResult {
   success: boolean;
@@ -100,7 +99,7 @@ export async function exportProject(
     const url = image.metadata.path;
     if (!url || !/^(https?:|blob:|data:)/.test(url)) continue;
     try {
-      const res = await fetch(url, { credentials: 'include' });
+      const res = isApiUrl(url) ? await apiFetch(url) : await fetch(url, { credentials: 'include' });
       if (res.ok) {
         formData.append('images', await res.blob(), `${image.id}__${safeName(image.metadata.filename)}`);
         attached.add(image.id);
@@ -112,7 +111,7 @@ export async function exportProject(
   }
 
   onProgress?.({ phase: 'upload' });
-  const request = fetch(`${API_BASE}/export`, { method: 'POST', body: formData });
+  const request = apiFetch('/export', { method: 'POST', body: formData });
   onProgress?.({ phase: 'render' });
 
   let response: Response;
@@ -125,6 +124,9 @@ export async function exportProject(
   }
 
   const body = await response.json().catch(() => ({}));
+  if (response.status === 401) {
+    throw new AuthRequiredError((body.authMode as AuthMode | undefined) ?? 'token');
+  }
   if (!response.ok) {
     throw new ExportError(body.message || `Export fehlgeschlagen (HTTP ${response.status})`, body.report);
   }
@@ -147,7 +149,7 @@ export interface ExportCapabilities {
 /** Ask the export server what it can produce; null if it is unreachable */
 export async function fetchExportCapabilities(): Promise<ExportCapabilities | null> {
   try {
-    const res = await fetch(`${API_BASE}/export/presets`);
+    const res = await apiFetch('/export/presets');
     if (!res.ok) return null;
     const body = (await res.json()) as { capabilities?: ExportCapabilities };
     return body.capabilities ?? null;

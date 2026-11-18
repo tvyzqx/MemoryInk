@@ -1,0 +1,129 @@
+import { useEffect, useRef, useState } from 'react';
+import { API_BASE, loginWithToken, type AuthMode, type SessionInfo } from '../api/client';
+
+interface LoginDialogProps {
+  authMode: AuthMode;
+  onLoggedIn: (session: SessionInfo) => void;
+  onCancel: () => void;
+}
+
+const backdropStyle = {
+  position: 'fixed',
+  inset: 0,
+  background: 'rgba(0, 0, 0, 0.45)',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  zIndex: 1000,
+  padding: 'var(--spacing-md)',
+} as const;
+
+/**
+ * Login before the export (and later the sync).
+ * token: enter the access token from `memoryink user add <name>`.
+ * proxy: the reverse proxy (Authelia, Authentik …) handles the login.
+ */
+export function LoginDialog({ authMode, onLoggedIn, onCancel }: LoginDialogProps) {
+  const [token, setToken] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCancel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onCancel]);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onLoggedIn(await loginWithToken(token));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={backdropStyle} onClick={onCancel}>
+      <div
+        className="card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="login-title"
+        style={{ maxWidth: '420px', width: '100%' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h3 id="login-title" style={{ marginBottom: 'var(--spacing-md)' }}>
+          Beim Export-Server anmelden
+        </h3>
+
+        {authMode === 'proxy' ? (
+          <>
+            <p style={{ fontSize: '0.875rem', marginBottom: 'var(--spacing-md)' }}>
+              Dieser Server erwartet eine Anmeldung über den Reverse-Proxy (z. B. Authelia oder Authentik). Öffne den
+              Server, melde dich dort an und versuche den Export danach erneut.
+            </p>
+            <div style={{ display: 'flex', gap: 'var(--spacing-sm)', justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-secondary" onClick={onCancel}>
+                Abbrechen
+              </button>
+              <a className="btn btn-primary" href={`${API_BASE}/session`} target="_blank" rel="noreferrer">
+                Zur Anmeldung
+              </a>
+            </div>
+          </>
+        ) : (
+          <form onSubmit={submit}>
+            <p style={{ fontSize: '0.875rem', marginBottom: 'var(--spacing-md)' }}>
+              Für den Export ist eine Anmeldung nötig. Das Zugangs-Token erhältst du von der Person, die den Server
+              betreibt (<code>memoryink user add &lt;name&gt;</code>). Deine Fotos bleiben im Browser und werden nur
+              für den Export übertragen.
+            </p>
+            <label className="section-title" htmlFor="login-token">
+              Zugangs-Token
+            </label>
+            <input
+              ref={inputRef}
+              id="login-token"
+              type="password"
+              autoComplete="current-password"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder="mi_…"
+              style={{
+                width: '100%',
+                padding: 'var(--spacing-sm)',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid var(--color-border)',
+                marginBottom: 'var(--spacing-sm)',
+                fontFamily: 'monospace',
+              }}
+            />
+            {error && (
+              <div role="alert" style={{ color: '#c0392b', fontSize: '0.875rem', marginBottom: 'var(--spacing-sm)' }}>
+                {error}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 'var(--spacing-sm)', justifyContent: 'flex-end', marginTop: 'var(--spacing-md)' }}>
+              <button type="button" className="btn btn-secondary" onClick={onCancel} disabled={busy}>
+                Abbrechen
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={busy || !token.trim()}>
+                {busy ? 'Anmelden …' : 'Anmelden'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
