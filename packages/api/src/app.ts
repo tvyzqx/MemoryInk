@@ -27,6 +27,8 @@ export interface AppOptions {
   blobStore?: BlobStore;
   /** Max. size of one sync blob in bytes (default: BLOB_MAX_BYTES or 50 MB) */
   maxBlobBytes?: number;
+  /** Max. size of a synced project document (default: SYNC_DOC_MAX_BYTES or 2 MB) */
+  maxDocumentBytes?: number;
 }
 
 /** Build the API server (without listening) — used by index.ts and the tests */
@@ -37,6 +39,8 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     options.blobStore ??
     new FsBlobStore(process.env.BLOB_DIR || path.join(process.env.DATA_DIR || './data', 'blobs'));
   const maxBlobBytes = options.maxBlobBytes ?? (Number(process.env.BLOB_MAX_BYTES) || 50 * 1024 * 1024);
+  const maxDocumentBytes =
+    options.maxDocumentBytes ?? (Number(process.env.SYNC_DOC_MAX_BYTES) || 2 * 1024 * 1024);
 
   const fastify = Fastify({
     logger: options.logger ?? false,
@@ -112,6 +116,10 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
           missingBlobs: 'POST /sync/blobs/missing { sha256: string[] }',
           uploadBlob: 'PUT /sync/blobs/:sha256 (raw image, Content-Type image/*)',
           getBlob: 'GET /sync/blobs/:sha256',
+          listProjects: 'GET /sync/projects?since=<ISO>',
+          getProject: 'GET /sync/projects/:id (ETag = revision)',
+          putProject: 'PUT /sync/projects/:id { document, baseRevision } (If-Match)',
+          deleteProject: 'DELETE /sync/projects/:id (If-Match)',
         },
         export: {
           presets: 'GET /export/presets',
@@ -128,7 +136,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   await fastify.register(exportRoutes);
   await fastify.register(immichRoutes);
   await fastify.register(googlePhotosRoutes);
-  await fastify.register(syncRoutes, { blobStore, maxBlobBytes });
+  await fastify.register(syncRoutes, { blobStore, maxBlobBytes, maxDocumentBytes });
 
   return fastify;
 }

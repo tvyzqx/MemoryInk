@@ -2,6 +2,7 @@ import type { FastifyContextConfig, FastifyInstance, FastifyReply, FastifyReques
 import type { AuthConfig } from '../auth/config.js';
 import * as users from '../services/user-service.js';
 import { isProjectOwner } from '../services/project-service.js';
+import { isSynced } from '../services/document-service.js';
 
 // ============================================
 // Authentication, CSRF and project ownership
@@ -146,6 +147,25 @@ async function authHook(fastify: FastifyInstance, config: AuthConfig, request: F
   if (projectId !== null && !isProjectOwner(projectId, request.user.id)) {
     return reply.status(404).send({ error: 'Project not found' });
   }
+
+  // Decision 10: the fine-grained write routes are deprecated and refused for synced projects
+  // (one write path with revision checks). The server-side export only reads.
+  if (isProjectWrite(request.method, url)) {
+    reply.header('Deprecation', 'true');
+    if (projectId && isSynced(projectId)) {
+      return reply.status(409).send({
+        error: 'Project is synced',
+        message: 'Dieses Projekt wird über /sync/projects/:id bearbeitet.',
+      });
+    }
+  }
+}
+
+/** State-changing fine-grained project routes (everything under /projects except reads and the export) */
+function isProjectWrite(method: string, url: string): boolean {
+  if (SAFE_METHODS.has(method)) return false;
+  if (url === '/projects/:id/export') return false;
+  return url === '/projects' || url === '/projects/:id' || url.startsWith('/projects/:id/');
 }
 
 /**

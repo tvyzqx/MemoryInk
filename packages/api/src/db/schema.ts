@@ -118,6 +118,25 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_blobs_sha256 ON blobs(sha256);
 `);
 
+// ============================================
+// Project documents (cloud sync stage 3)
+// ============================================
+// project_documents holds the authoritative BookProject JSON of synced projects (decision 9).
+// projects.revision = 0: never written via sync (legacy project of the fine-grained API).
+
+addColumnIfMissing('projects', 'revision', 'INTEGER NOT NULL DEFAULT 0');
+addColumnIfMissing('projects', 'deleted_at', 'TEXT');
+db.exec(`
+  CREATE TABLE IF NOT EXISTS project_documents (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    document TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    updated_by_device TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_projects_owner_updated ON projects(owner_id, updated_at);
+`);
+
 export function closeDb() {
   db.close();
 }

@@ -46,6 +46,16 @@ describe('migration of pre-auth databases', () => {
     expect(projectService.getProject('old1')?.name).toBe('Altes Projekt');
   });
 
+  it('adds revision, deleted_at and project_documents for the document sync (stage 3)', () => {
+    const cols = (db.prepare('PRAGMA table_info(projects)').all() as Array<{ name: string }>).map((c) => c.name);
+    expect(cols).toEqual(expect.arrayContaining(['revision', 'deleted_at']));
+    expect(db.prepare('SELECT revision, deleted_at FROM projects WHERE id = ?').get('old1')).toEqual({
+      revision: 0,
+      deleted_at: null,
+    });
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'project_documents'").get()).toBeTruthy();
+  });
+
   it('gives legacy projects to "local" while the auth is off', () => {
     expect(users.claimLegacyProjects('none')).toBe(2);
     expect(users.claimLegacyProjects('none')).toBe(0);

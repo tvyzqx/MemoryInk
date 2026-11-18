@@ -71,10 +71,21 @@ export function createProject(input: CreateProjectInput): BookProject {
 
 export function getProject(id: string): BookProject | null {
   const row = db.prepare(`
-    SELECT * FROM projects WHERE id = ?
+    SELECT * FROM projects WHERE id = ? AND deleted_at IS NULL
   `).get(id) as ProjectRow | undefined;
 
   if (!row) return null;
+
+  // Synced projects: the document is authoritative (decision 9)
+  const doc = db.prepare('SELECT document FROM project_documents WHERE project_id = ?').get(id) as
+    | { document: string }
+    | undefined;
+  if (doc) {
+    const project = JSON.parse(doc.document) as BookProject;
+    project.createdAt = new Date(project.createdAt ?? row.created_at);
+    project.updatedAt = new Date(project.updatedAt ?? row.updated_at);
+    return project;
+  }
 
   const pages = getProjectPages(id);
   const images = getProjectImages(id);
@@ -105,7 +116,7 @@ export function getProject(id: string): BookProject | null {
 
 /** Owner (users.id) of a project; undefined if the project does not exist, null if it has none */
 export function getProjectOwner(id: string): string | null | undefined {
-  const row = db.prepare('SELECT owner_id FROM projects WHERE id = ?').get(id) as { owner_id: string | null } | undefined;
+  const row = db.prepare('SELECT owner_id FROM projects WHERE id = ? AND deleted_at IS NULL').get(id) as { owner_id: string | null } | undefined;
   return row ? row.owner_id : undefined;
 }
 
@@ -129,10 +140,13 @@ export function listProjects(ownerId?: string): Array<{ id: string; name: string
       p.id,
       p.name,
       p.updated_at,
-      (SELECT COUNT(*) FROM pages WHERE project_id = p.id AND is_cover = 0) as page_count,
-      (SELECT COUNT(*) FROM images WHERE project_id = p.id) as image_count
+      COALESCE(json_array_length(d.document, '$.pages'),
+               (SELECT COUNT(*) FROM pages WHERE project_id = p.id AND is_cover = 0)) as page_count,
+      COALESCE(json_array_length(d.document, '$.images'),
+               (SELECT COUNT(*) FROM images WHERE project_id = p.id)) as image_count
     FROM projects p
-    ${ownerId === undefined ? '' : 'WHERE p.owner_id = ?'}
+    LEFT JOIN project_documents d ON d.project_id = p.id
+    WHERE p.deleted_at IS NULL ${ownerId === undefined ? '' : 'AND p.owner_id = ?'}
     ORDER BY p.updated_at DESC
   `).all(...(ownerId === undefined ? [] : [ownerId])) as Array<{ id: string; name: string; updated_at: string; page_count: number; image_count: number }>;
 
@@ -182,6 +196,7 @@ export function deleteProject(id: string): boolean {
 
   // Delete DB rows (CASCADE deletes pages + images)
   const result = db.prepare('DELETE FROM projects WHERE id = ?').run(id);
+  db.prepare('DELETE FROM project_documents WHERE project_id = ?').run(id);
   if (result.changes === 0) return false;
 
   // Delete image files from disk

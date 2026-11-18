@@ -8,6 +8,7 @@ import sharp from 'sharp';
 import { currentUser, uploadRateLimit } from '../plugins/auth.js';
 import { SHA256_HEX, type BlobStore } from '../storage/blob-store.js';
 import * as blobs from '../services/blob-service.js';
+import * as documents from '../services/document-service.js';
 
 // ============================================
 // Sync API — stage 2: content-addressed image blobs
@@ -18,6 +19,15 @@ export interface SyncRoutesOptions {
   blobStore: BlobStore;
   /** Max. size of one blob in bytes */
   maxBlobBytes: number;
+  /** Max. size of a project document request in bytes (default 2 MB) */
+  maxDocumentBytes?: number;
+}
+
+/** Parse `If-Match` / `If-None-Match` with a single revision ("3", W/"3" or 3) */
+export function parseRevisionHeader(value: string | string[] | undefined): number | null {
+  if (typeof value !== 'string') return null;
+  const m = /^\s*(?:W\/)?"?(\d{1,15})"?\s*$/.exec(value);
+  return m ? Number(m[1]) : null;
 }
 
 /** Accepted Content-Types for blob uploads (originals, decision 5) */
@@ -101,6 +111,135 @@ function sendError(reply: FastifyReply, err: HttpError) {
 
 export async function syncRoutes(fastify: FastifyInstance, opts: SyncRoutesOptions) {
   const { blobStore, maxBlobBytes } = opts;
+  const maxDocumentBytes = opts.maxDocumentBytes ?? 2 * 1024 * 1024;
+
+  // ============================================
+  // Project documents (stage 3)
+  // ============================================
+
+  // GET /sync/projects?since=<ISO> — own synced projects changed since, including tombstones
+  fastify.get<{ Querystring: { since?: string } }>('/sync/projects', async (request, reply) => {
+    const user = currentUser(request);
+    const since = request.query.since;
+    if (since !== undefined && Number.isNaN(Date.parse(since))) {
+      return reply.status(400).send({ error: 'Bad Request', message: 'since muss ein ISO-Zeitpunkt sein.' });
+    }
+    const serverTime = new Date().toISOString();
+    const iso = since === undefined ? undefined : new Date(since).toISOString();
+    return { projects: documents.listDocuments(user.id, iso), serverTime };
+  });
+
+  // GET /sync/projects/:id — current document with its revision as ETag
+  fastify.get<{ Params: { id: string } }>('/sync/projects/:id', async (request, reply) => {
+    const user = currentUser(request);
+    const result = documents.CLIENT_ID.test(request.params.id)
+      ? documents.getDocument(user.id, request.params.id)
+      : ({ kind: 'not_found' } as const);
+    if (result.kind === 'not_found') return reply.status(404).send({ error: 'Project not found' });
+    if (result.kind === 'deleted') {
+      return reply.status(410).send({ error: 'Gone', deleted: true, revision: result.revision });
+    }
+    const { doc } = result;
+    reply.header('ETag', `"${doc.revision}"`);
+    reply.header('Cache-Control', 'private, no-cache');
+    if (parseRevisionHeader(request.headers['if-none-match']) === doc.revision) {
+      return reply.status(304).send();
+    }
+    return doc;
+  });
+
+  // PUT /sync/projects/:id — write a new revision (fast-forward only)
+  fastify.put<{ Params: { id: string }; Body: { document?: unknown; baseRevision?: unknown; deviceId?: unknown } }>(
+    '/sync/projects/:id',
+    { bodyLimit: maxDocumentBytes },
+    async (request, reply) => {
+      const user = currentUser(request);
+      const { id } = request.params;
+      if (!documents.CLIENT_ID.test(id)) {
+        return reply.status(400).send({ error: 'Bad Request', message: 'Ungültige Projekt-ID.' });
+      }
+      const body = request.body;
+      if (!body || typeof body !== 'object') {
+        return reply.status(400).send({ error: 'Bad Request', message: 'JSON-Body { document, baseRevision } erwartet.' });
+      }
+      const ifMatch = parseRevisionHeader(request.headers['if-match']);
+      let baseRevision: number | null =
+        typeof body.baseRevision === 'number' && Number.isInteger(body.baseRevision) && body.baseRevision >= 0
+          ? body.baseRevision
+          : null;
+      if (body.baseRevision !== undefined && baseRevision === null) {
+        return reply.status(400).send({ error: 'Bad Request', message: 'baseRevision ungültig.' });
+      }
+      if (ifMatch !== null && baseRevision !== null && ifMatch !== baseRevision) {
+        return reply.status(400).send({ error: 'Bad Request', message: 'If-Match und baseRevision widersprechen sich.' });
+      }
+      baseRevision ??= ifMatch;
+      if (baseRevision === null) {
+        return reply
+          .status(428)
+          .send({ error: 'Precondition Required', message: 'baseRevision bzw. If-Match fehlt (0 für ein neues Projekt).' });
+      }
+      const deviceId =
+        typeof body.deviceId === 'string' && documents.CLIENT_ID.test(body.deviceId) ? body.deviceId : undefined;
+
+      const errors = documents.validateDocument(body.document, id);
+      if (errors.length > 0) {
+        return reply.status(400).send({ error: 'Invalid document', message: errors[0], errors });
+      }
+      const document = body.document as Record<string, unknown>;
+      const json = JSON.stringify(document);
+      if (Buffer.byteLength(json) > maxDocumentBytes) {
+        return reply.status(413).send({ error: 'Payload Too Large', message: `Höchstens ${maxDocumentBytes} Bytes.` });
+      }
+
+      const result = documents.putDocument({ ownerId: user.id, id, document, json, baseRevision, deviceId });
+      switch (result.kind) {
+        case 'created':
+        case 'updated':
+          reply.header('ETag', `"${result.revision}"`);
+          return reply
+            .status(result.kind === 'created' ? 201 : 200)
+            .send({ id, revision: result.revision, updatedAt: result.updatedAt });
+        case 'id_taken':
+          return reply.status(409).send({
+            error: 'id_taken',
+            message: 'Diese Projekt-ID ist bereits vergeben. Bitte eine neue ID verwenden.',
+          });
+        case 'conflict':
+          return reply.status(409).send({
+            error: 'conflict',
+            message: `Das Projekt hat auf dem Server Revision ${result.revision}, nicht ${baseRevision}.`,
+            revision: result.revision,
+            deleted: result.deleted,
+            document: result.current?.document ?? null,
+            updatedAt: result.current?.updatedAt ?? null,
+          });
+        case 'missing_blobs':
+          return reply.status(422).send({
+            error: 'missing_blobs',
+            message: `${result.missing.length} Bild(er) fehlen auf dem Server.`,
+            missingBlobs: result.missing,
+          });
+      }
+    },
+  );
+
+  // DELETE /sync/projects/:id — tombstone (If-Match required)
+  fastify.delete<{ Params: { id: string } }>('/sync/projects/:id', async (request, reply) => {
+    const user = currentUser(request);
+    const base = parseRevisionHeader(request.headers['if-match']);
+    if (base === null) {
+      return reply.status(428).send({ error: 'Precondition Required', message: 'If-Match mit der Revision fehlt.' });
+    }
+    const result = documents.CLIENT_ID.test(request.params.id)
+      ? documents.deleteDocument(user.id, request.params.id, base)
+      : ({ kind: 'not_found' } as const);
+    if (result.kind === 'not_found') return reply.status(404).send({ error: 'Project not found' });
+    if (result.kind === 'conflict') {
+      return reply.status(409).send({ error: 'conflict', revision: result.revision });
+    }
+    return { deleted: true, revision: result.revision };
+  });
 
   // Raw image bodies: hand the stream to the handler (size is checked while streaming)
   fastify.addContentTypeParser(/^image\//, (_request, payload, done) => done(null, payload));
