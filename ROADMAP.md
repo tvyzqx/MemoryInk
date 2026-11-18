@@ -103,6 +103,8 @@
 ### 4.1 Benutzerkonten
 - [ ] Registrierung/Login
 - [ ] Projekt-Speicherung in Cloud (Konzept: [docs/cloud-sync.md](./docs/cloud-sync.md), offene Entscheidungen dort in Abschnitt 11)
+  - [x] Etappe 1: API absichern (`MEMORYINK_AUTH=token|proxy`, Nutzer-CLI, Besitzer pro Projekt, persistente Sitzungen, CSRF/CORS, Login-Dialog vor dem Export)
+  - [ ] Etappe 2: Bilder mit Hash, IndexedDB v2, `/sync/blobs/*`
 - [ ] Projekt-Sharing
 
 ### 4.2 Mobile App

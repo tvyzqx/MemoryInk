@@ -39,13 +39,13 @@ Das Web-Frontend speichert Projekte und Originalbilder heute nur lokal in Indexe
 
 | Aspekt | Heute | Problem für Sync |
 |--------|-------|------------------|
-| Auth | `POST /session { userId }` setzt eine **beliebige** userId ohne Prüfung. Sessions liegen im Speicher. | Keine echte Identität. Nach einem Neustart sind alle abgemeldet. |
-| Zuordnung | Tabelle `projects` ohne Owner-Spalte. `GET /projects` listet **alle** Projekte. | Fremde Projekte sind sichtbar und änderbar. |
+| Auth | ~~`POST /session { userId }` setzt eine beliebige userId ohne Prüfung. Sessions liegen im Speicher.~~ Seit Etappe 1: `MEMORYINK_AUTH=token\|proxy`, Sessions in SQLite | erledigt (Abschnitt 13) |
+| Zuordnung | ~~Tabelle `projects` ohne Owner-Spalte.~~ Seit Etappe 1: `projects.owner_id`, fremde Projekte → 404 | erledigt (Abschnitt 13) |
 | IDs | Server vergibt `nanoid()` für Projekte, Seiten und Bilder. | Client-IDs würden beim ersten Upload ersetzt, alle `imageId`-Referenzen in Slots müssten umgeschrieben werden. |
 | Schreib-API | Feingranular (Cover, Seite, Rückseite …), ohne Versions- oder ETag-Prüfung | Kein Konflikterkennen. Ein Sync wären viele Einzelaufrufe ohne Transaktion. |
 | Seitenreihenfolge | Es gibt keinen Endpunkt zum Umsortieren. | Umsortieren im Editor wäre nicht abbildbar. |
-| Bilder | `POST /projects/:id/upload`: kein Hash, `width/height = 0`, kein EXIF. Kein Endpunkt zum Herunterladen. Dateien liegen **öffentlich** unter `/uploads/<nanoid>.<ext>`. | Kein Dedupe und kein Abgleich „fehlt schon?“. Ein zweites Gerät kommt nicht an die Bilder. |
-| CORS | `origin: true` + `credentials: true` | Jede Website kann mit dem Session-Cookie Anfragen stellen (CSRF-Risiko, sobald es echte Konten gibt). |
+| Bilder | `POST /projects/:id/upload`: kein Hash, `width/height = 0`, kein EXIF. Kein Endpunkt zum Herunterladen. Dateien liegen unter `/uploads/<nanoid>.<ext>` (seit Etappe 1 nur noch für den Besitzer abrufbar). | Kein Dedupe und kein Abgleich „fehlt schon?“. Ein zweites Gerät kommt nicht an die Bilder. |
+| CORS | ~~`origin: true` + `credentials: true`~~ Seit Etappe 1: `CORS_ORIGINS` und CSRF-Header | erledigt (Abschnitt 13) |
 | Datenmodell | Kein `pageLayout`, keine Text-Stile über `content` hinaus, keine `ProjectImage.metadata` (EXIF, Analyse) | Nicht alles aus dem Client-Projekt hat ein Gegenstück im Server-Schema. |
 
 **Fazit:** Die bestehenden `/projects`-Endpunkte taugen als API für Skripte und Integrationen, aber nicht direkt als Sync-Protokoll. Der Vorschlag ergänzt deshalb ein schmales, dokumentbasiertes Sync-API. Die feingranularen Endpunkte bleiben und schreiben in dasselbe Modell.
@@ -207,7 +207,7 @@ Unabhängig von der gewählten Option:
 
 - Sessions persistent in SQLite statt im Speicher. Cookie `HttpOnly`, `Secure`, `SameSite=Lax`, Rotation beim Login.
 - **CORS** nur für die konfigurierten Frontend-Origins (`CORS_ORIGINS`), nicht `origin: true`.
-- **CSRF:** Schreibende Routen verlangen einen eigenen Header (`X-MemoryInk-Client: 1`) bzw. ein Double-Submit-Token.
+- **CSRF:** Schreibende Routen verlangen einen eigenen Header (`X-MemoryInk-Client: web`) bzw. ein Double-Submit-Token.
 - Alle `/projects`-, `/exports`- und `/sync`-Routen werden über `owner_id` gefiltert. Bestehende Projekte ohne Owner gehören nach der Migration einem Admin-Konto oder werden beim ersten Login übernommen (Entscheidung offen).
 - Rate-Limits für Login und Upload (`@fastify/rate-limit`).
 
@@ -244,6 +244,8 @@ Unabhängig von der gewählten Option:
 | – | Default ohne `MEMORYINK_AUTH` | **Offen mit implizitem Nutzer `local`** (Verhalten wie heute, Warnung im Log). Schutz per `MEMORYINK_AUTH=token` oder `proxy`. |
 | – | Zustandsloser Export `POST /export` | Braucht bei aktiver Auth **einen Login**. Die Web-App bekommt dafür einen Login-Dialog. |
 | – | Nutzerverwaltung | **CLI** (`node packages/api/dist/cli.js user add|list|revoke`). Das Token wird einmal ausgegeben, gespeichert wird nur der SHA-256-Hash in SQLite. |
+| – | Nutzer bei Proxy-Auth | Werden beim ersten Aufruf mit dem Header **automatisch angelegt**, sperren per `user revoke`. |
+| – | `Secure`-Cookie | `COOKIE_SECURE=auto` (Default): Secure nur bei HTTPS (auch hinter einem vertrauenswürdigen Proxy per `X-Forwarded-Proto`), damit HTTP im Heimnetz funktioniert. `true`/`false` erzwingt es. |
 
 ### Noch offen
 
@@ -312,3 +314,12 @@ Unabhängig von der gewählten Option:
 - Alle `fetch`-Aufrufe zur API mit `credentials: 'include'` und Header `X-MemoryInk-Client: web`.
 
 **Tests:** Owner-Isolation (Nutzer B sieht A's Projekt nicht → 404), Token-Login richtig/falsch/widerrufen, Proxy-Header nur von vertrauenswürdiger IP, CSRF-Header-Pflicht, Migration der Bestandsprojekte, `none`-Modus unverändert. E2E läuft weiter im `none`-Modus, dazu ein E2E-Test im `token`-Modus für Login und Export.
+
+**Umgesetzt (18. November 2026)**, mit diesen Präzisierungen:
+
+- Der Auth-Hook (`packages/api/src/plugins/auth.ts`) prüft auch den Besitz: Jede Route unter `/projects/:id…` und `/exports/:id/…` ergibt für fremde Projekte 404, ohne dass die einzelnen Routen daran denken müssen.
+- Temporäre Exporte (`/tmp-exports`) sind an den **Nutzer** gebunden (Datei `owner` im Exportverzeichnis), nicht an die Session. So funktionieren sie auch mit Bearer-Token und nach einem erneuten Login.
+- Der CSRF-Header gilt im `token`- **und** im `proxy`-Modus (der Proxy authentifiziert ebenfalls per Cookie) für alle schreibenden Anfragen ohne Bearer-Token, auch für den Login selbst. Im `none`-Modus entfällt er.
+- Ein ungültiges Bearer-Token fällt nie auf das Session-Cookie zurück. Widerrufene Nutzer verlieren Token und Sitzungen sofort (Prüfung pro Anfrage, `user revoke` löscht zusätzlich die Sitzungen).
+- Projekte ohne Besitzer bzw. von `local` werden beim Start und bei jedem Login im `token`/`proxy`-Modus dem ersten aktiven Nutzer zugeordnet. Zurück im `none`-Modus sieht `local` nur die eigenen Projekte.
+- Noch offen für spätere Etappen: Google-Photos-Tokens liegen weiterhin global auf dem Server (nicht pro Nutzer). Upload-Rate-Limits fehlen noch.

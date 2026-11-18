@@ -88,6 +88,8 @@ pnpm --filter @memoryink/image-analyzer test
 pnpm --filter @memoryink/web test:e2e
 ```
 
+Die Export-Tests gegen eine laufende API laufen mit `E2E_API=1`. Der Login-Test (`e2e/10-auth-token.spec.ts`) braucht zusätzlich eine API mit `MEMORYINK_AUTH=token`, einen Web-Build, der auf diese API zeigt (`E2E_TOKEN_WEB=http://localhost:…`), und ein Token (`E2E_TOKEN`, aus `user add e2e`).
+
 ### Docker
 
 ```bash
@@ -97,6 +99,36 @@ docker compose up -d
 # Development mit Hot-Reload
 docker compose -f docker-compose.dev.yml up
 ```
+
+---
+
+## Anmeldung (API absichern)
+
+Ohne weitere Konfiguration ist die API **offen** (`MEMORYINK_AUTH=none`): Alle Anfragen laufen als impliziter Nutzer `local`, und das Log warnt beim Start. Das passt für den Betrieb auf dem eigenen Rechner. Sobald die API im Netz erreichbar ist, eine der beiden Anmeldearten einschalten:
+
+**Token** (`MEMORYINK_AUTH=token`): Nutzer werden per CLI angelegt. Das Token wird nur einmal ausgegeben, gespeichert wird nur sein SHA-256-Hash.
+
+```bash
+node packages/api/dist/cli.js user add anna      # Token einmal ausgeben
+node packages/api/dist/cli.js user list
+node packages/api/dist/cli.js user revoke anna   # Token und Sitzungen sofort ungültig
+
+# im Docker-Container
+docker compose exec api node packages/api/dist/cli.js user add anna
+```
+
+Die Web-App fragt vor dem Export nach dem Token (Login-Dialog). Skripte schicken `Authorization: Bearer <Token>`.
+
+**Reverse-Proxy** (`MEMORYINK_AUTH=proxy`): Authelia, Authentik oder oauth2-proxy melden an und reichen den Nutzernamen im Header `Remote-User` (`MEMORYINK_AUTH_HEADER`) weiter. Der Header zählt nur bei Verbindungen von `MEMORYINK_TRUSTED_PROXIES` (Pflicht). Unbekannte Namen werden beim ersten Aufruf als Nutzer angelegt und lassen sich per `user revoke` sperren.
+
+Für beide Arten gilt:
+
+- Jeder Nutzer sieht nur seine eigenen Projekte. Fremde Projekte, Exporte und Bilder ergeben 404.
+- Projekte aus der Zeit vor der Anmeldung (ohne Besitzer bzw. als `local` angelegt) gehen an den **ersten angelegten Nutzer**.
+- Schreibende Anfragen aus dem Browser brauchen den Header `X-MemoryInk-Client: web` (CSRF-Schutz). Mit Bearer-Token entfällt das.
+- Die Web-App muss in `CORS_ORIGINS` stehen, wenn sie unter einer anderen Origin läuft als die API (z. B. `http://fotobuch.local:3000`).
+- `SESSION_SECRET` fest setzen (mind. 32 Zeichen, `openssl rand -hex 32`). Die Sitzungen liegen in SQLite und überstehen so einen Neustart.
+- `POST /session` ist auf 10 Versuche pro Minute und IP begrenzt (`LOGIN_RATE_LIMIT`).
 
 ---
 
@@ -115,7 +147,14 @@ docker compose -f docker-compose.dev.yml up
 |----------|-------------|---------|
 | `PORT` | Server-Port | `3001` |
 | `HOST` | Bind-Adresse | `0.0.0.0` |
-| `SESSION_SECRET` | Geheimer Schlüssel für Sessions | zufällig generiert |
+| `MEMORYINK_AUTH` | Anmeldung: `none`, `token` oder `proxy` (siehe [Anmeldung](#anmeldung-api-absichern)) | `none` |
+| `MEMORYINK_AUTH_HEADER` | Header mit dem Nutzernamen bei `proxy` | `Remote-User` |
+| `MEMORYINK_TRUSTED_PROXIES` | IPs/CIDRs des Reverse-Proxys, kommagetrennt (Pflicht bei `proxy`; gilt auch für `X-Forwarded-*`) | — |
+| `CORS_ORIGINS` | Erlaubte Origins der Web-App, kommagetrennt | ohne Angabe: nur `http://localhost:*` (außer `NODE_ENV=production`) |
+| `COOKIE_SECURE` | Session-Cookie mit `Secure`: `auto` (bei HTTPS), `true`, `false` | `auto` |
+| `LOGIN_RATE_LIMIT` | Login-Versuche pro Minute und IP | `10` |
+| `SESSION_SECRET` | Geheimer Schlüssel für Sessions (mind. 32 Zeichen) | zufällig generiert (Sitzungen enden beim Neustart) |
+| `DATA_DIR` | Verzeichnis der SQLite-Datenbank (Projekte, Nutzer, Sitzungen) | `./data` |
 | `UPLOAD_DIR` | Verzeichnis für Uploads | `./data/uploads` |
 | `EXPORT_DIR` | Verzeichnis für Exports | `./data/exports` |
 | `GOOGLE_CLIENT_ID` | Google OAuth Client ID | — |
@@ -196,11 +235,13 @@ Der eingebaute Konva-Canvas-Editor erlaubt das Erstellen eigener Seiten-Template
 ### Session
 
 ```
-GET  /session          — Session-Status abfragen
-POST /session          — Session starten { userId, displayName? }
+GET  /session          — Status: { authMode, authenticated, user? }
+POST /session          — Anmelden { token } (token-Modus); { userId } nur im none-Modus
 PATCH /session         — Session-Daten aktualisieren
 DELETE /session        — Session beenden (Logout)
 ```
+
+Ohne Anmeldung erreichbar sind nur `GET /health`, `GET /`, `GET /export/presets` und `/session`. Alle anderen Routen antworten bei aktiver Anmeldung ohne Nutzer mit 401.
 
 ### Projekte
 
@@ -216,6 +257,7 @@ DELETE /projects/:id/back-cover  — Rückseite entfernen
 POST   /projects/:id/pages       — Seite hinzufügen { templateId, position }
 PATCH  /projects/:id/pages/:pageId — Seite ändern { templateId?, content? }
 POST   /projects/:id/upload  — Bilder hochladen
+GET    /uploads/:filename    — Hochgeladenes Bild (nur für den Besitzer des Projekts)
 POST   /projects/:id/export  — PDF exportieren
 ```
 
@@ -285,7 +327,7 @@ Den Test dazu gibt es in `packages/pdf-exporter/src/ghostscript.test.ts` (und `e
 GET  /export/presets                     — Druckerei-Presets und Papiersorten
 POST /export                             — multipart: project, settings, templates (optional), images (<imageId>__<name>)
 POST /projects/:id/export                — Export eines gespeicherten Projekts
-GET  /tmp-exports/:sessionId/:filename   — Download (temporär, Standard 30 min)
+GET  /tmp-exports/:sessionId/:filename   — Download (temporär, Standard 30 min, nur für den Nutzer des Exports)
 GET  /exports/:id/:filename              — Download gespeicherter Projekt-Exporte
 ```
 
