@@ -1,6 +1,6 @@
 # Konzept: Optionale Cloud-Synchronisation
 
-Stand: 18. November 2026 · Status: **Entwurf, Etappen 1–3 umgesetzt**
+Stand: 18. November 2026 · Status: **Entwurf, Etappen 1–5 umgesetzt**
 
 Das Web-Frontend speichert Projekte und Originalbilder heute nur lokal in IndexedDB. Die API bietet `/projects`-Endpunkte (SQLite), aber das Frontend nutzt sie nicht. Dieses Dokument beschreibt, wie beides optional zusammenkommen kann, ohne das lokale Arbeiten aufzugeben.
 
@@ -182,7 +182,7 @@ Die Zusammenführung ist eine reine Funktion `merge3(base, local, remote) → {m
 ## 7. Bilder-Upload im Detail
 
 - **Was wird hochgeladen?** Standard ist das unveränderte Original (nötig für 300-dpi-Druck und den serverseitigen Export). Optional gibt es den Modus „Speicher sparen“, der auf die maximal nötige Druckauflösung verkleinert (längste Kante z. B. 6000 px, JPEG q 92).
-- **HEIC/HEIF** (iPhone): Die Importe aus iCloud und Dropbox lassen HEIC heute zu, eine Konvertierung im Frontend gibt es nicht, und außer Safari zeigen Browser HEIC nicht an. Entscheidung offen: im Browser konvertieren oder als Original hochladen und serverseitig mit sharp/libheif konvertieren.
+- **HEIC/HEIF** (iPhone): Die Importe aus iCloud und Dropbox lassen HEIC heute zu, eine Konvertierung im Frontend gibt es nicht, und außer Safari zeigen Browser HEIC nicht an. Entschieden (Entscheidung 6, Abschnitt 17): als Original hochladen, der Server wandelt für Vorschau und Export mit einem externen Werkzeug um (`HEIC_CONVERTER`).
 - **Metadaten:** Breite, Höhe, EXIF-Datum und Ausrichtung schickt der Client mit und der Server prüft sie (sharp). Gesichtserkennung und Analyse bleiben clientseitig und werden als Teil des Projekt-Dokuments synchronisiert, nicht als eigene Bilddaten.
 - **Robustheit:** Die Outbox in IndexedDB überlebt Neuladen und Absturz. Bei Fehlern gibt es exponentiellen Backoff (1 s … 5 min). Bei 413/415 wird nicht wiederholt, sondern ein Fehler am Bild angezeigt. Uploads laufen nur im Vordergrund-Tab (die Background Sync API gibt es nur in Chromium, sie ist optionales Extra).
 - **Limits:** Pro Datei heute 50 MB (`@fastify/multipart`), für `PUT /sync/blobs` gilt dieselbe Grenze. Dazu kommt ein Kontingent pro Konto (Abschnitt 10).
@@ -270,6 +270,15 @@ Unabhängig von der gewählten Option:
 |---|-------|--------------|
 | 4 | Konfliktverhalten | **Automatisch „zuletzt gespeichert gewinnt“ pro Einheit** (Abschnitt 6) plus unaufdringlicher Hinweis „N Änderungen von einem anderen Gerät wurden überschrieben – ansehen“, dort einzeln zurückholbar. Die Konfliktkopie aus Etappe 3 entfällt damit. |
 
+### Getroffen (18. November 2026, vor Etappe 5)
+
+| # | Thema | Entscheidung |
+|---|-------|--------------|
+| 6 (präzisiert) | HEIC-Umwandlung | Externes Werkzeug, einstellbar per `HEIC_CONVERTER` (`heif-dec` im Docker-Image), weil sharp kein HEVC dekodiert. |
+| 7 (präzisiert) | Bilder auf Zweitgeräten | **Vorschau, Original bei Bedarf**; „Offline verfügbar halten“ pro Projekt. |
+| – | Tombstone auf anderen Geräten | Ohne lokale Änderungen wird die Kopie entfernt, sonst „Wiederherstellen“ / „Auch hier löschen“. |
+| – | Export synchronisierter Projekte | Auf dem Server aus den Blobs, Fallback über `POST /export`. |
+
 ### Noch offen
 
 13 (Kontingent und Aufbewahrung), 14 (Teilen und Kollaboration). Die Vorschläge stehen jeweils in den Abschnitten oben.
@@ -302,7 +311,7 @@ Unabhängig von der gewählten Option:
 2. **Bilder:** Hash beim Import, IndexedDB v2, `/sync/blobs/*` mit Tests (Hash-Prüfung, Berechtigung, Dedupe).
 3. **Dokument-Sync ohne Konflikte:** `GET/PUT /sync/projects/:id` mit Revision. Push/Pull nur als Fast-Forward, bei 409 vorerst „Kopie anlegen“ (Detailplan in Abschnitt 15, mit Etappe 4 abgelöst).
 4. **`merge3` in core** mit umfangreichen Unit-Tests, dann im Sync-Worker verwenden. Dazu Konflikt-Hinweis in der UI (Detailplan in Abschnitt 16).
-5. **Zweites Gerät:** Liste „In der Cloud“, Lazy-Load der Bilder, Vorschau-Route.
+5. **Zweites Gerät:** Liste „In der Cloud“, Lazy-Load der Bilder, Vorschau-Route (Detailplan in Abschnitt 17).
 6. **Betrieb:** Kontingente, Konto löschen/exportieren, Aufräumjob für Blobs, Monitoring.
 
 **Tests:** Unit-Tests für `merge3`, Outbox-Retry und IndexedDB-Migration (fake-indexeddb). API-Tests für Owner-Isolation (Projekt eines anderen Kontos → 404), ETag/409 und Blob-Hash-Prüfung. E2E mit zwei Browser-Kontexten als „zwei Geräte“: A ändert, B sieht die Änderung. Beide ändern offline verschiedene Seiten → nach dem Sync sind beide Änderungen da.
@@ -443,7 +452,7 @@ Unabhängig von der gewählten Option:
 
 - Commits: `0ae51d0` (API `/sync/projects`, gesperrte Einzelendpunkte), `cc609c4` (Web: Sync-Worker, Status, Liste „In der Cloud“), `16df34b` (abgelehnte Originale, E2E mit zwei Geräten).
 - Server: `services/document-service.ts` (Validierung, Revisionen in einer Transaktion), Routen in `routes/sync.ts`. `parsePageContent` liegt jetzt in `services/page-content.ts`. Die Sperre der Einzelendpunkte sitzt im Auth-Hook (`plugins/auth.ts`), wie die Besitzprüfung. `PUT` ohne `baseRevision` und ohne `If-Match` ergibt `428`, widersprüchliche Angaben `400`. Ein `409` wegen veralteter Revision enthält `deleted: true`, wenn das Projekt inzwischen gelöscht wurde.
-- `GET /projects/:id` liefert für synchronisierte Projekte das Dokument. Der serverseitige Export `POST /projects/:id/export` findet für solche Projekte die Bilder noch nicht (die Originale liegen als Blobs vor, `metadata.path` ist leer) — das kommt mit Etappe 5.
+- `GET /projects/:id` liefert für synchronisierte Projekte das Dokument. ~~Der serverseitige Export `POST /projects/:id/export` findet für solche Projekte die Bilder noch nicht~~ — seit Etappe 5 exportiert er aus den Blobs (Abschnitt 17).
 - Web: `sync/document.ts` (Dokument, kanonisches JSON zum Vergleich, Kopie mit neuen IDs), `sync/engine.ts` (`SyncEngine`), `sync/runtime.ts` (Auslöser, Zustand für die UI), `components/SyncStatus.tsx`, Liste „In der Cloud“ in `SavedProjects.tsx`. Die Geräte-ID (`memoryink:device` in `localStorage`) geht als `deviceId` mit und landet in `updated_by_device`.
 - Push fragt `missing` nur für Bilder ab, die seit dem letzten synchronisierten Stand neu sind; was trotzdem fehlt, meldet der `422`.
 - Lehnt der Server ein Original ab (`413/415/422`, z. B. eine beschädigte Datei), wird das Projekt **ohne dieses Original** synchronisiert (das Bild fehlt dann auf anderen Geräten und zählt als „ohne Original“), statt den ganzen Abgleich zu blockieren. Die Ablehnung gilt für die laufende Sitzung.
@@ -513,7 +522,7 @@ Unabhängig von der gewählten Option:
 | Thema | Entscheidung |
 |-------|--------------|
 | HEIC-Konvertierung | Die vorgebauten sharp-Binaries dekodieren kein HEVC. Der Server ruft deshalb ein **externes Werkzeug** auf, einstellbar per `HEIC_CONVERTER` (`auto`: `heif-dec`, `heif-convert`, `magick`, `convert` in dieser Reihenfolge; oder ein Name; `none`). Das Docker-Image bringt `libheif-examples` (`heif-dec`) mit. Das Ergebnis ist ein JPEG in voller Größe im Cache, aus dem Vorschauen und Export entstehen. Ohne Werkzeug liefert die Vorschau `415` und der Export meldet das Bild als fehlend. |
-| Bilder auf dem Zweitgerät | **Vorschau, Original bei Bedarf.** Beim Öffnen werden fehlende Bilder als Vorschau (1024 px) geladen. Originale nur für Projekte mit **„Offline verfügbar halten“** (Schalter pro Projekt, im Sync-Status) oder wenn sie gebraucht werden (Export ohne Server, Sync ausschalten). Entscheidung 7 wird damit präzisiert. |
+| Bilder auf dem Zweitgerät | **Vorschau, Original bei Bedarf.** Beim Öffnen werden fehlende Bilder als Vorschau (1024 px) geladen. Originale nur für Projekte mit **„Offline verfügbar halten“** (Schalter pro Projekt, im Sync-Status) oder wenn sie gebraucht werden (Export ohne Server, Sync ausschalten). Entscheidung 7 wird damit präzisiert. Das Gerät, das den Sync einschaltet, hat „Offline verfügbar halten“ an (es hat die Originale), ein Gerät, das ein Projekt aus der Cloud lädt, aus. |
 | Tombstone auf einem anderen Gerät | **Ohne lokale Änderungen wird die lokale Kopie entfernt.** Mit lokalen Änderungen (Stand ≠ `base`, offene Uploads) fragt das Gerät: „Wiederherstellen“ (wieder in die Cloud) oder „Auch hier löschen“. |
 | Export synchronisierter Projekte | **Auf dem Server aus den Blobs.** Die App synchronisiert zuerst und ruft dann `POST /projects/:id/export` auf; die Originale müssen nicht auf dem Gerät liegen. Gelingt der Abgleich nicht (offline, Uploads offen), exportiert sie wie bisher über `POST /export` und lädt dafür fehlende Originale. Nicht synchronisierte Projekte unverändert. |
 
@@ -535,7 +544,7 @@ Unabhängig von der gewählten Option:
 ### Web
 
 - **Bild-Store:** `StoredImage.preview?: true` markiert eine Vorschau (kein neues Schema, das Feld ist optional). Wo ein Original nötig ist — Upload über die Outbox, `findImagesBySha256` für die Wiederverwendung, `POST /export` —, zählen nur Einträge ohne `preview`. Ein heruntergeladenes Original ersetzt die Vorschau.
-- **Engine:** `loadPreviews(projectId)` lädt für Bilder mit Hash und ohne lokalen Eintrag die Vorschau. `downloadOriginals(projectId, imageIds?)` (bisher `downloadMissingImages`) ersetzt Vorschauen und fehlende Einträge durch Originale. `SyncState.offline` (Default: aus auf Geräten, die das Projekt aus der Cloud geladen haben; das Gerät, das ein Projekt einschaltet, hat die Originale ohnehin).
+- **Engine:** `loadPreviews(projectId)` lädt für Bilder mit Hash und ohne lokalen Eintrag die Vorschau. `downloadOriginals(projectId, imageIds?)` (bisher `downloadMissingImages`) ersetzt Vorschauen und fehlende Einträge durch Originale. `SyncState.offline`: an auf dem Gerät, das den Sync einschaltet, aus auf Geräten, die das Projekt aus der Cloud laden.
 - **Auslöser:** Beim Öffnen eines synchronisierten Projekts nach dem Abgleich zuerst `loadPreviews`, dann bei `offline` `downloadOriginals`. „Offline verfügbar halten“ einschalten lädt sofort alle Originale. Sync ausschalten lädt vorher die fehlenden Originale (sonst bliebe ein lokales Projekt mit Vorschauen); scheitert das, wird nicht ausgeschaltet.
 - **Liste „In der Cloud“:** `refreshRemoteProjects` merkt sich die vollständige Liste und `serverTime` und fragt danach nur mit `since` ab. Abgefragt wird beim Anzeigen der Startseite, bei `visibilitychange`/`online` und alle 60 s. Tombstones in der Antwort entfernen Einträge aus der Liste und lösen für lokal synchronisierte Projekte die Tombstone-Regel aus.
 - **Tombstone-Regel** (`handleRemoteDeleted`, auch bei `410`/`409 deleted` im Abgleich): Keine lokalen Änderungen → lokale Kopie mit Bildern, Sync-Zustand und Outbox entfernen (ist das Projekt offen, zurück zur Startseite mit Hinweis). Sonst `SyncState.remoteDeleted = revision` und im Sync-Status „In der Cloud gelöscht“ mit „Wiederherstellen“ (`PUT` mit der Tombstone-Revision) und „Auch hier löschen“.
@@ -543,3 +552,17 @@ Unabhängig von der gewählten Option:
 - **Export:** `exportProject` nimmt für synchronisierte Projekte den Server-Weg (vorher `syncNow`, muss `idle` ohne lokale Änderungen enden) und schickt Einstellungen und eigene Vorlagen als JSON. Antwort und Downloads wie beim bisherigen Export (`/exports/:id/…`).
 
 **Tests:** API: Vorschau (Breiten, Rundung, Ausrichtung, kein EXIF, Owner-Isolation, ETag/304, Cache-Treffer, HEIC mit gefälschtem und — falls vorhanden — echtem Konverter, `415` ohne Konverter), Export eines synchronisierten Projekts aus Blobs (mit eigenem Template, fehlender Blob → `IMAGE_MISSING`). Web: Engine (Vorschau laden, Original ersetzt Vorschau, Outbox lädt nie Vorschauen hoch, Tombstone mit/ohne lokale Änderungen, Wiederherstellen), `since`-Liste. E2E (Token-Modus, zwei Geräte): B lädt ein Projekt und hat nur Vorschauen, „Offline verfügbar halten“ lädt Originale, Export auf B über den Server, A löscht „Überall“ → B verliert die Kopie bzw. fragt bei lokalen Änderungen.
+
+**Umgesetzt (18. November 2026)**, mit diesen Präzisierungen:
+
+- Commits: `7f2b08d` (API: Vorschau-Route, HEIC, Export aus Blobs), `83f54a0` (Web: Vorschauen, Offline, Überall löschen, Server-Export), dazu E2E und Doku.
+- HEIC: Ob sharp eine HEIF-Datei selbst dekodieren kann (AV1/AVIF ja, HEVC nein), prüft der Server mit einer Testdekodierung, nicht über `metadata()` (das gelingt auch bei HEVC). ImageMagick bekommt `-strip`, damit die von libheif schon angewandte Drehung nicht doppelt greift; `heif-dec`/`heif-convert` nummerieren bei mehreren Bildern die Ausgabe (`…-1.jpg`), das wird abgefangen. Erkannt wird `convert`/`magick` nur, wenn `-list format` HEIC lesend führt. Die Testdatei `packages/api/test-fixtures/red-blue.heic` (echtes HEVC, 364 Bytes) erzeugt `scripts/make-heic-fixture.mjs` mit ffmpeg/libx265 und einem minimalen HEIF-Container; der Test mit echtem Konverter läuft nur, wenn einer gefunden wird.
+- Export: Für synchronisierte Projekte ersetzt der Server **jeden** `metadata.path` aus dem Dokument (das ein Client geschrieben hat) durch den Blob-Pfad oder leer. Ein Pfad wie `/etc/passwd` im Dokument wird also nie gelesen (Test).
+- Vorschau-Antworten bei `415/422` tragen kein `ETag`/`Cache-Control`, damit ein später eingerichteter Konverter wirkt. Vorschauen und konvertierte Dateien liegen unter `PREVIEW_DIR/<ab>/`.
+- Web: Ein heruntergeladenes Original ersetzt die Objekt-URL der Vorschau im offenen Editor (ohne den Undo-Verlauf zu leeren). Bilder, die nur als Vorschau vorliegen, überspringt der Browser-Export ganz (auch nicht über ihre Objekt-URL), vorher lädt er die Originale der verwendeten Bilder.
+- Die Liste „In der Cloud“ fragt nach dem ersten vollständigen Abruf nur noch mit `since` ab, beim Anzeigen der Startseite, bei `visibilitychange`/`online` und alle 60 s (nur auf der Startseite und erst, wenn ein Abruf geklappt hat). Nach „Überall löschen“ wird die Liste vollständig neu geladen.
+- Status „in der Cloud gelöscht“ steht auch auf der Startseite am Projekt; der Sync-Zustand nicht geöffneter Projekte wird dafür beim Laden der Liste gelesen. „Auch hier löschen“ verwirft die lokalen Änderungen.
+- Sync ausschalten lädt zuerst die fehlenden Originale; fehlen danach noch welche, bleibt der Sync an und die App sagt, wie viele.
+- Tests: API 12 (`sync-preview.test.ts`: Breiten, Ausrichtung, kein EXIF, Transparenz, Cache, gleichzeitige Anfragen, 304, Owner-Isolation, HEIC mit gefälschtem und echtem Konverter, `415`, Export aus Blobs mit eigener Vorlage und ignoriertem Client-Pfad). Web 8 (Engine: Vorschau → Original, Vorschau nie hochladen, Offline, Teil-Download, Tombstone ohne/mit Änderungen, Wiederherstellen, „Überall löschen“ mit `409`, Tombstone aus der Liste). E2E: zweiter Test in `11-cloud-sync.spec.ts` (B hat nur Vorschauen, Export auf dem Server ohne `IMAGE_MISSING`, Offline lädt Originale, B ändert offline während A überall löscht → „Wiederherstellen“, A lädt es wieder, B löscht überall → A entfernt die Kopie mit Hinweis).
+
+**Restpunkte:** Aufräumen von Vorschau-Cache, Tombstones und nicht mehr referenzierten Blobs (Etappe 6, Entscheidung 13). Ein Gerät, das „Original bei Bedarf“ nutzt, zeigt beim Zoomen weiterhin die 1024-px-Vorschau. Auf dem importierenden Gerät zeigen Browser außer Safari HEIC-Originale weiterhin nicht an (die Vorschau-Route hilft nur Geräten ohne Original). Aus Etappe 3/4 offen: Originale von Google Photos/immich über deren API holen, Hinweis „überschrieben“ nur auf dem zusammenführenden Gerät, „Löschen vs. Ändern“ ohne Hinweis.

@@ -40,6 +40,27 @@ function localImageCount(page: Page, projectName: string): Promise<number> {
   }, projectName);
 }
 
+/** Images of the project in IndexedDB: previews from the server vs. originals */
+function imageKinds(page: Page, projectName: string): Promise<{ previews: number; originals: number }> {
+  return page.evaluate(async (name) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const r = indexedDB.open('memoryink');
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+    const all = <T,>(store: string) =>
+      new Promise<T[]>((resolve) => {
+        const r = db.transaction(store).objectStore(store).getAll();
+        r.onsuccess = () => resolve(r.result as T[]);
+      });
+    const projects = await all<{ id: string; name: string }>('projects');
+    const id = projects.find((p) => p.name === name)?.id;
+    const images = (await all<{ projectId: string; preview?: boolean }>('images')).filter((i) => i.projectId === id);
+    db.close();
+    return { previews: images.filter((i) => i.preview).length, originals: images.filter((i) => !i.preview).length };
+  }, projectName);
+}
+
 test.describe('Cloud-Sync zwischen zwei Geräten (MEMORYINK_AUTH=token)', () => {
   test.skip(!WEB || !TOKEN, 'benötigt E2E_TOKEN_WEB und E2E_TOKEN (API im token-Modus)');
   test.use({ baseURL: WEB });
@@ -95,7 +116,7 @@ test.describe('Cloud-Sync zwischen zwei Geräten (MEMORYINK_AUTH=token)', () => 
     await expect(b.locator('.page-thumbnail')).toHaveCount(pagesA);
     await expect(b.getByTestId('sync-status')).toHaveAttribute('data-phase', 'idle', { timeout: 20_000 });
     await expect.poll(() => localImageCount(b, projectName), { timeout: 20_000 }).toBe(2);
-    // The downloaded originals are shown (object URLs, not empty paths)
+    // The downloaded previews are shown (object URLs, not empty paths)
     await expect(b.locator('img[src^="blob:"]').first()).toBeVisible({ timeout: 10_000 });
 
     // ---- Gerät A ändert (Seite hinzufügen) → Push als Fast-Forward
@@ -187,6 +208,118 @@ test.describe('Cloud-Sync zwischen zwei Geräten (MEMORYINK_AUTH=token)', () => 
     await expect(merger.locator('.template-card.selected')).toHaveAttribute('title', theirs!);
     // the restore is a normal edit that is synced
     await expect(merger.getByTestId('sync-status')).toHaveAttribute('data-revision', '7', { timeout: 20_000 });
+
+    await deviceA.close();
+    await deviceB.close();
+  });
+
+  test('Zweites Gerät: Vorschauen, Export auf dem Server, offline, überall löschen', async ({ browser }) => {
+    test.setTimeout(300_000);
+    const name = `Zweitgerät ${Date.now()}`;
+    const openFromStart = async (p: Page) => {
+      await p.reload();
+      await p
+        .getByTestId('saved-projects')
+        .getByRole('listitem')
+        .filter({ hasText: name })
+        .first()
+        .getByRole('button', { name: 'Öffnen' })
+        .click();
+      await expect(p.getByTestId('sync-status')).not.toHaveAttribute('data-phase', 'off', { timeout: 20_000 });
+    };
+    const loadFromCloud = async (p: Page) => {
+      const item = p.getByTestId('remote-projects').getByRole('listitem').filter({ hasText: name }).first();
+      await expect(item).toBeVisible({ timeout: 20_000 });
+      await item.getByRole('button', { name: 'Laden' }).click();
+      await expect(p.getByTestId('sync-status')).toHaveAttribute('data-phase', 'idle', { timeout: 20_000 });
+    };
+    const deleteEverywhereFrom = async (p: Page) => {
+      await p.reload();
+      const item = p.getByTestId('saved-projects').getByRole('listitem').filter({ hasText: name }).first();
+      await item.getByRole('button', { name: 'Löschen' }).click();
+      const dialog = p.getByTestId('delete-dialog');
+      await expect(dialog).toBeVisible();
+      await dialog.getByTestId('delete-everywhere').click();
+      await expect(dialog).toBeHidden({ timeout: 10_000 });
+      await expect(p.getByTestId('saved-projects').getByRole('listitem').filter({ hasText: name })).toHaveCount(0);
+    };
+
+    // ---- Gerät A: Projekt mit zwei Bildern in der Cloud sichern
+    const deviceA = await browser.newContext();
+    const a = await deviceA.newPage();
+    const files = await Promise.all(
+      [90, 170].map(async (gray, i) => {
+        const file = path.join(tmpDir, `second-${i}.png`);
+        fs.writeFileSync(file, await createTestPng(1600, 1200, gray));
+        return file;
+      }),
+    );
+    await importImages(a, files, name);
+    await a.getByRole('button', { name: /Layout generieren/i }).click();
+    await expect(a.getByTitle(/Rückgängig/i)).toBeVisible({ timeout: 5000 });
+    await a.getByTestId('sync-enable').click();
+    await login(a);
+    await expect(a.getByTestId('sync-status')).toHaveAttribute('data-phase', 'idle', { timeout: 30_000 });
+
+    // ---- Gerät B: lädt das Projekt — zuerst nur Vorschauen
+    const deviceB = await browser.newContext();
+    const b = await deviceB.newPage();
+    await b.goto('/');
+    await b.getByTestId('remote-projects').getByRole('button', { name: 'Anmelden' }).click();
+    await login(b);
+    await loadFromCloud(b);
+    await expect.poll(() => imageKinds(b, name), { timeout: 20_000 }).toEqual({ previews: 2, originals: 0 });
+    await expect(b.locator('img[src^="blob:"]').first()).toBeVisible({ timeout: 10_000 });
+    const statusB = b.getByTestId('sync-status');
+    await statusB.click();
+    await expect(b.getByTestId('sync-previews')).toContainText('2 Bild(er) nur als Vorschau');
+    await expect(b.getByTestId('sync-offline')).not.toBeChecked();
+    await statusB.click();
+
+    // ---- Export auf B läuft auf dem Server (aus den Originalen), ohne Originale zu laden
+    await b.getByRole('button', { name: 'Exportieren →' }).click();
+    await b.getByRole('button', { name: 'PDF exportieren' }).click();
+    const result = b.getByTestId('export-result');
+    await expect(result).toBeVisible({ timeout: 150_000 });
+    const href = await result.getByRole('link', { name: /Innenteil/ }).getAttribute('href');
+    expect(href).toMatch(/\/exports\/[^/]+\//); // POST /projects/:id/export, not /tmp-exports
+    const reportHref = await result.getByRole('link', { name: /Prüfbericht|Bericht|report/i }).getAttribute('href');
+    const report = await (await b.request.get(reportHref!, { headers: { authorization: `Bearer ${TOKEN}` } })).json();
+    expect(JSON.stringify(report.issues ?? [])).not.toContain('IMAGE_MISSING');
+    // Print resolution came from the originals (1600 px), not from the 1024 px previews
+    expect(await imageKinds(b, name)).toEqual({ previews: 2, originals: 0 });
+    await b.getByRole('button', { name: /Zurück/i }).click();
+    await expect(b.getByTitle(/Rückgängig/i)).toBeVisible({ timeout: 5000 });
+
+    // ---- „Offline verfügbar halten“ lädt die Originale
+    await statusB.click();
+    await b.getByTestId('sync-offline').check();
+    await expect.poll(() => imageKinds(b, name), { timeout: 20_000 }).toEqual({ previews: 0, originals: 2 });
+    await expect(b.getByTestId('sync-previews')).toHaveCount(0);
+    await statusB.click();
+
+    // ---- B ändert offline, A löscht überall → B fragt nach und stellt wieder her
+    await deviceB.setOffline(true);
+    await b.getByRole('button', { name: '+ Seite hinzufügen' }).click();
+    await expect(statusB).toHaveAttribute('data-phase', 'error', { timeout: 20_000 });
+    await deleteEverywhereFrom(a);
+    await deviceB.setOffline(false);
+    await expect(statusB).toHaveAttribute('data-phase', 'deleted', { timeout: 20_000 });
+    await b.getByTestId('sync-restore').click();
+    await expect(statusB).toHaveAttribute('data-phase', 'idle', { timeout: 20_000 });
+
+    // ---- A sieht das Projekt wieder unter „In der Cloud“ und lädt es
+    await a.reload();
+    await loadFromCloud(a);
+    const pagesB = await b.locator('.page-thumbnail').count();
+    await expect(a.locator('.page-thumbnail')).toHaveCount(pagesB, { timeout: 20_000 });
+
+    // ---- B löscht überall → A (ohne lokale Änderungen) entfernt die Kopie mit Hinweis
+    await deleteEverywhereFrom(b);
+    await a.reload();
+    await expect(a.getByTestId('sync-notice')).toContainText(name, { timeout: 20_000 });
+    await expect(a.getByTestId('saved-projects').getByRole('listitem').filter({ hasText: name })).toHaveCount(0);
+    await expect(a.getByTestId('remote-projects').getByRole('listitem').filter({ hasText: name })).toHaveCount(0);
 
     await deviceA.close();
     await deviceB.close();
