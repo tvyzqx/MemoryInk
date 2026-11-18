@@ -10,7 +10,6 @@ import type { FastifyInstance } from 'fastify';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mi-api-syncdoc-'));
 process.env.DATA_DIR = dataDir;
 process.env.EXPORT_DIR = path.join(dataDir, 'exports');
-process.env.UPLOAD_DIR = path.join(dataDir, 'uploads');
 process.env.TEMP_DIR = path.join(dataDir, 'tmp');
 
 const { buildApp } = await import('./app.js');
@@ -245,51 +244,6 @@ describe('GET /sync/projects', () => {
   });
 });
 
-describe('fine-grained /projects routes for synced projects (decision 10)', () => {
-  it('reads the document and refuses writes with 409', async () => {
-    const get = await app.inject({ method: 'GET', url: '/projects/p-1', headers: bearer(tokenA) });
-    expect(get.statusCode).toBe(200);
-    expect(get.json().name).toBe('Urlaub');
-    expect(get.json().pages[0].id).toBe('page-1');
-
-    const list = await app.inject({ method: 'GET', url: '/projects', headers: bearer(tokenA) });
-    expect(list.json()).toEqual(
-      expect.arrayContaining([expect.objectContaining({ id: 'p-1', pageCount: 1, imageCount: 1 })]),
-    );
-
-    const patch = await app.inject({
-      method: 'PATCH',
-      url: '/projects/p-1',
-      headers: bearer(tokenA),
-      payload: { name: 'am Sync vorbei' },
-    });
-    expect(patch.statusCode).toBe(409);
-    expect(patch.headers.deprecation).toBe('true');
-    const del = await app.inject({ method: 'DELETE', url: '/projects/p-1', headers: bearer(tokenA) });
-    expect(del.statusCode).toBe(409);
-  });
-
-  it('keeps writes for legacy projects, marked as deprecated', async () => {
-    const res = await app.inject({
-      method: 'POST',
-      url: '/projects',
-      headers: bearer(tokenA),
-      payload: { name: 'Alt', bookTemplateId: 'classic-a4', size: { width: 210, height: 297, unit: 'mm' } },
-    });
-    expect(res.statusCode).toBe(200);
-    expect(res.headers.deprecation).toBe('true');
-    const patch = await app.inject({
-      method: 'PATCH',
-      url: `/projects/${res.json().id}`,
-      headers: bearer(tokenA),
-      payload: { name: 'Alt 2' },
-    });
-    expect(patch.statusCode).toBe(200);
-    // never synced: not part of the sync list and not readable via /sync
-    expect((await getDoc(tokenA, res.json().id)).statusCode).toBe(404);
-  });
-});
-
 describe('DELETE /sync/projects/:id', () => {
   it('needs If-Match, checks the revision and leaves a tombstone', async () => {
     const del = (token: string, rev?: number) =>
@@ -312,7 +266,6 @@ describe('DELETE /sync/projects/:id', () => {
     expect(list.json().projects).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: 'p-nohash', deleted: true, revision: 3 })]),
     );
-    expect((await app.inject({ method: 'GET', url: '/projects/p-nohash', headers: bearer(tokenA) })).statusCode).toBe(404);
 
     // stale write against the tombstone: 409 with deleted flag; with its revision: restored
     const stale = await putDoc(tokenA, 'p-nohash', doc('p-nohash'), 2);

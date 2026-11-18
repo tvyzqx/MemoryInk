@@ -7,7 +7,6 @@ import type { FastifyInstance } from 'fastify';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mi-api-gphotos-'));
 process.env.DATA_DIR = dataDir;
 process.env.EXPORT_DIR = path.join(dataDir, 'exports');
-process.env.UPLOAD_DIR = path.join(dataDir, 'uploads');
 process.env.TEMP_DIR = path.join(dataDir, 'tmp');
 process.env.GOOGLE_CLIENT_ID = 'client-id';
 process.env.GOOGLE_CLIENT_SECRET = 'client-secret';

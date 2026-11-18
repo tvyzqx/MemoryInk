@@ -13,7 +13,6 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 3001
-      UPLOAD_DIR: /app/data/uploads
       EXPORT_DIR: /app/data/exports
       MAX_CONCURRENT_EXPORTS: 2
       # Anmeldung: none (offen, Nutzer "local"), token (Nutzer per CLI) oder proxy (Authelia & Co.)

@@ -103,8 +103,7 @@ interface FileDeps {
 }
 
 /**
- * Remove all server data of a user: projects (synced, tombstones and legacy ones incl. their
- * upload files) and blob rows; then the files no other user has. `markReset` records the time,
+ * Remove all server data of a user: projects (documents, tombstones, stored exports) and blob rows; then the files no other user has. `markReset` records the time,
  * so other devices detach their copies instead of uploading them again.
  */
 export async function deleteAccountData(userId: string, deps: FileDeps, markReset = true): Promise<DeletedData> {

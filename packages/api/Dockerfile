@@ -76,13 +76,12 @@ COPY --from=builder /app/packages/api/dist ./packages/api/dist
 COPY templates ./templates
 
 # Optional: mount ICC profiles (e.g. ISOcoated_v2_eci.icc for Fogra39) here
-RUN mkdir -p /app/data/uploads /app/data/exports /app/data/tmp /app/icc
+RUN mkdir -p /app/data/exports /app/data/tmp /app/icc
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3001 \
     DATA_DIR=/app/data \
-    UPLOAD_DIR=/app/data/uploads \
     EXPORT_DIR=/app/data/exports \
     TEMP_DIR=/app/data/tmp \
     TEMPLATES_DIR=/app/templates \

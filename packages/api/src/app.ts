@@ -6,8 +6,6 @@ import staticFiles from '@fastify/static';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 
-import { projectRoutes } from './routes/projects.js';
-import { uploadRoutes } from './routes/upload.js';
 import { exportRoutes } from './routes/export.js';
 import { immichRoutes } from './routes/immich.js';
 import { googlePhotosRoutes } from './routes/google-photos.js';
@@ -29,7 +27,6 @@ export interface AppOptions {
   auth?: AuthConfig;
   sessionSecret?: string;
   logger?: FastifyServerOptions['logger'];
-  uploadDir?: string;
   /** Storage for sync blobs (default: FsBlobStore in BLOB_DIR or DATA_DIR/blobs) */
   blobStore?: BlobStore;
   /** Max. size of one sync blob in bytes (default: BLOB_MAX_BYTES or 50 MB) */
@@ -50,7 +47,6 @@ const GC_FIRST_RUN_MS = 10 * 60_000;
 /** Build the API server (without listening) — used by index.ts and the tests */
 export async function buildApp(options: AppOptions = {}): Promise<FastifyInstance> {
   const auth = options.auth ?? parseAuthConfig();
-  const uploadDir = options.uploadDir ?? process.env.UPLOAD_DIR ?? './data/uploads';
   const blobStore = options.blobStore ?? new FsBlobStore(blobDir());
   const ops: OpsConfig = { ...parseOpsConfig(), ...options.ops };
   const previewDir = path.resolve(options.previewDir ?? defaultPreviewDir());
@@ -97,9 +93,9 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     },
   });
 
-  // Only provides reply.sendFile — uploads and exports are served by validated routes
+  // Only provides reply.sendFile — exports are served by validated routes (with their own root)
   await fastify.register(staticFiles, {
-    root: path.resolve(uploadDir),
+    root: path.resolve(process.env.EXPORT_DIR ?? './data/exports'),
     serve: false,
     decorateReply: true,
   });
@@ -136,20 +132,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
           logout: 'DELETE /session',
         },
         projects: {
-          list: 'GET /projects',
-          get: 'GET /projects/:id',
-          create: 'POST /projects',
-          update: 'PATCH /projects/:id',
-          delete: 'DELETE /projects/:id',
-          addPage: 'POST /projects/:id/pages',
-          updatePage: 'PATCH /projects/:id/pages/:pageId',
-          deletePage: 'DELETE /projects/:id/pages/:pageId',
-          updateCover: 'PATCH /projects/:id/cover',
-          putBackCover: 'PUT /projects/:id/back-cover',
-          deleteBackCover: 'DELETE /projects/:id/back-cover',
-          upload: 'POST /projects/:id/upload',
-          image: 'GET /uploads/:filename',
-          export: 'POST /projects/:id/export',
+          export: 'POST /projects/:id/export (synced project, from its originals)',
         },
         sync: {
           missingBlobs: 'POST /sync/blobs/missing { sha256: string[] }',
@@ -171,8 +154,6 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   });
 
   await fastify.register(authRoutes, { auth });
-  await fastify.register(projectRoutes);
-  await fastify.register(uploadRoutes);
   await fastify.register(exportRoutes, { derivatives });
   await fastify.register(immichRoutes);
   await fastify.register(googlePhotosRoutes);

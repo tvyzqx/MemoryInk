@@ -6,6 +6,8 @@ Das Web-Frontend speichert Projekte und Originalbilder heute nur lokal in Indexe
 
 ---
 
+
+> **Nachtrag 18. November 2026:** Die feingranulare Projekt-API (`/projects` anlegen/ändern, `/pages`, `/cover`, `/back-cover`, `/projects/:id/upload`, `/uploads/*`) ist entfernt. Projekte entstehen und ändern sich nur noch über `/sync/projects`; Entscheidung 10 (409 für synchronisierte Projekte) ist damit gegenstandslos. Abschnitte, die die alten Routen beschreiben, sind Geschichte.
 ## 1. Ziele und Nicht-Ziele
 
 **Ziele**
@@ -683,7 +685,7 @@ DELETE /account/data        — Body {confirm: <Nutzername>} → {projects, blob
 - Aufräumjob: Abgelaufene Tombstones nehmen `pages`, `images` und `project_documents` per `ON DELETE CASCADE` mit (better-sqlite3 schaltet Fremdschlüssel ein). Die Sperre pro Hash (`BlobLocks`) gilt nur im API-Prozess; läuft `memoryink gc` parallel zur API, bleibt ein sehr kleines Fenster, in dem ein gerade wieder hochgeladenes Original verschwinden kann. Der nächste Lauf entfernt dann die Zeile ohne Datei, und der Client lädt über `422 missingBlobs` neu hoch. Für den Normalfall reicht deshalb der Job im API-Prozess.
 - Vorschau-Cache: Ein Cache-Treffer setzt die Änderungszeit neu (`utimes`), auch für umgewandelte HEIC-Dateien (`.full.jpg`), die der Export nutzt.
 - Kontingent: geprüft vor dem Lesen des Bodys (`Content-Length`) und nach dem Hashen mit der echten Größe; Bilder, die das Konto schon hat, zählen nicht. Dokumente und Vorschauen zählen nicht.
-- „Cloud-Daten löschen“ entfernt auch Projekte der alten Einzel-Endpunkte (mit ihren Dateien unter `UPLOAD_DIR` und Exportordnern). `user delete` macht dasselbe ohne `data_reset_at` und löscht danach Sitzungen und Nutzer.
+- „Cloud-Daten löschen“ entfernt alle Projekte des Nutzers (Dokumente, Tombstones, Exportordner). `user delete` macht dasselbe ohne `data_reset_at` und löscht danach Sitzungen und Nutzer.
 - ZIP: Projektordner und Dateinamen werden für Dateisysteme bereinigt (`Sommer/Herbst: 2026` → `Sommer_Herbst_ 2026-<id>`), doppelte Bildnamen pro Projekt bekommen `-2`, `-3`; `account.json` listet pro Projekt die Zahl der Bilder und der fehlenden Originale. Originale werden unkomprimiert und lazy aus dem Store gelesen.
 - Web: `SyncInfo.quotaFull` steuert den Status „Cloud-Speicher voll“; die Outbox bricht beim ersten `507` ab (die anderen passen auch nicht) und versucht es mit Backoff erneut. `detach` leert die Outbox des Projekts. Der Konto-Bereich erscheint bei `none` nur, wenn der Server Daten des Nutzers `local` hat.
 - Tests: API 21 (`ops.test.ts`: Konfiguration, Aufräumjob mit Schonfrist, Probelauf, Tombstone-Bilder, geteilter Hash, Wiederherstellen nach dem Aufräumen → `422`, Tombstone-TTL, Vorschau-Cache verwaist und LRU, Zeilen ohne Datei, verwaiste/temporäre Dateien und Sitzungen, Kontingent mit Dedupe und Override, `GET /account`, ZIP-Inhalt mit `unzip`, Owner-Isolation, Löschen mit Bestätigung, `resetAt` in Liste/`404`/`409`, `/health` mit `503`, `/metrics` lokal/Proxy/remote/Token; `cli.test.ts`: `quota`, `export`, `delete --yes`, `gc`, `stats`). Web 4 (Engine: `507` hält die Outbox und endet später, Reset trennt beim Push und beim Pull, verlorenes Projekt wird neu angelegt, älterer Reset trennt nicht). E2E: `12-account.spec.ts` (eigener Nutzer `e2e-konto`: Speicheranzeige, ZIP-Download, Gerät B lädt, A löscht die Cloud-Daten, B trennt sein Projekt mit Hinweis). Nebenbei: Race in `01-import.spec.ts` (IndexedDB wurde vor dem Speichern gelesen) behoben.

@@ -12,7 +12,6 @@ import type { FastifyInstance } from 'fastify';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mi-api-import-'));
 process.env.DATA_DIR = dataDir;
 process.env.EXPORT_DIR = path.join(dataDir, 'exports');
-process.env.UPLOAD_DIR = path.join(dataDir, 'uploads');
 process.env.TEMP_DIR = path.join(dataDir, 'tmp');
 delete process.env.QUOTA_BYTES;
 delete process.env.BLOB_DIR;

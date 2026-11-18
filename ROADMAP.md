@@ -54,6 +54,7 @@
 - [x] Alte Seiten-API (`/projects/:id/pages`, `/cover`, `/back-cover`) speichert die Seitenfarbe (`pages.background`, Migration)
 - [x] Vorlagen-Editor: Rückgängig/Wiederholen, Hilfslinien zum Einrasten an Seite und anderen Plätzen, Zeichenfläche im Seitenformat des Projekts (ohne Projekt wählbar)
 - [x] Eigene Vorlagen: Bibliothek im Browser, Kopie im Projekt (`project.templates`, Sync-Einheit `template`, Export nutzt sie), „Layout anpassen…“ und „Speichern & auf Seite anwenden“ aus dem Seiten-Editor
+- [x] Alte feingranulare Projekt-API entfernt (nur noch `/sync/projects` und `POST /projects/:id/export`; Migration löscht nie synchronisierte Projekte und die Tabellen `pages`/`images`)
 - [x] Seiten-Editor: Zoom per Tastatur (+ / − / 0), Ausschnitt per Pfeiltasten, „Ausschnitt zentrieren“ in der Bildleiste, Zoom/Ausschnitt im Rückgängig-Verlauf
 - [ ] (zurückgestellt) Projekt mit Originalen als Datei sichern/öffnen, ohne Cloud
 

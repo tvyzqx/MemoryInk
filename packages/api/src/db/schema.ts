@@ -30,38 +30,6 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
-  CREATE TABLE IF NOT EXISTS pages (
-    id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL,
-    template_id TEXT NOT NULL,
-    position INTEGER NOT NULL,
-    is_cover INTEGER NOT NULL DEFAULT 0,
-    content TEXT NOT NULL DEFAULT '[]',
-    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
-  );
-
-  CREATE TABLE IF NOT EXISTS images (
-    id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL,
-    filename TEXT NOT NULL,
-    original_path TEXT NOT NULL,
-    stored_path TEXT NOT NULL,
-    thumbnail_path TEXT,
-    width INTEGER NOT NULL,
-    height INTEGER NOT NULL,
-    file_size INTEGER NOT NULL,
-    mime_type TEXT NOT NULL,
-    exif_data TEXT NOT NULL DEFAULT '{}',
-    used INTEGER NOT NULL DEFAULT 0,
-    group_name TEXT,
-    created_at TEXT NOT NULL,
-    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_pages_project ON pages(project_id);
-  CREATE INDEX IF NOT EXISTS idx_images_project ON images(project_id);
-  -- is_cover: 0 = content page, 1 = front cover, 2 = back cover (at most one each)
-  CREATE UNIQUE INDEX IF NOT EXISTS idx_pages_cover ON pages(project_id, is_cover) WHERE is_cover > 0;
 `);
 
 // ============================================
@@ -94,10 +62,8 @@ export function addColumnIfMissing(table: string, column: string, definition: st
   return true;
 }
 
-// Projects created before stage 1 have no owner (NULL) — see claimLegacyProjects()
+// Projects created before stage 1 (or while the auth was off) — see claimLegacyProjects()
 addColumnIfMissing('projects', 'owner_id', 'TEXT REFERENCES users(id)');
-// Page colour (`Page.background`, #rrggbb) of projects edited through the fine-grained page API
-addColumnIfMissing('pages', 'background', 'TEXT');
 db.exec('CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(owner_id)');
 
 // ============================================
@@ -124,7 +90,7 @@ db.exec(`
 // Project documents (cloud sync stage 3)
 // ============================================
 // project_documents holds the authoritative BookProject JSON of synced projects (decision 9).
-// projects.revision = 0: never written via sync (legacy project of the fine-grained API).
+// projects.revision = 0 only for rows of the removed fine-grained API (deleted below).
 
 addColumnIfMissing('projects', 'revision', 'INTEGER NOT NULL DEFAULT 0');
 addColumnIfMissing('projects', 'deleted_at', 'TEXT');
@@ -169,6 +135,18 @@ db.exec(`
     conflict TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_sync_conflicts_project ON sync_conflicts(project_id, id);
+`);
+
+// ============================================
+// Removed fine-grained project API (POST /projects, /pages, /cover, /upload, …)
+// ============================================
+// Projects are only written through /sync/projects. Projects never written via sync and the
+// page/image tables of that API are dropped (files in the former UPLOAD_DIR are not used).
+
+db.exec(`
+  DELETE FROM projects WHERE revision = 0;
+  DROP TABLE IF EXISTS pages;
+  DROP TABLE IF EXISTS images;
 `);
 
 export function getMeta(key: string): string | null {

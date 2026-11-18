@@ -28,7 +28,6 @@ legacy.close();
 process.env.DATA_DIR = dataDir;
 const { db, addColumnIfMissing, closeDb } = await import('./schema.js');
 const users = await import('../services/user-service.js');
-const projectService = await import('../services/project-service.js');
 
 afterAll(() => {
   closeDb();
@@ -42,51 +41,49 @@ const owners = () =>
     ),
   );
 
-describe('migration of pre-auth databases', () => {
-  it('adds projects.owner_id idempotently and keeps the data', () => {
+describe('migration of old databases', () => {
+  it('adds owner_id, revision, deleted_at and project_documents idempotently', () => {
     const cols = (db.prepare('PRAGMA table_info(projects)').all() as Array<{ name: string }>).map((c) => c.name);
-    expect(cols).toContain('owner_id');
+    expect(cols).toEqual(expect.arrayContaining(['owner_id', 'revision', 'deleted_at']));
     expect(addColumnIfMissing('projects', 'owner_id', 'TEXT')).toBe(false);
-    expect(owners()).toEqual({ old1: null, old2: null });
-    expect(projectService.getProject('old1')?.name).toBe('Altes Projekt');
-  });
-
-  it('adds pages.background (page colour) without touching existing pages', () => {
-    const cols = (db.prepare('PRAGMA table_info(pages)').all() as Array<{ name: string }>).map((c) => c.name);
-    expect(cols).toContain('background');
-    const page = projectService.getProject('old1')!.pages[0]!;
-    expect(page).toEqual({ id: 'pg1', templateId: 'full-bleed', content: [] });
-    expect(projectService.updatePage('old1', 'pg1', { background: '#abcdef' })?.background).toBe('#abcdef');
-  });
-
-  it('adds revision, deleted_at and project_documents for the document sync (stage 3)', () => {
-    const cols = (db.prepare('PRAGMA table_info(projects)').all() as Array<{ name: string }>).map((c) => c.name);
-    expect(cols).toEqual(expect.arrayContaining(['revision', 'deleted_at']));
-    expect(db.prepare('SELECT revision, deleted_at FROM projects WHERE id = ?').get('old1')).toEqual({
-      revision: 0,
-      deleted_at: null,
-    });
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'project_documents'").get()).toBeTruthy();
   });
 
-  it('gives legacy projects to "local" while the auth is off', () => {
+  it('drops the projects and tables of the removed fine-grained API', () => {
+    expect(owners()).toEqual({});
+    for (const table of ['pages', 'images']) {
+      expect(db.prepare('SELECT name FROM sqlite_master WHERE name = ?').get(table), table).toBeUndefined();
+    }
+  });
+});
+
+describe('projects without owner (created while the auth was off)', () => {
+  const add = (id: string, owner: string | null) =>
+    db
+      .prepare(
+        `INSERT INTO projects (id, name, book_template_id, size_width, size_height, created_at, updated_at, owner_id, revision)
+         VALUES (?, 'P', 'classic', 210, 210, '2026-01-01', '2026-01-01', ?, 1)`,
+      )
+      .run(id, owner);
+
+  it('go to "local" while the auth is off', () => {
+    add('p1', null);
+    add('p2', null);
     expect(users.claimLegacyProjects('none')).toBe(2);
     expect(users.claimLegacyProjects('none')).toBe(0);
-    expect(owners()).toEqual({ old1: 'local', old2: 'local' });
+    expect(owners()).toEqual({ p1: 'local', p2: 'local' });
   });
 
-  it('does nothing in token mode before the first user exists', () => {
+  it('stay with "local" in token mode before the first user exists', () => {
     expect(users.claimLegacyProjects('token')).toBe(0);
-    expect(owners()).toEqual({ old1: 'local', old2: 'local' });
+    expect(owners()).toEqual({ p1: 'local', p2: 'local' });
   });
 
-  it('moves them to the first created user once the auth is on — later users get nothing', () => {
+  it('move to the first created user once the auth is on — later users get nothing', () => {
     const first = users.createUser('erste').user;
     users.createUser('zweite');
     expect(users.claimLegacyProjects('token')).toBe(2);
-    expect(owners()).toEqual({ old1: first.id, old2: first.id });
+    expect(owners()).toEqual({ p1: first.id, p2: first.id });
     expect(users.claimLegacyProjects('token')).toBe(0);
-    expect(projectService.listProjects(first.id).map((p) => p.id).sort()).toEqual(['old1', 'old2']);
-    expect(projectService.listProjects(users.getUserByName('zweite')!.id)).toEqual([]);
   });
 });

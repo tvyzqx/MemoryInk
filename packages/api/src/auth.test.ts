@@ -8,7 +8,6 @@ import type { FastifyInstance, InjectOptions } from 'fastify';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mi-api-auth-'));
 process.env.DATA_DIR = dataDir;
 process.env.EXPORT_DIR = path.join(dataDir, 'exports');
-process.env.UPLOAD_DIR = path.join(dataDir, 'uploads');
 process.env.TEMP_DIR = path.join(dataDir, 'tmp');
 
 const { buildApp } = await import('./app.js');
@@ -34,12 +33,36 @@ afterAll(async () => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-const projectBody = {
-  name: 'Urlaub',
-  bookTemplateId: 'travel-adventure',
-  size: { width: 210, height: 210, unit: 'mm' },
-  bleed: 3,
-};
+let docSeq = 0;
+
+/** PUT /sync/projects/:id body of a new project (the only way to write a project) */
+function newProject(): { id: string; url: string; payload: unknown } {
+  const id = `auth-p${++docSeq}`;
+  const document = {
+    id,
+    name: 'Urlaub',
+    createdAt: '2026-11-18T10:00:00.000Z',
+    updatedAt: '2026-11-18T10:00:00.000Z',
+    bookTemplateId: 'travel-adventure',
+    size: { width: 210, height: 210, unit: 'mm' },
+    bleed: 3,
+    cover: { id: `${id}-cover`, templateId: 'full-bleed', content: [] },
+    pages: [{ id: `${id}-page`, templateId: 'full-bleed', content: [] }],
+    images: [],
+    fonts: [],
+  };
+  return { id, url: `/sync/projects/${id}`, payload: { document, baseRevision: 0 } };
+}
+
+/** Write a new project; returns the response and the project id */
+async function putProject(a: FastifyInstance, options: Omit<InjectOptions, 'method' | 'url' | 'payload'> = {}) {
+  const p = newProject();
+  const res = await a.inject({ ...options, method: 'PUT', url: p.url, payload: p.payload as InjectOptions['payload'] });
+  return { res, id: p.id };
+}
+
+const listIds = async (a: FastifyInstance, options: Omit<InjectOptions, 'method' | 'url'> = {}) =>
+  ((await a.inject({ ...options, method: 'GET', url: '/sync/projects' })).json().projects as Array<{ id: string }>).map((p) => p.id);
 
 function bearer(token: string) {
   return { authorization: `Bearer ${token}` };
@@ -132,12 +155,12 @@ describe('MEMORYINK_AUTH=none', () => {
     const s = (await a.inject({ method: 'GET', url: '/session' })).json();
     expect(s).toMatchObject({ authMode: 'none', authenticated: true, userId: 'local' });
 
-    const created = await a.inject({ method: 'POST', url: '/projects', payload: projectBody });
-    expect(created.statusCode).toBe(200);
-    expect(projectService.getProjectOwner(created.json().id)).toBe('local');
-    const list = (await a.inject({ method: 'GET', url: '/projects' })).json() as Array<{ id: string }>;
-    expect(list.map((p) => p.id)).toContain(created.json().id);
-    expect((await a.inject({ method: 'DELETE', url: `/projects/${created.json().id}` })).statusCode).toBe(200);
+    const created = await putProject(a);
+    expect(created.res.statusCode).toBe(201);
+    expect(projectService.getProjectOwner(created.id)).toBe('local');
+    expect(await listIds(a)).toContain(created.id);
+    const del = await a.inject({ method: 'DELETE', url: `/sync/projects/${created.id}`, headers: { 'if-match': '"1"' } });
+    expect(del.statusCode).toBe(200);
   });
 
   it('still accepts POST /session { userId } but rejects tokens instead', async () => {
@@ -172,13 +195,13 @@ describe('MEMORYINK_AUTH=token', () => {
     }
     expect((await a.inject({ method: 'GET', url: '/session' })).json()).toEqual({ authMode: 'token', authenticated: false });
     const protectedRoutes: InjectOptions[] = [
-      { method: 'GET', url: '/projects' },
-      { method: 'GET', url: '/projects/x' },
-      { method: 'POST', url: '/projects', payload: projectBody, headers: CSRF },
+      { method: 'GET', url: '/sync/projects' },
+      { method: 'GET', url: '/sync/projects/x' },
+      { method: 'PUT', url: newProject().url, payload: newProject().payload as InjectOptions['payload'], headers: CSRF },
+      { method: 'POST', url: '/projects/x/export', payload: {}, headers: CSRF },
       { method: 'POST', url: '/export', headers: CSRF },
       { method: 'GET', url: '/exports/x/a.pdf' },
       { method: 'GET', url: '/tmp-exports/tmp-1-aaaaaaaaaaaa/a.pdf' },
-      { method: 'GET', url: '/uploads/abc.jpg' },
       { method: 'GET', url: '/api/immich/albums' },
       { method: 'GET', url: '/api/google-photos/status' },
     ];
@@ -189,12 +212,12 @@ describe('MEMORYINK_AUTH=token', () => {
   });
 
   it('accepts a valid bearer token and rejects a wrong one', async () => {
-    expect((await a.inject({ method: 'GET', url: '/projects', headers: bearer(alice.token) })).statusCode).toBe(200);
-    expect((await a.inject({ method: 'GET', url: '/projects', headers: bearer('mi_wrong') })).statusCode).toBe(401);
-    expect((await a.inject({ method: 'GET', url: '/projects', headers: { authorization: 'Basic abc' } })).statusCode).toBe(401);
+    expect((await a.inject({ method: 'GET', url: '/sync/projects', headers: bearer(alice.token) })).statusCode).toBe(200);
+    expect((await a.inject({ method: 'GET', url: '/sync/projects', headers: bearer('mi_wrong') })).statusCode).toBe(401);
+    expect((await a.inject({ method: 'GET', url: '/sync/projects', headers: { authorization: 'Basic abc' } })).statusCode).toBe(401);
     // No CSRF header needed with a bearer token
-    const res = await a.inject({ method: 'POST', url: '/projects', payload: projectBody, headers: bearer(alice.token) });
-    expect(res.statusCode).toBe(200);
+    const { res } = await putProject(a, { headers: bearer(alice.token) });
+    expect(res.statusCode).toBe(201);
   });
 
   it('logs in with POST /session { token } and requires the CSRF header for cookie requests', async () => {
@@ -212,18 +235,18 @@ describe('MEMORYINK_AUTH=token', () => {
     const cookies = sessionCookie(login);
 
     expect((await a.inject({ method: 'GET', url: '/session', cookies })).json().user.name).toBe('alice');
-    expect((await a.inject({ method: 'GET', url: '/projects', cookies })).statusCode).toBe(200);
-    const noCsrf = await a.inject({ method: 'POST', url: '/projects', payload: projectBody, cookies });
-    expect(noCsrf.statusCode).toBe(403);
-    const wrongCsrf = await a.inject({ method: 'POST', url: '/projects', payload: projectBody, cookies, headers: { 'x-memoryink-client': 'evil' } });
-    expect(wrongCsrf.statusCode).toBe(403);
-    const ok = await a.inject({ method: 'POST', url: '/projects', payload: projectBody, cookies, headers: CSRF });
-    expect(ok.statusCode).toBe(200);
-    expect(projectService.getProjectOwner(ok.json().id)).toBe(alice.id);
+    expect((await a.inject({ method: 'GET', url: '/sync/projects', cookies })).statusCode).toBe(200);
+    const noCsrf = await putProject(a, { cookies });
+    expect(noCsrf.res.statusCode).toBe(403);
+    const wrongCsrf = await putProject(a, { cookies, headers: { 'x-memoryink-client': 'evil' } });
+    expect(wrongCsrf.res.statusCode).toBe(403);
+    const ok = await putProject(a, { cookies, headers: CSRF });
+    expect(ok.res.statusCode).toBe(201);
+    expect(projectService.getProjectOwner(ok.id)).toBe(alice.id);
 
     // Logout
     expect((await a.inject({ method: 'DELETE', url: '/session', cookies, headers: CSRF })).statusCode).toBe(200);
-    expect((await a.inject({ method: 'GET', url: '/projects', cookies })).statusCode).toBe(401);
+    expect((await a.inject({ method: 'GET', url: '/sync/projects', cookies })).statusCode).toBe(401);
   });
 
   it('keeps sessions across a restart (SQLite store)', async () => {
@@ -238,58 +261,56 @@ describe('MEMORYINK_AUTH=token', () => {
     const { token } = users.createUser('carl');
     const login = await a.inject({ method: 'POST', url: '/session', payload: { token }, headers: CSRF });
     const cookies = sessionCookie(login);
-    expect((await a.inject({ method: 'GET', url: '/projects', cookies })).statusCode).toBe(200);
+    expect((await a.inject({ method: 'GET', url: '/sync/projects', cookies })).statusCode).toBe(200);
     users.revokeUser('carl');
-    expect((await a.inject({ method: 'GET', url: '/projects', cookies })).statusCode).toBe(401);
-    expect((await a.inject({ method: 'GET', url: '/projects', headers: bearer(token) })).statusCode).toBe(401);
+    expect((await a.inject({ method: 'GET', url: '/sync/projects', cookies })).statusCode).toBe(401);
+    expect((await a.inject({ method: 'GET', url: '/sync/projects', headers: bearer(token) })).statusCode).toBe(401);
     expect((await a.inject({ method: 'POST', url: '/session', payload: { token }, headers: CSRF })).statusCode).toBe(401);
   });
 
-  it('isolates projects: foreign projects are 404 on every route', async () => {
-    const p = (await a.inject({ method: 'POST', url: '/projects', payload: projectBody, headers: bearer(alice.token) })).json();
-    const page = (await a.inject({ method: 'POST', url: `/projects/${p.id}/pages`, payload: { templateId: 'full-bleed', position: 0 }, headers: bearer(alice.token) })).json();
+  it('isolates projects: foreign projects are 404, their ids cannot be taken over', async () => {
+    const p = await putProject(a, { headers: bearer(alice.token) });
+    expect(p.res.statusCode).toBe(201);
 
-    const listB = (await a.inject({ method: 'GET', url: '/projects', headers: bearer(bob.token) })).json() as Array<{ id: string }>;
-    expect(listB.map((x) => x.id)).not.toContain(p.id);
-    const listA = (await a.inject({ method: 'GET', url: '/projects', headers: bearer(alice.token) })).json() as Array<{ id: string }>;
-    expect(listA.map((x) => x.id)).toContain(p.id);
+    expect(await listIds(a, { headers: bearer(bob.token) })).not.toContain(p.id);
+    expect(await listIds(a, { headers: bearer(alice.token) })).toContain(p.id);
 
     const attempts: InjectOptions[] = [
-      { method: 'GET', url: `/projects/${p.id}` },
-      { method: 'PATCH', url: `/projects/${p.id}`, payload: { name: 'gehackt' } },
-      { method: 'DELETE', url: `/projects/${p.id}` },
-      { method: 'POST', url: `/projects/${p.id}/pages`, payload: { templateId: 'full-bleed', position: 0 } },
-      { method: 'PATCH', url: `/projects/${p.id}/pages/${page.id}`, payload: { templateId: 'grid-4' } },
-      { method: 'DELETE', url: `/projects/${p.id}/pages/${page.id}` },
-      { method: 'PATCH', url: `/projects/${p.id}/cover`, payload: { templateId: 'cover-title' } },
-      { method: 'PUT', url: `/projects/${p.id}/back-cover`, payload: {} },
-      { method: 'DELETE', url: `/projects/${p.id}/back-cover` },
-      { method: 'PATCH', url: `/projects/${p.id}/images/x`, payload: { used: true } },
-      { method: 'DELETE', url: `/projects/${p.id}/images/x` },
-      { method: 'POST', url: `/projects/${p.id}/upload` },
+      { method: 'GET', url: `/sync/projects/${p.id}` },
+      { method: 'DELETE', url: `/sync/projects/${p.id}`, headers: { 'if-match': '"1"' } },
       { method: 'POST', url: `/projects/${p.id}/export`, payload: {} },
       { method: 'GET', url: `/exports/${p.id}/cover.pdf` },
     ];
     for (const r of attempts) {
-      const res = await a.inject({ ...r, headers: bearer(bob.token) });
+      const res = await a.inject({ ...r, headers: { ...r.headers, ...bearer(bob.token) } });
       expect(res.statusCode, `${r.method} ${r.url}`).toBe(404);
     }
-    const loaded = (await a.inject({ method: 'GET', url: `/projects/${p.id}`, headers: bearer(alice.token) })).json();
-    expect(loaded.name).toBe('Urlaub');
-    expect(loaded.pages).toHaveLength(1);
+    const other = newProject().payload as { document: Record<string, unknown> };
+    const takeover = await a.inject({
+      method: 'PUT',
+      url: `/sync/projects/${p.id}`,
+      payload: { document: { ...other.document, id: p.id, name: 'gekapert' }, baseRevision: 0 },
+      headers: bearer(bob.token),
+    });
+    expect(takeover.statusCode).toBe(409);
+    const loaded = (await a.inject({ method: 'GET', url: `/sync/projects/${p.id}`, headers: bearer(alice.token) })).json();
+    expect(loaded.document.name).toBe('Urlaub');
   });
 
-  it('serves uploaded images only to the project owner', async () => {
-    const p = projectService.createProject({ ...projectBody, size: { width: 210, height: 210, unit: 'mm' }, ownerId: alice.id });
-    const uploadDir = process.env.UPLOAD_DIR!;
-    fs.mkdirSync(uploadDir, { recursive: true });
-    const storedPath = path.join(uploadDir, 'abc123.jpg');
-    fs.writeFileSync(storedPath, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
-    projectService.addImage({ projectId: p.id, filename: 'a.jpg', originalPath: 'a.jpg', storedPath, width: 1, height: 1, fileSize: 4, mimeType: 'image/jpeg' });
-
-    expect((await a.inject({ method: 'GET', url: '/uploads/abc123.jpg', headers: bearer(alice.token) })).statusCode).toBe(200);
-    expect((await a.inject({ method: 'GET', url: '/uploads/abc123.jpg', headers: bearer(bob.token) })).statusCode).toBe(404);
-    expect((await a.inject({ method: 'GET', url: '/uploads/..%2Fmemoryink.db', headers: bearer(alice.token) })).statusCode).toBe(404);
+  it('no longer offers the removed fine-grained project API', async () => {
+    const removed: InjectOptions[] = [
+      { method: 'GET', url: '/projects' },
+      { method: 'POST', url: '/projects', payload: {} },
+      { method: 'GET', url: '/projects/x' },
+      { method: 'PATCH', url: '/projects/x/cover', payload: {} },
+      { method: 'POST', url: '/projects/x/pages', payload: {} },
+      { method: 'POST', url: '/projects/x/upload' },
+      { method: 'GET', url: '/uploads/abc.jpg' },
+    ];
+    for (const r of removed) {
+      const res = await a.inject({ ...r, headers: bearer(alice.token) });
+      expect(res.statusCode, `${r.method} ${r.url}`).toBe(404);
+    }
   });
 
   it('binds temporary exports to the user who created them', async () => {
@@ -334,7 +355,7 @@ describe('MEMORYINK_AUTH=token', () => {
     const preflight = (origin: string) =>
       c.inject({
         method: 'OPTIONS',
-        url: '/projects',
+        url: '/sync/projects',
         headers: { origin, 'access-control-request-method': 'POST', 'access-control-request-headers': 'x-memoryink-client' },
       });
     const ok = await preflight('https://fotobuch.example.org');
@@ -358,29 +379,29 @@ describe('MEMORYINK_AUTH=proxy', () => {
   });
 
   it('accepts the user header only from a trusted proxy', async () => {
-    const trusted = await a.inject({ method: 'GET', url: '/projects', headers: { 'x-auth-user': 'dora' }, remoteAddress: '10.0.0.7' });
+    const trusted = await a.inject({ method: 'GET', url: '/sync/projects', headers: { 'x-auth-user': 'dora' }, remoteAddress: '10.0.0.7' });
     expect(trusted.statusCode).toBe(200);
     expect(users.getUserByName('dora')).not.toBeNull(); // auto-created
 
-    const untrusted = await a.inject({ method: 'GET', url: '/projects', headers: { 'x-auth-user': 'dora' }, remoteAddress: '192.168.1.20' });
+    const untrusted = await a.inject({ method: 'GET', url: '/sync/projects', headers: { 'x-auth-user': 'dora' }, remoteAddress: '192.168.1.20' });
     expect(untrusted.statusCode).toBe(401);
     // X-Forwarded-For cannot fake the peer address
     const spoofed = await a.inject({
       method: 'GET',
-      url: '/projects',
+      url: '/sync/projects',
       headers: { 'x-auth-user': 'dora', 'x-forwarded-for': '10.0.0.7' },
       remoteAddress: '192.168.1.20',
     });
     expect(spoofed.statusCode).toBe(401);
     // Other header names are ignored
-    expect((await a.inject({ method: 'GET', url: '/projects', headers: { 'remote-user': 'dora' }, remoteAddress: '10.0.0.7' })).statusCode).toBe(401);
+    expect((await a.inject({ method: 'GET', url: '/sync/projects', headers: { 'remote-user': 'dora' }, remoteAddress: '10.0.0.7' })).statusCode).toBe(401);
   });
 
   it('requires the CSRF header for writes and reports the mode', async () => {
     const h = { 'x-auth-user': 'dora' };
-    expect((await a.inject({ method: 'POST', url: '/projects', payload: projectBody, headers: h, remoteAddress: '10.0.0.7' })).statusCode).toBe(403);
-    const ok = await a.inject({ method: 'POST', url: '/projects', payload: projectBody, headers: { ...h, ...CSRF }, remoteAddress: '10.0.0.7' });
-    expect(ok.statusCode).toBe(200);
+    expect((await putProject(a, { headers: h, remoteAddress: '10.0.0.7' })).res.statusCode).toBe(403);
+    const ok = await putProject(a, { headers: { ...h, ...CSRF }, remoteAddress: '10.0.0.7' });
+    expect(ok.res.statusCode).toBe(201);
     const info = (await a.inject({ method: 'GET', url: '/session', headers: h, remoteAddress: '10.0.0.7' })).json();
     expect(info).toMatchObject({ authMode: 'proxy', authenticated: true, user: { name: 'dora' } });
     expect((await a.inject({ method: 'POST', url: '/session', payload: { token: 'x' }, headers: CSRF })).statusCode).toBe(400);
@@ -389,7 +410,7 @@ describe('MEMORYINK_AUTH=proxy', () => {
   it('rejects revoked proxy users', async () => {
     users.ensureProxyUser('eve');
     users.revokeUser('eve');
-    const res = await a.inject({ method: 'GET', url: '/projects', headers: { 'x-auth-user': 'eve' }, remoteAddress: '10.0.0.7' });
+    const res = await a.inject({ method: 'GET', url: '/sync/projects', headers: { 'x-auth-user': 'eve' }, remoteAddress: '10.0.0.7' });
     expect(res.statusCode).toBe(401);
   });
 });

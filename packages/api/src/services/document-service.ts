@@ -206,12 +206,6 @@ export function getDocumentJson(id: string): Record<string, unknown> | null {
   return row ? JSON.parse(row.document) : null;
 }
 
-/** Whether the project is managed by the sync API (fine-grained writes are refused) */
-export function isSynced(id: string): boolean {
-  const state = projectState(id);
-  return !!state && state.revision > 0;
-}
-
 // ============================================
 // Write
 // ============================================

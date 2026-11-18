@@ -5,7 +5,6 @@ import * as crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { createWriteStream } from 'node:fs';
 import * as projectService from '../services/project-service.js';
-import * as documents from '../services/document-service.js';
 import * as blobs from '../services/blob-service.js';
 import { UnsupportedImageError, type ImageDerivatives } from '../services/image-derivatives.js';
 import { exportCapabilities, exportToPdf, PreflightError, type ExportResult } from '@memoryink/pdf-exporter';
@@ -244,10 +243,9 @@ export async function exportRoutes(fastify: FastifyInstance, opts: ExportRoutesO
     }
 
     try {
-      // The auth hook has checked that the project belongs to the current user
-      if (documents.isSynced(projectId)) {
-        project = await withBlobPaths(project, currentUser(request).id, opts.derivatives, request.log);
-      }
+      // The auth hook has checked that the project belongs to the current user; images come
+      // from the user's uploaded originals (never from paths in the document)
+      project = await withBlobPaths(project, currentUser(request).id, opts.derivatives, request.log);
       // Custom page templates of the client (as with POST /export)
       const templates = exportTemplates(builtInTemplates, project.templates, request.body?.templates);
       const projectExportDir = path.join(EXPORT_DIR, projectId);

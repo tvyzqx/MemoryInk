@@ -180,10 +180,9 @@ node packages/api/dist/cli.js stats
 | `CORS_ORIGINS` | Erlaubte Origins der Web-App, kommagetrennt | ohne Angabe: nur `http://localhost:*` (außer `NODE_ENV=production`) |
 | `COOKIE_SECURE` | Session-Cookie mit `Secure`: `auto` (bei HTTPS), `true`, `false` | `auto` |
 | `LOGIN_RATE_LIMIT` | Login-Versuche pro Minute und IP | `10` |
-| `UPLOAD_RATE_LIMIT` | Uploads (Bilder, temporäre Exporte) pro Minute und Nutzer | `600` |
+| `UPLOAD_RATE_LIMIT` | Uploads (Sync-Bilder, temporäre Exporte) pro Minute und Nutzer | `600` |
 | `SESSION_SECRET` | Geheimer Schlüssel für Sessions (mind. 32 Zeichen) | zufällig generiert (Sitzungen enden beim Neustart) |
 | `DATA_DIR` | Verzeichnis der SQLite-Datenbank (Projekte, Nutzer, Sitzungen) | `./data` |
-| `UPLOAD_DIR` | Verzeichnis für Uploads | `./data/uploads` |
 | `EXPORT_DIR` | Verzeichnis für Exports | `./data/exports` |
 | `BLOB_DIR` | Bilder für die Cloud-Synchronisation (inhaltsadressiert, `/sync/blobs`) | `$DATA_DIR/blobs` |
 | `BLOB_MAX_BYTES` | Größte Bilddatei für `/sync/blobs` | `52428800` (50 MB) |
@@ -289,25 +288,11 @@ Ohne Anmeldung erreichbar sind nur `GET /health`, `GET /`, `GET /export/presets`
 
 ### Projekte
 
-```
-GET    /projects           — Projekte auflisten
-POST   /projects           — Projekt erstellen { name, bookTemplateId, size, bleed?, coverTemplateId?, backCoverTemplateId? }
-GET    /projects/:id       — Projekt laden
-PATCH  /projects/:id       — Projekt aktualisieren
-DELETE /projects/:id       — Projekt löschen
-PATCH  /projects/:id/cover       — Cover: Template, Inhalt und/oder Seitenfarbe ändern { templateId?, content?, background? }
-PUT    /projects/:id/back-cover  — Rückseite anlegen bzw. ändern { templateId?, content?, background? }
-DELETE /projects/:id/back-cover  — Rückseite entfernen
-POST   /projects/:id/pages       — Seite hinzufügen { templateId, position }
-PATCH  /projects/:id/pages/:pageId — Seite ändern { templateId?, content?, background? }
-POST   /projects/:id/upload  — Bilder hochladen
-GET    /uploads/:filename    — Hochgeladenes Bild (nur für den Besitzer des Projekts)
-POST   /projects/:id/export  — PDF exportieren
-```
+Projekte werden ausschließlich über die Synchronisation geschrieben und gelesen (`/sync/projects`, s. u.). Die früheren Einzel-Endpunkte (`/projects`, `/pages`, `/cover`, `/back-cover`, `/upload`, `/uploads/:filename`) gibt es nicht mehr; beim Start löscht die Datenbank-Migration nie synchronisierte Projekte und die Tabellen `pages` und `images` (ein altes `UPLOAD_DIR` kann gelöscht werden).
 
-`background` ist die Seitenfarbe (`#rrggbb`, `null` = Farbe der Vorlage); sie liegt in der Spalte `pages.background` und kommt mit `GET /projects/:id` zurück. Die schreibenden Routen sind **veraltet** (Header `Deprecation: true`) und für Projekte, die über `/sync/projects` synchronisiert werden, gesperrt (409). Für solche Projekte liefert `GET /projects/:id` das gespeicherte Dokument.
-
-`GET /projects/:id` liefert `cover`, optional `backCover` und `pages` (nur Innenseiten; `pageCount` in der Liste zählt ebenfalls nur Innenseiten). Beim Template-Wechsel bleibt der Inhalt erhalten (wie im Editor). Template-IDs (`[A-Za-z0-9_-]`, max. 80) und Slot-Inhalte werden geprüft, ungültige Eingaben ergeben HTTP 400.
+```
+POST   /projects/:id/export  — synchronisiertes Projekt als PDF exportieren (Bilder aus den hochgeladenen Originalen)
+```
 
 ### Synchronisation
 
