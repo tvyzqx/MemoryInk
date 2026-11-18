@@ -37,6 +37,9 @@ const PUBLIC_ROUTES = new Set([
   'GET /session',
   'POST /session',
   'DELETE /session',
+  // OAuth redirect in a popup: the user comes from the single-use `state` (routes/google-photos.ts)
+  'GET /api/google-photos/callback',
+  'HEAD /api/google-photos/callback',
 ]);
 
 export function isPublicRoute(method: string, url: string | undefined): boolean {
