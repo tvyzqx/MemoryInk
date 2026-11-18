@@ -14,7 +14,7 @@ import {
   type PageTemplate,
 } from '@memoryink/core';
 import { loadPageTemplates, parseClientTemplates } from '../services/templates.js';
-import { currentUser } from '../plugins/auth.js';
+import { currentUser, uploadRateLimit } from '../plugins/auth.js';
 
 const EXPORT_DIR = process.env.EXPORT_DIR || './data/exports';
 const TEMP_DIR = process.env.TEMP_DIR || './data/tmp';
@@ -216,7 +216,7 @@ export async function exportRoutes(fastify: FastifyInstance) {
   // The client sends project JSON + image blobs (+ custom templates),
   // the server renders the PDFs; files are deleted after the TTL.
   // ------------------------------------------
-  fastify.post('/export', async (request, reply) => {
+  fastify.post('/export', { config: uploadRateLimit(fastify) }, async (request, reply) => {
     const sessionId = `tmp-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
     const sessionDir = path.join(TEMP_DIR, sessionId);
     const imageDir = path.join(sessionDir, 'images');

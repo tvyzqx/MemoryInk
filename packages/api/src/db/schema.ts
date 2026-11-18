@@ -98,6 +98,26 @@ export function addColumnIfMissing(table: string, column: string, definition: st
 addColumnIfMissing('projects', 'owner_id', 'TEXT REFERENCES users(id)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(owner_id)');
 
+// ============================================
+// Content-addressed image blobs (cloud sync stage 2)
+// ============================================
+// One row per user and content: knowing a hash is not enough, every user has to upload
+// the content once. The file itself is stored only once (BlobStore, keyed by sha256).
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS blobs (
+    owner_id TEXT NOT NULL REFERENCES users(id),
+    sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    mime_type TEXT NOT NULL,
+    width INTEGER,
+    height INTEGER,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (owner_id, sha256)
+  );
+  CREATE INDEX IF NOT EXISTS idx_blobs_sha256 ON blobs(sha256);
+`);
+
 export function closeDb() {
   db.close();
 }

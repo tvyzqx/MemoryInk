@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyContextConfig, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AuthConfig } from '../auth/config.js';
 import * as users from '../services/user-service.js';
 import { isProjectOwner } from '../services/project-service.js';
@@ -8,6 +8,10 @@ import { isProjectOwner } from '../services/project-service.js';
 // ============================================
 
 declare module 'fastify' {
+  interface FastifyInstance {
+    /** Auth configuration of the server (set by setupAuth) */
+    authConfig: AuthConfig;
+  }
   interface FastifyRequest {
     /** Authenticated user (always set in `none` mode: the implicit user "local") */
     user: users.User | null;
@@ -147,6 +151,7 @@ async function authHook(fastify: FastifyInstance, config: AuthConfig, request: F
  */
 export function setupAuth(fastify: FastifyInstance, config: AuthConfig): void {
   cachedLocalUser = null;
+  fastify.decorate('authConfig', config);
   fastify.decorateRequest('user', null);
   fastify.decorateRequest('authVia', null);
   fastify.addHook('onRequest', (request, reply) => authHook(fastify, config, request, reply));
@@ -165,4 +170,20 @@ export function setupAuth(fastify: FastifyInstance, config: AuthConfig): void {
 export function currentUser(request: FastifyRequest): users.User {
   if (!request.user) throw new Error('requireUser: no user on a protected route');
   return request.user;
+}
+
+/**
+ * Route config for upload-like routes (images, temporary exports): limited per user and minute
+ * (UPLOAD_RATE_LIMIT). Runs after the auth hook, so the user is known; falls back to the IP.
+ */
+export function uploadRateLimit(fastify: FastifyInstance): FastifyContextConfig {
+  // Routes registered standalone (tests) without setupAuth: no limit
+  if (!fastify.hasDecorator('authConfig')) return {};
+  return {
+    rateLimit: {
+      max: fastify.authConfig.uploadRateLimit,
+      timeWindow: '1 minute',
+      keyGenerator: (request: FastifyRequest) => (request.user ? `user:${request.user.id}` : `ip:${request.ip}`),
+    },
+  };
 }

@@ -12,6 +12,8 @@ import { exportRoutes } from './routes/export.js';
 import { immichRoutes } from './routes/immich.js';
 import { googlePhotosRoutes } from './routes/google-photos.js';
 import { authRoutes } from './routes/auth.js';
+import { syncRoutes } from './routes/sync.js';
+import { FsBlobStore, type BlobStore } from './storage/blob-store.js';
 import { registerSession } from './plugins/session.js';
 import { setupAuth } from './plugins/auth.js';
 import { isAllowedOrigin, parseAuthConfig, type AuthConfig } from './auth/config.js';
@@ -21,12 +23,20 @@ export interface AppOptions {
   sessionSecret?: string;
   logger?: FastifyServerOptions['logger'];
   uploadDir?: string;
+  /** Storage for sync blobs (default: FsBlobStore in BLOB_DIR or DATA_DIR/blobs) */
+  blobStore?: BlobStore;
+  /** Max. size of one sync blob in bytes (default: BLOB_MAX_BYTES or 50 MB) */
+  maxBlobBytes?: number;
 }
 
 /** Build the API server (without listening) — used by index.ts and the tests */
 export async function buildApp(options: AppOptions = {}): Promise<FastifyInstance> {
   const auth = options.auth ?? parseAuthConfig();
   const uploadDir = options.uploadDir ?? process.env.UPLOAD_DIR ?? './data/uploads';
+  const blobStore =
+    options.blobStore ??
+    new FsBlobStore(process.env.BLOB_DIR || path.join(process.env.DATA_DIR || './data', 'blobs'));
+  const maxBlobBytes = options.maxBlobBytes ?? (Number(process.env.BLOB_MAX_BYTES) || 50 * 1024 * 1024);
 
   const fastify = Fastify({
     logger: options.logger ?? false,
@@ -98,6 +108,11 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
           image: 'GET /uploads/:filename',
           export: 'POST /projects/:id/export',
         },
+        sync: {
+          missingBlobs: 'POST /sync/blobs/missing { sha256: string[] }',
+          uploadBlob: 'PUT /sync/blobs/:sha256 (raw image, Content-Type image/*)',
+          getBlob: 'GET /sync/blobs/:sha256',
+        },
         export: {
           presets: 'GET /export/presets',
           temporary: 'POST /export (multipart: project, settings, templates, images)',
@@ -113,6 +128,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   await fastify.register(exportRoutes);
   await fastify.register(immichRoutes);
   await fastify.register(googlePhotosRoutes);
+  await fastify.register(syncRoutes, { blobStore, maxBlobBytes });
 
   return fastify;
 }

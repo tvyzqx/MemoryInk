@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import { createWriteStream } from 'node:fs';
 import { nanoid } from 'nanoid';
 import * as projectService from '../services/project-service.js';
-import { currentUser } from '../plugins/auth.js';
+import { currentUser, uploadRateLimit } from '../plugins/auth.js';
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || './data/uploads';
 const THUMBNAIL_DIR = process.env.THUMBNAIL_DIR || './data/thumbnails';
@@ -30,7 +30,7 @@ export async function uploadRoutes(fastify: FastifyInstance) {
   });
 
   // Upload images to a project (ownership is checked in plugins/auth.ts)
-  fastify.post<{ Params: { id: string } }>('/projects/:id/upload', async (request, reply) => {
+  fastify.post<{ Params: { id: string } }>('/projects/:id/upload', { config: uploadRateLimit(fastify) }, async (request, reply) => {
     const projectId = request.params.id;
 
     // Check project exists

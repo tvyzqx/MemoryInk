@@ -22,6 +22,8 @@ export interface AuthConfig {
   cookieSecure: boolean | 'auto';
   /** Max. login attempts per IP and minute */
   loginRateLimit: number;
+  /** Max. uploads (images, temporary exports) per user and minute */
+  uploadRateLimit: number;
 }
 
 export class AuthConfigError extends Error {}
@@ -89,6 +91,7 @@ export function parseAuthConfig(env: NodeJS.ProcessEnv = process.env): AuthConfi
     allowLocalhostOrigins: corsOrigins.length === 0 && env.NODE_ENV !== 'production',
     cookieSecure: secure === 'auto' ? 'auto' : secure === 'true',
     loginRateLimit: Math.max(1, Number(env.LOGIN_RATE_LIMIT) || 10),
+    uploadRateLimit: Math.max(1, Number(env.UPLOAD_RATE_LIMIT) || 600),
   };
 }
 

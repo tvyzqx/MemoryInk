@@ -1,0 +1,234 @@
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import * as crypto from 'node:crypto';
+import * as fs from 'node:fs';
+import * as fsp from 'node:fs/promises';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import sharp from 'sharp';
+import { currentUser, uploadRateLimit } from '../plugins/auth.js';
+import { SHA256_HEX, type BlobStore } from '../storage/blob-store.js';
+import * as blobs from '../services/blob-service.js';
+
+// ============================================
+// Sync API — stage 2: content-addressed image blobs
+// ============================================
+// Authentication, CSRF and the 401 for anonymous requests come from the auth hook (plugins/auth.ts).
+
+export interface SyncRoutesOptions {
+  blobStore: BlobStore;
+  /** Max. size of one blob in bytes */
+  maxBlobBytes: number;
+}
+
+/** Accepted Content-Types for blob uploads (originals, decision 5) */
+export const BLOB_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'image/tiff',
+  'image/heic',
+  'image/heif',
+]);
+
+/** MIME types matching a format reported by sharp */
+const FORMAT_MIME: Record<string, string[]> = {
+  jpeg: ['image/jpeg'],
+  png: ['image/png'],
+  webp: ['image/webp'],
+  gif: ['image/gif'],
+  tiff: ['image/tiff'],
+  // sharp reports AVIF and HEIC both as "heif"
+  heif: ['image/avif', 'image/heic', 'image/heif'],
+};
+
+const MAX_MISSING_QUERY = 1000;
+
+function mediaType(header: string | undefined): string {
+  return (header ?? '').split(';', 1)[0]!.trim().toLowerCase();
+}
+
+class HttpError extends Error {
+  constructor(
+    readonly statusCode: number,
+    readonly error: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** ISO-BMFF container (HEIC/HEIF/AVIF): bytes 4..7 are "ftyp" */
+async function isIsoBmff(file: string): Promise<boolean> {
+  const handle = await fsp.open(file, 'r');
+  try {
+    const buf = Buffer.alloc(12);
+    await handle.read(buf, 0, 12, 0);
+    return buf.toString('latin1', 4, 8) === 'ftyp';
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Check that the file is an image of the declared type; returns its (displayed) dimensions */
+async function inspectImage(file: string, mimeType: string): Promise<{ width: number | null; height: number | null }> {
+  let meta: sharp.Metadata;
+  try {
+    meta = await sharp(file).metadata();
+  } catch {
+    // The prebuilt sharp binaries cannot read HEVC-coded HEIC — keep the original without
+    // dimensions (conversion comes with the preview route, decision 6)
+    if ((mimeType === 'image/heic' || mimeType === 'image/heif') && (await isIsoBmff(file))) {
+      return { width: null, height: null };
+    }
+    throw new HttpError(415, 'Unsupported Media Type', 'Die Datei ist kein lesbares Bild.');
+  }
+  const allowed = meta.format ? FORMAT_MIME[meta.format] : undefined;
+  if (!allowed || !allowed.includes(mimeType)) {
+    throw new HttpError(415, 'Unsupported Media Type', `Inhalt (${meta.format ?? 'unbekannt'}) passt nicht zu ${mimeType}.`);
+  }
+  let width = meta.width ?? null;
+  let height = meta.height ?? null;
+  // EXIF orientation 5–8: rotated by 90°, browsers display it swapped
+  if (meta.orientation !== undefined && meta.orientation >= 5) [width, height] = [height, width];
+  return { width, height };
+}
+
+function sendError(reply: FastifyReply, err: HttpError) {
+  return reply.status(err.statusCode).send({ error: err.error, message: err.message });
+}
+
+export async function syncRoutes(fastify: FastifyInstance, opts: SyncRoutesOptions) {
+  const { blobStore, maxBlobBytes } = opts;
+
+  // Raw image bodies: hand the stream to the handler (size is checked while streaming)
+  fastify.addContentTypeParser(/^image\//, (_request, payload, done) => done(null, payload));
+
+  // POST /sync/blobs/missing — which of these hashes does the user not have yet?
+  fastify.post<{ Body: { sha256: string[] } }>(
+    '/sync/blobs/missing',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['sha256'],
+          additionalProperties: false,
+          properties: {
+            sha256: {
+              type: 'array',
+              maxItems: MAX_MISSING_QUERY,
+              items: { type: 'string', pattern: SHA256_HEX.source },
+            },
+          },
+        },
+      },
+    },
+    async (request) => {
+      const user = currentUser(request);
+      return { missing: blobs.findMissing(user.id, request.body.sha256) };
+    },
+  );
+
+  // PUT /sync/blobs/:sha256 — upload an original; the server verifies the hash
+  fastify.put<{ Params: { sha256: string } }>(
+    '/sync/blobs/:sha256',
+    { config: uploadRateLimit(fastify) },
+    async (request, reply) => {
+      const user = currentUser(request);
+      const { sha256 } = request.params;
+      if (!SHA256_HEX.test(sha256)) {
+        return sendError(reply, new HttpError(400, 'Bad Request', 'Ungültiger SHA-256 (64 Hex-Zeichen, klein).'));
+      }
+      const mimeType = mediaType(request.headers['content-type']);
+      const body = request.body as NodeJS.ReadableStream | undefined;
+      if (!BLOB_MIME_TYPES.has(mimeType) || !body || typeof body.pipe !== 'function') {
+        return sendError(
+          reply,
+          new HttpError(415, 'Unsupported Media Type', `Erlaubt sind: ${[...BLOB_MIME_TYPES].join(', ')}.`),
+        );
+      }
+      const declared = Number(request.headers['content-length']);
+      if (Number.isFinite(declared) && declared > maxBlobBytes) {
+        request.raw.resume(); // discard the body
+        return sendError(reply, new HttpError(413, 'Payload Too Large', `Höchstens ${maxBlobBytes} Bytes pro Bild.`));
+      }
+
+      // Stream into a temp file, hashing and counting on the way
+      const temp = await blobStore.tempPath();
+      const hash = crypto.createHash('sha256');
+      let size = 0;
+      const meter = new Transform({
+        transform(chunk: Buffer, _enc, cb) {
+          size += chunk.length;
+          if (size > maxBlobBytes) {
+            cb(new HttpError(413, 'Payload Too Large', `Höchstens ${maxBlobBytes} Bytes pro Bild.`));
+            return;
+          }
+          hash.update(chunk);
+          cb(null, chunk);
+        },
+      });
+
+      try {
+        try {
+          await pipeline(body, meter, fs.createWriteStream(temp));
+        } catch (err) {
+          if (err instanceof HttpError) {
+            request.raw.resume();
+            throw err;
+          }
+          throw new HttpError(400, 'Bad Request', 'Upload abgebrochen.');
+        }
+        if (size === 0) throw new HttpError(400, 'Bad Request', 'Leerer Upload.');
+
+        const actual = hash.digest('hex');
+        if (actual !== sha256) {
+          throw new HttpError(422, 'Hash Mismatch', `SHA-256 des Inhalts ist ${actual}, erwartet ${sha256}.`);
+        }
+
+        const { width, height } = await inspectImage(temp, mimeType);
+        await blobStore.put(sha256, temp);
+        const created = blobs.addBlob({ ownerId: user.id, sha256, size, mimeType, width, height });
+        const record = blobs.getBlob(user.id, sha256)!;
+        return reply.status(created ? 201 : 200).send({
+          sha256,
+          size: record.size,
+          mimeType: record.mimeType,
+          width: record.width,
+          height: record.height,
+        });
+      } catch (err) {
+        await fsp.rm(temp, { force: true });
+        if (err instanceof HttpError) return sendError(reply, err);
+        throw err;
+      }
+    },
+  );
+
+  // GET /sync/blobs/:sha256 — the original, only for its owner (HEAD is generated by Fastify)
+  fastify.get<{ Params: { sha256: string } }>('/sync/blobs/:sha256', async (request, reply) => {
+    const user = currentUser(request);
+    const { sha256 } = request.params;
+    const record = SHA256_HEX.test(sha256) ? blobs.getBlob(user.id, sha256) : null;
+    if (!record) return reply.status(404).send({ error: 'Not found' });
+
+    const etag = `"${sha256}"`;
+    reply.header('ETag', etag);
+    reply.header('Cache-Control', 'private, max-age=31536000, immutable');
+    const ifNoneMatch = request.headers['if-none-match'];
+    if (typeof ifNoneMatch === 'string' && ifNoneMatch.split(',').some((t) => t.trim() === etag)) {
+      return reply.status(304).send();
+    }
+
+    const file = await blobStore.open(sha256);
+    if (!file) {
+      request.log.error({ sha256 }, 'Blob in der Datenbank, aber nicht im Speicher');
+      return reply.status(404).send({ error: 'Not found' });
+    }
+    reply.header('Content-Type', record.mimeType);
+    reply.header('Content-Length', String(file.size));
+    reply.header('X-Content-Type-Options', 'nosniff');
+    return reply.send(file.stream);
+  });
+}
