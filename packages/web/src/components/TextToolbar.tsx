@@ -25,24 +25,45 @@ const formatLineHeight = (v: number) => v.toLocaleString('de-DE', { maximumFract
 
 export function TextToolbar({ pageIndex, slotId, currentStyle, templateStyle }: TextToolbarProps) {
   const { project, setSlotTextStyle } = useAppStore();
+  return (
+    <div className="text-toolbar" onClick={(e) => e.stopPropagation()}>
+      <TextStyleControls
+        style={currentStyle}
+        fallback={templateStyle}
+        fonts={project?.fonts}
+        onChange={(style) => setSlotTextStyle(pageIndex, slotId, style)}
+      />
+    </div>
+  );
+}
+
+interface TextStyleControlsProps {
+  /** Values set here */
+  style: Partial<TextStyle>;
+  /** Shown where `style` has no value (e.g. the template's preset) */
+  fallback?: Partial<TextStyle>;
+  /** Fonts listed first (the project's fonts); all bundled fonts follow */
+  fonts?: readonly string[];
+  /** A change of one or more values (`undefined` resets a value to the fallback) */
+  onChange: (style: Partial<TextStyle>) => void;
+}
+
+/** Font, size, colour, weight, style, alignment and line height — page and template editor */
+export function TextStyleControls({ style: currentStyle, fallback: templateStyle, fonts: preferred, onChange: update }: TextStyleControlsProps) {
   // Template fonts first, then all other bundled fonts
-  const fonts = [...new Set([...(project?.fonts ?? []), ...BUNDLED_FONTS.map((f) => f.family)])];
+  const fonts = [...new Set([...(preferred ?? []), ...BUNDLED_FONTS.map((f) => f.family)])];
 
   const fontFamily = currentStyle.fontFamily ?? templateStyle?.fontFamily ?? '';
   const fontSize = currentStyle.fontSize ?? templateStyle?.fontSize ?? 12;
   const fontWeight = currentStyle.fontWeight ?? templateStyle?.fontWeight ?? 'normal';
-  const fontStyleVal = currentStyle.fontStyle ?? 'normal';
+  const fontStyleVal = currentStyle.fontStyle ?? templateStyle?.fontStyle ?? 'normal';
   const color = currentStyle.color ?? templateStyle?.color ?? '#1e293b';
   const align = currentStyle.align ?? templateStyle?.align ?? 'center';
   const verticalAlign = currentStyle.verticalAlign ?? templateStyle?.verticalAlign ?? 'middle';
   const lineHeight = currentStyle.lineHeight ?? templateStyle?.lineHeight ?? DEFAULT_LINE_HEIGHT;
 
-  const update = (style: Partial<TextStyle>) => {
-    setSlotTextStyle(pageIndex, slotId, style);
-  };
-
   return (
-    <div className="text-toolbar" onClick={(e) => e.stopPropagation()}>
+    <>
       {fonts.length > 0 && (
         <select
           className="text-toolbar-select"
@@ -144,6 +165,6 @@ export function TextToolbar({ pageIndex, slotId, currentStyle, templateStyle }: 
           ))}
         </select>
       </label>
-    </div>
+    </>
   );
 }

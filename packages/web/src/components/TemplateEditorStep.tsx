@@ -1,10 +1,14 @@
-import { useState, useRef, useCallback, useLayoutEffect, useMemo } from 'react';
+import { Fragment, useState, useRef, useCallback, useLayoutEffect, useMemo } from 'react';
 import { Stage, Layer, Rect, Transformer, Text as KonvaText } from 'react-konva';
 import type Konva from 'konva';
 import { useAppStore } from '../store';
-import type { PageTemplate, SlotDefinition, SlotType, ImageFit, SlotAlignment, SlotSizeMatch, SnapGuides } from '@memoryink/core';
+import type { PageTemplate, SlotDefinition, SlotType, ImageFit, SlotAlignment, SlotSizeMatch, SnapGuides, TextStyle } from '@memoryink/core';
 import {
   CUSTOM_TEMPLATE_CATEGORY,
+  DEFAULT_FONT_FAMILY,
+  MM_PER_PT,
+  convertUnit,
+  normalizeSlotRotation,
   generateId,
   alignSlots,
   distributeSlots,
@@ -19,6 +23,7 @@ import {
 } from '@memoryink/core';
 import { TemplateShare } from './TemplateShare';
 import { PageTemplatePreview } from './PageTemplatePreview';
+import { TextStyleControls, DEFAULT_LINE_HEIGHT } from './TextToolbar';
 
 // ============================================
 // Types
@@ -41,13 +46,17 @@ interface EditorState {
   showGrid: boolean;
 }
 
-/** Page formats to design for when no project is open (width : height) */
+/** Page formats to design for when no project is open (mm — only the text preview uses the size) */
 const FORMATS = [
-  { id: 'landscape-4-3', label: '4:3 quer', width: 4, height: 3 },
-  { id: 'square', label: 'Quadratisch', width: 1, height: 1 },
+  { id: 'landscape-4-3', label: '4:3 quer', width: 280, height: 210 },
+  { id: 'square', label: 'Quadratisch', width: 210, height: 210 },
   { id: 'a4-portrait', label: 'A4 hoch', width: 210, height: 297 },
   { id: 'a4-landscape', label: 'A4 quer', width: 297, height: 210 },
 ] as const;
+
+/** Rotation handle: snaps to multiples of 15° */
+const ROTATION_SNAPS = Array.from({ length: 24 }, (_, i) => i * 15);
+const QUICK_ROTATIONS = [-90, -15, -5, 0, 5, 15, 90];
 
 const PAGE_BG = '#ffffff';
 /** Distance (percent of the page) within which a slot snaps to a guide */
@@ -196,6 +205,8 @@ export function TemplateEditorStep() {
   const [formatId, setFormatId] = useState<string>(FORMATS[0].id);
   const format = FORMATS.find((f) => f.id === formatId) ?? FORMATS[0];
   const aspect = project ? project.size.width / project.size.height : format.width / format.height;
+  /** Page width in mm — font sizes (pt) of the text preview are relative to it */
+  const pageWidthMm = project ? convertUnit(project.size.width, project.size.unit, 'mm') : format.width;
   const areaRef = useRef<HTMLElement>(null);
   const [area, setArea] = useState({ width: 700, height: 560 });
   // measured before the first paint, so the canvas does not jump after it appeared
@@ -211,6 +222,17 @@ export function TemplateEditorStep() {
     return () => ro.disconnect();
   }, []);
   const { width: CANVAS_W, height: CANVAS_H } = fitCanvas(aspect, area);
+
+  // The Transformer follows the selection once the slot nodes exist (a new slot is selected in
+  // the same render that creates its node)
+  useLayoutEffect(() => {
+    const tr = transformerRef.current;
+    const stage = stageRef.current;
+    if (!tr || !stage) return;
+    const nodes = state.selectedIds.map((id) => stage.findOne(`#${id}`)).filter((n): n is Konva.Node => !!n);
+    tr.nodes(nodes);
+    tr.getLayer()?.batchDraw();
+  }, [state.selectedIds, state.slots, CANVAS_W, CANVAS_H]);
 
   // ── Undo / redo (slots only; selection and options are not undone) ───────
 
@@ -289,6 +311,42 @@ export function TemplateEditorStep() {
     (id: string, patch: Partial<EditorSlot>, key: string) => {
       record(`${id}:${key}`);
       setState((s) => ({ ...s, slots: s.slots.map((sl) => (sl.id === id ? { ...sl, ...patch } : sl)) }));
+    },
+    [record],
+  );
+
+  const setRotation = useCallback(
+    (id: string, degrees: number) => {
+      const rotation = normalizeSlotRotation(degrees);
+      record(`${id}:rotation`);
+      setState((s) => ({
+        ...s,
+        slots: s.slots.map((sl) => {
+          if (sl.id !== id) return sl;
+          const next: EditorSlot = { ...sl, rotation };
+          if (!rotation) delete next.rotation;
+          return next;
+        }),
+      }));
+    },
+    [record],
+  );
+
+  /** Merge into the slot's text preset (`undefined` values remove a key, `null` the whole preset) */
+  const setTextStyle = useCallback(
+    (id: string, patch: Partial<TextStyle> | null) => {
+      record(patch ? `${id}:textStyle:${Object.keys(patch).join()}` : undefined);
+      setState((s) => ({
+        ...s,
+        slots: s.slots.map((sl) => {
+          if (sl.id !== id) return sl;
+          const style: Record<string, unknown> = patch ? { ...sl.textStyle, ...patch } : {};
+          for (const k of Object.keys(style)) if (style[k] === undefined) delete style[k];
+          const next: EditorSlot = { ...sl, textStyle: style as TextStyle };
+          if (Object.keys(style).length === 0) delete next.textStyle;
+          return next;
+        }),
+      }));
     },
     [record],
   );
@@ -409,10 +467,15 @@ export function TemplateEditorStep() {
       const start = drag?.start.get(id);
       if (!drag || !start) return pos;
       const s = stateRef.current;
+      const self = s.slots.find((sl) => sl.id === id);
+      if (!self) return pos;
+      // nodes are positioned at their centre (rotation around the middle)
+      const halfW = pctToCanvas(self.width, CANVAS_W) / 2;
+      const halfH = pctToCanvas(self.height, CANVAS_H) / 2;
       const { box } = drag;
       // proposed shift of the whole selection, kept on the page
-      let dx = canvasToPct(pos.x, CANVAS_W) - start.x;
-      let dy = canvasToPct(pos.y, CANVAS_H) - start.y;
+      let dx = canvasToPct(pos.x - halfW, CANVAS_W) - start.x;
+      let dy = canvasToPct(pos.y - halfH, CANVAS_H) - start.y;
       dx = Math.min(Math.max(dx, -box.x), 100 - box.x - box.width);
       dy = Math.min(Math.max(dy, -box.y), 100 - box.y - box.height);
       const others = s.slots.filter((sl) => !drag.ids.includes(sl.id));
@@ -424,8 +487,8 @@ export function TemplateEditorStep() {
       );
       setGuidesIfChanged({ x: snapped.x, y: snapped.y });
       return {
-        x: pctToCanvas(round3(start.x + dx + snapped.dx), CANVAS_W),
-        y: pctToCanvas(round3(start.y + dy + snapped.dy), CANVAS_H),
+        x: pctToCanvas(round3(start.x + dx + snapped.dx), CANVAS_W) + halfW,
+        y: pctToCanvas(round3(start.y + dy + snapped.dy), CANVAS_H) + halfH,
       };
     },
     [CANVAS_W, CANVAS_H, setGuidesIfChanged],
@@ -434,8 +497,8 @@ export function TemplateEditorStep() {
   const handleSlotDragEnd = useCallback(
     (id: string, e: Konva.KonvaEventObject<DragEvent>) => {
       const node = e.target;
-      const x = round3(canvasToPct(node.x(), CANVAS_W));
-      const y = round3(canvasToPct(node.y(), CANVAS_H));
+      const x = round3(canvasToPct(node.x() - node.width() / 2, CANVAS_W));
+      const y = round3(canvasToPct(node.y() - node.height() / 2, CANVAS_H));
       setGuidesIfChanged({ x: [], y: [] });
       setState((s) => ({
         ...s,
@@ -452,6 +515,11 @@ export function TemplateEditorStep() {
     (oldBox: { x: number; y: number; width: number; height: number; rotation: number }, newBox: typeof oldBox) => {
       const minPx = 10;
       if (newBox.width < minPx || newBox.height < minPx) return oldBox;
+      // rotated (or being rotated): the guides only work for upright boxes
+      if (Math.abs(newBox.rotation) > 1e-6 || Math.abs(oldBox.rotation) > 1e-6) {
+        setGuidesIfChanged({ x: [], y: [] });
+        return newBox;
+      }
       const s = stateRef.current;
       const eps = 0.01;
       const edges = {
@@ -495,17 +563,24 @@ export function TemplateEditorStep() {
       node.scaleX(1);
       node.scaleY(1);
 
-      const x = round3(canvasToPct(node.x(), CANVAS_W));
-      const y = round3(canvasToPct(node.y(), CANVAS_H));
-      const width = round3(canvasToPct(node.width() * scaleX, CANVAS_W));
-      const height = round3(canvasToPct(node.height() * scaleY, CANVAS_H));
+      // the node sits at its centre: the box keeps it, whatever the rotation
+      const w = node.width() * scaleX;
+      const h = node.height() * scaleY;
+      const x = round3(canvasToPct(node.x() - w / 2, CANVAS_W));
+      const y = round3(canvasToPct(node.y() - h / 2, CANVAS_H));
+      const width = round3(canvasToPct(w, CANVAS_W));
+      const height = round3(canvasToPct(h, CANVAS_H));
+      const rotation = normalizeSlotRotation(node.rotation());
       setGuidesIfChanged({ x: [], y: [] });
 
       setState((s) => ({
         ...s,
-        slots: s.slots.map((sl) =>
-          sl.id === id ? { ...sl, x, y, width, height } : sl
-        ),
+        slots: s.slots.map((sl) => {
+          if (sl.id !== id) return sl;
+          const next: EditorSlot = { ...sl, x, y, width, height, rotation };
+          if (!rotation) delete next.rotation;
+          return next;
+        }),
       }));
     },
     [CANVAS_W, CANVAS_H, setGuidesIfChanged]
@@ -974,8 +1049,11 @@ export function TemplateEditorStep() {
                     <Rect
                       key={slot.id}
                       id={slot.id}
-                      x={x}
-                      y={y}
+                      x={x + w / 2}
+                      y={y + h / 2}
+                      offsetX={w / 2}
+                      offsetY={h / 2}
+                      rotation={slot.rotation ?? 0}
                       width={w}
                       height={h}
                       fill={SLOT_FILL[slot.type]}
@@ -992,19 +1070,49 @@ export function TemplateEditorStep() {
                   );
                 })}
 
-                {/* Slot labels */}
+                {/* Slot labels and the text preset as a sample */}
                 {state.slots.map((slot) => {
-                  const x = pctToCanvas(slot.x, CANVAS_W);
-                  const y = pctToCanvas(slot.y, CANVAS_H);
+                  const w = pctToCanvas(slot.width, CANVAS_W);
+                  const h = pctToCanvas(slot.height, CANVAS_H);
+                  const centre = {
+                    x: pctToCanvas(slot.x, CANVAS_W) + w / 2,
+                    y: pctToCanvas(slot.y, CANVAS_H) + h / 2,
+                    rotation: slot.rotation ?? 0,
+                    listening: false,
+                  };
+                  const ts: TextStyle = slot.textStyle ?? {};
+                  const fontStyle = [ts.fontStyle === 'italic' ? 'italic' : '', ts.fontWeight === 'bold' ? 'bold' : ''].join(' ').trim() || 'normal';
                   return (
-                    <KonvaText
-                      key={`lbl-${slot.id}`}
-                      x={x + 4}
-                      y={y + 4}
-                      text={slot.type === 'image' ? '🖼' : '📝'}
-                      fontSize={14}
-                      listening={false}
-                    />
+                    <Fragment key={`lbl-${slot.id}`}>
+                      {slot.type === 'text' && (
+                        <KonvaText
+                          {...centre}
+                          name="text-sample"
+                          offsetX={w / 2}
+                          offsetY={h / 2}
+                          width={w}
+                          height={h}
+                          text="Beispieltext"
+                          fontFamily={ts.fontFamily ?? DEFAULT_FONT_FAMILY}
+                          fontSize={Math.max(4, (((ts.fontSize ?? 12) * MM_PER_PT) / pageWidthMm) * CANVAS_W)}
+                          fontStyle={fontStyle}
+                          fill={ts.color ?? '#1e293b'}
+                          align={ts.align ?? 'center'}
+                          verticalAlign={ts.verticalAlign ?? 'middle'}
+                          lineHeight={ts.lineHeight ?? DEFAULT_LINE_HEIGHT}
+                          opacity={0.75}
+                          wrap="word"
+                          ellipsis
+                        />
+                      )}
+                      <KonvaText
+                        {...centre}
+                        offsetX={w / 2 - 4}
+                        offsetY={h / 2 - 4}
+                        text={slot.type === 'image' ? '🖼' : '📝'}
+                        fontSize={14}
+                      />
+                    </Fragment>
                   );
                 })}
 
@@ -1049,13 +1157,10 @@ export function TemplateEditorStep() {
                 {/* Transformer for selected slot */}
                 <Transformer
                   ref={transformerRef}
-                  nodes={
-                    stageRef.current
-                      ? state.selectedIds.map((id) => stageRef.current!.findOne(`#${id}`) as Konva.Node).filter(Boolean)
-                      : []
-                  }
                   keepRatio={false}
-                  rotateEnabled={false}
+                  rotateEnabled={selectionCount === 1}
+                  rotationSnaps={ROTATION_SNAPS}
+                  rotationSnapTolerance={4}
                   ignoreStroke
                   onTransformStart={() => record()}
                   boundBoxFunc={transformBound}
@@ -1169,6 +1274,54 @@ export function TemplateEditorStep() {
                     />
                   </label>
                 ))}
+                <label>
+                  Drehung (°)
+                  <input
+                    type="number"
+                    data-testid="slot-rotation"
+                    min={-180}
+                    max={180}
+                    step={1}
+                    value={selectedSlot.rotation ?? 0}
+                    onChange={(e) => setRotation(selectedSlot.id, Number(e.target.value))}
+                    style={{ display: 'block', width: '100%', marginTop: '2px', padding: '4px', borderRadius: '4px', border: '1px solid var(--color-border)' }}
+                  />
+                </label>
+                <div className="template-rotation-buttons">
+                  {QUICK_ROTATIONS.map((r) => (
+                    <button
+                      key={r}
+                      className="btn btn-secondary"
+                      title={r === 0 ? 'Gerade stellen' : `Auf ${r}° stellen`}
+                      onClick={() => setRotation(selectedSlot.id, r)}
+                    >
+                      {r > 0 ? `+${r}` : r}°
+                    </button>
+                  ))}
+                </div>
+                {selectedSlot.type === 'text' && (
+                  <div data-testid="slot-text-style">
+                    Textstil (Voreinstellung)
+                    <div className="text-toolbar template-text-style">
+                      <TextStyleControls
+                        style={selectedSlot.textStyle ?? {}}
+                        fonts={project?.fonts}
+                        onChange={(patch) => setTextStyle(selectedSlot.id, patch)}
+                      />
+                    </div>
+                    <button
+                      className="btn btn-secondary"
+                      style={{ marginTop: '4px', width: '100%' }}
+                      disabled={!selectedSlot.textStyle}
+                      onClick={() => setTextStyle(selectedSlot.id, null)}
+                    >
+                      Textstil zurücksetzen
+                    </button>
+                    <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', margin: '4px 0 0' }}>
+                      Gilt auf Seiten mit dieser Vorlage für jeden Text ohne eigenen Stil; dort lässt er sich pro Text ändern.
+                    </p>
+                  </div>
+                )}
                 {selectedSlot.type === 'image' && (
                   <label>
                     Bild-Fit

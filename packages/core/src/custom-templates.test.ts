@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { BookProject, PageTemplate } from './index.js';
-import { availablePageTemplates, newCustomTemplateId, putProjectTemplate, syncProjectTemplates } from './index.js';
+import { availablePageTemplates, newCustomTemplateId, normalizeSlotRotation, putProjectTemplate, sanitizeTextStyle, syncProjectTemplates } from './index.js';
 
 const tpl = (id: string, name = id): PageTemplate => ({ id, name, category: 'custom', slots: [] });
 
@@ -62,5 +62,49 @@ describe('own templates in a project', () => {
       [tpl('custom-a', 'Bibliothek'), tpl('custom-b')],
     );
     expect(list.map((t) => `${t.id}:${t.name}`)).toEqual(['single:single', 'custom-a:Projekt', 'custom-b:custom-b']);
+  });
+});
+
+describe('normalizeSlotRotation', () => {
+  it('maps to (-180, 180] with 0.1° steps', () => {
+    expect(normalizeSlotRotation(0)).toBe(0);
+    expect(Object.is(normalizeSlotRotation(-0), 0)).toBe(true);
+    expect(normalizeSlotRotation(370)).toBe(10);
+    expect(normalizeSlotRotation(270)).toBe(-90);
+    expect(normalizeSlotRotation(-180)).toBe(180);
+    expect(normalizeSlotRotation(12.345)).toBe(12.3);
+    expect(normalizeSlotRotation(-359.96)).toBe(0);
+    expect(normalizeSlotRotation(Number.NaN)).toBe(0);
+    expect(normalizeSlotRotation('5')).toBe(0);
+  });
+});
+
+describe('sanitizeTextStyle', () => {
+  it('keeps valid values and drops the rest', () => {
+    expect(
+      sanitizeTextStyle({
+        fontFamily: 'Playfair Display',
+        fontSize: 24,
+        fontWeight: 'bold',
+        fontStyle: 'italic',
+        color: '#aa00CC',
+        align: 'left',
+        verticalAlign: 'bottom',
+        lineHeight: 1.2,
+        extra: 'x',
+      }),
+    ).toEqual({
+      fontFamily: 'Playfair Display',
+      fontSize: 24,
+      fontWeight: 'bold',
+      fontStyle: 'italic',
+      color: '#aa00CC',
+      align: 'left',
+      verticalAlign: 'bottom',
+      lineHeight: 1.2,
+    });
+    expect(sanitizeTextStyle({ fontFamily: 'x;}</style>', color: 'red', fontSize: 0, align: 'justify' })).toBeUndefined();
+    expect(sanitizeTextStyle(null)).toBeUndefined();
+    expect(sanitizeTextStyle({ fontSize: 9 })).toEqual({ fontSize: 9 });
   });
 });

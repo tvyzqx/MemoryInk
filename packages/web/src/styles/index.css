@@ -1113,3 +1113,76 @@ body {
   justify-content: center;
   gap: var(--spacing-sm);
 }
+
+/* Book template step: own templates in the automatic layout */
+.own-auto-templates {
+  max-width: 1000px;
+  width: 100%;
+}
+
+.own-auto-templates h3 {
+  margin: 0 0 var(--spacing-xs);
+  font-size: 1rem;
+}
+
+.own-auto-templates p {
+  margin: 0 0 var(--spacing-sm);
+  font-size: 0.875rem;
+  color: var(--color-text-muted);
+}
+
+.own-auto-templates-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+}
+
+.own-auto-template {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: 0.8rem;
+  cursor: pointer;
+  opacity: 0.6;
+}
+
+.own-auto-template.selected {
+  border-color: var(--color-primary);
+  opacity: 1;
+}
+
+.own-auto-template span {
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Template editor: text style preset and rotation of a slot (220 px panel) */
+.template-text-style {
+  margin-top: 2px;
+  justify-content: flex-start;
+  padding: var(--spacing-xs);
+}
+
+.template-text-style .text-toolbar-select:first-child {
+  flex: 1 1 100%;
+}
+
+.template-text-style .text-toolbar-separator {
+  display: none;
+}
+
+.template-rotation-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.template-rotation-buttons .btn {
+  padding: 0.15rem 0.3rem;
+  font-size: 0.7rem;
+}

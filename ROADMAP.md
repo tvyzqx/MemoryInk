@@ -56,6 +56,8 @@
 - [x] Eigene Vorlagen: Bibliothek im Browser, Kopie im Projekt (`project.templates`, Sync-Einheit `template`, Export nutzt sie), „Layout anpassen…“ und „Speichern & auf Seite anwenden“ aus dem Seiten-Editor
 - [x] Alte feingranulare Projekt-API entfernt (nur noch `/sync/projects` und `POST /projects/:id/export`; Migration löscht nie synchronisierte Projekte und die Tabellen `pages`/`images`)
 - [x] Seiten-Editor: Zoom per Tastatur (+ / − / 0), Ausschnitt per Pfeiltasten, „Ausschnitt zentrieren“ in der Bildleiste, Zoom/Ausschnitt im Rückgängig-Verlauf
+- [x] Eigene Vorlagen im automatischen Layout („Eigene Vorlagen mitverwenden“, Standard: alle; `extraAutoTemplates`)
+- [x] Vorlagen-Editor: Plätze drehen (Drehgriff mit 15°-Raster, Gradfeld), Textstil-Voreinstellung pro Textplatz (mit Vorschau); API prüft Drehung und Textstil
 - [ ] (zurückgestellt) Projekt mit Originalen als Datei sichern/öffnen, ohne Cloud
 
 ### 1.5 Zuverlässiger PDF-Export (Auswahl vom 18. November 2026)
@@ -124,7 +126,7 @@
 
 ### 4.1 Benutzerkonten
 - [ ] Registrierung/Login
-- [x] Projekt-Speicherung in Cloud (Konzept und Entscheidungen: [docs/cloud-sync.md](./docs/cloud-sync.md))
+- [x] Projekt-Speicherung in Cloud (Verfahren und Entscheidungen: [docs/cloud-sync.md](./docs/cloud-sync.md))
   - [x] Etappe 1: API absichern (`MEMORYINK_AUTH=token|proxy`, Nutzer-CLI, Besitzer pro Projekt, persistente Sitzungen, CSRF/CORS, Login-Dialog vor dem Export)
   - [x] Etappe 2: Bilder mit Hash, IndexedDB v2, `/sync/blobs/*`
   - [x] Etappe 3: Dokument-Sync mit Revisionen

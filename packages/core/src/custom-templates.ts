@@ -6,7 +6,7 @@
 // ones its pages use in `project.templates`, so sync and the PDF export know them even on a
 // device whose library lacks them.
 
-import type { BookProject, PageTemplate } from './index.js';
+import type { BookProject, PageTemplate, TextStyle } from './index.js';
 import { generateId } from './index.js';
 import { allPages } from './pages.js';
 
@@ -78,4 +78,35 @@ export function availablePageTemplates(
     out.push(t);
   }
   return out;
+}
+
+/** Slot rotation in degrees, normalised to (-180, 180] and rounded to 0.1°; 0 for invalid values */
+export function normalizeSlotRotation(degrees: unknown): number {
+  if (typeof degrees !== 'number' || !Number.isFinite(degrees)) return 0;
+  let r = ((degrees % 360) + 360) % 360;
+  if (r > 180) r -= 360;
+  r = Math.round(r * 10) / 10;
+  return r === -180 ? 180 : r === 0 ? 0 : r; // no -0
+}
+
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+const FONT_NAME = /^[\w .'-]{1,80}$/;
+
+/**
+ * Text style preset of a template slot as sent by a client: unknown keys and invalid values are
+ * dropped. Returns undefined if nothing valid is left.
+ */
+export function sanitizeTextStyle(input: unknown): TextStyle | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+  const s = input as Record<string, unknown>;
+  const out: TextStyle = {};
+  if (typeof s.fontFamily === 'string' && FONT_NAME.test(s.fontFamily)) out.fontFamily = s.fontFamily;
+  if (typeof s.fontSize === 'number' && s.fontSize >= 1 && s.fontSize <= 500) out.fontSize = s.fontSize;
+  if (s.fontWeight === 'normal' || s.fontWeight === 'bold') out.fontWeight = s.fontWeight;
+  if (s.fontStyle === 'normal' || s.fontStyle === 'italic') out.fontStyle = s.fontStyle;
+  if (typeof s.color === 'string' && HEX_COLOR.test(s.color)) out.color = s.color;
+  if (s.align === 'left' || s.align === 'center' || s.align === 'right') out.align = s.align;
+  if (s.verticalAlign === 'top' || s.verticalAlign === 'middle' || s.verticalAlign === 'bottom') out.verticalAlign = s.verticalAlign;
+  if (typeof s.lineHeight === 'number' && s.lineHeight >= 0.5 && s.lineHeight <= 5) out.lineHeight = s.lineHeight;
+  return Object.keys(out).length > 0 ? out : undefined;
 }

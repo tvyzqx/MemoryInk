@@ -127,3 +127,59 @@ describe('generateBookLayout', () => {
     expect(empty.cover.templateId).toBe('title');
   });
 });
+
+describe('generateBookLayout with extra auto templates', () => {
+  const many = Array.from({ length: 12 }, (_, i) =>
+    img(`l${String(i).padStart(2, '0')}`, 3000, 2000, `2026-07-01T${String(8 + i).padStart(2, '0')}:00`),
+  );
+  const three = T('custom-three', [
+    { id: 'x', type: 'image', x: 0, y: 0, width: 100, height: 33 },
+    { id: 'y', type: 'image', x: 0, y: 33, width: 100, height: 33 },
+    { id: 'z', type: 'image', x: 0, y: 66, width: 100, height: 34 },
+  ]);
+  const textOnly = T('custom-text', [{ id: 't', type: 'text', x: 0, y: 0, width: 100, height: 100 }]);
+
+  it('uses own templates next to the book template\'s auto entries', () => {
+    const r = generateBookLayout({
+      images: many,
+      bookTemplate: book,
+      pageTemplates: templates,
+      pageWidth: 210,
+      pageHeight: 210,
+      extraAutoTemplates: [three, textOnly],
+    });
+    const used = new Set(r.pages.map((p) => p.templateId));
+    expect(used.has('custom-three')).toBe(true);
+    expect(used.has('custom-text')).toBe(false);
+    const ids = r.pages.flatMap((p) => p.content.flatMap((c) => (c.type === 'image' ? [c.imageId] : [])));
+    expect(ids.sort()).toEqual(many.map((i) => i.id).sort());
+  });
+
+  it('places the remaining images even if the book template has no auto entry', () => {
+    const onceOnly: BookTemplate = { ...book, pageSequence: [{ templateId: 'title', repeat: 'once' }] };
+    const r = generateBookLayout({
+      images: many,
+      bookTemplate: onceOnly,
+      pageTemplates: templates,
+      pageWidth: 210,
+      pageHeight: 210,
+      extraAutoTemplates: [three],
+    });
+    expect(r.pages[0]!.templateId).toBe('title');
+    expect(r.pages.slice(1).every((p) => p.templateId === 'custom-three')).toBe(true);
+    expect(r.usedImageIds.length).toBe(many.length);
+  });
+
+  it('does not add an id twice', () => {
+    const r = generateBookLayout({
+      images: many,
+      bookTemplate: book,
+      pageTemplates: templates,
+      pageWidth: 210,
+      pageHeight: 210,
+      extraAutoTemplates: [templates.get('two-land')!],
+    });
+    const plain = generateBookLayout({ images: many, bookTemplate: book, pageTemplates: templates, pageWidth: 210, pageHeight: 210 });
+    expect(r.pages.map((p) => p.templateId)).toEqual(plain.pages.map((p) => p.templateId));
+  });
+});

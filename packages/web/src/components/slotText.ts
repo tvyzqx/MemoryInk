@@ -7,7 +7,7 @@ export function resolveTextStyle(slot: SlotDefinition, content: TextSlotContent 
     fontFamily: content?.style?.fontFamily ?? slot.textStyle?.fontFamily,
     fontSize: content?.style?.fontSize ?? slot.textStyle?.fontSize ?? 12,
     fontWeight: content?.style?.fontWeight ?? slot.textStyle?.fontWeight,
-    fontStyle: content?.style?.fontStyle,
+    fontStyle: content?.style?.fontStyle ?? slot.textStyle?.fontStyle,
     color: content?.style?.color ?? slot.textStyle?.color,
     align: content?.style?.align ?? slot.textStyle?.align ?? 'center',
     verticalAlign: content?.style?.verticalAlign ?? slot.textStyle?.verticalAlign ?? 'middle',

@@ -53,7 +53,7 @@ export function PageTemplatePreview({ template, width = 120, height = 90, fluid 
         const cy = y + h / 2;
 
         return (
-          <g key={slot.id}>
+          <g key={slot.id} transform={slot.rotation ? `rotate(${slot.rotation} ${cx} ${cy})` : undefined}>
             <rect
               x={x}
               y={y}

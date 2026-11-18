@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { PageTemplate, SlotDefinition } from '@memoryink/core';
+import { normalizeSlotRotation, sanitizeTextStyle, type PageTemplate, type SlotDefinition } from '@memoryink/core';
 
 /**
  * Directory holding `pages/*.json` and `books/*.json`.
@@ -30,6 +30,8 @@ export function validatePageTemplate(input: unknown): PageTemplate | null {
     const s = raw as Record<string, unknown>;
     if (typeof s.id !== 'string' || (s.type !== 'image' && s.type !== 'text')) return null;
     if (![s.x, s.y, s.width, s.height].every(isNum)) return null;
+    const rotation = normalizeSlotRotation(s.rotation);
+    const textStyle = sanitizeTextStyle(s.textStyle);
     slots.push({
       id: s.id.slice(0, 80),
       type: s.type,
@@ -37,9 +39,9 @@ export function validatePageTemplate(input: unknown): PageTemplate | null {
       y: s.y as number,
       width: s.width as number,
       height: s.height as number,
-      rotation: isNum(s.rotation) ? s.rotation : undefined,
+      ...(rotation !== 0 && { rotation }),
       imageFit: s.imageFit === 'contain' || s.imageFit === 'fill' || s.imageFit === 'cover' ? s.imageFit : undefined,
-      textStyle: s.textStyle && typeof s.textStyle === 'object' ? (s.textStyle as SlotDefinition['textStyle']) : undefined,
+      ...(textStyle && { textStyle }),
     });
   }
 

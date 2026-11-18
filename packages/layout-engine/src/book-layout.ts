@@ -23,6 +23,12 @@ export interface BookLayoutInput {
   pageHeight: number;
   /** Title printed in the first text slot of the cover / title page */
   title?: string;
+  /**
+   * Further templates for the 'auto' part (e.g. the user's own templates): they share the
+   * remaining images with the book template's 'auto' entries. Templates without image slots and
+   * ids already in the pool are skipped.
+   */
+  extraAutoTemplates?: readonly PageTemplate[];
 }
 
 export interface BookLayoutOutput {
@@ -120,9 +126,9 @@ function withTitle(template: PageTemplate, content: AnySlotContent[], title?: st
  * - images are placed chronologically
  * - the cover gets the image whose orientation fits the cover slot best
  * - 'once' / numeric sequence entries are used in order
- * - 'auto' entries share the remaining images: for each page the auto
- *   template that fits the next images best is chosen, avoiding repeating the
- *   previous template, so books get varied layouts
+ * - 'auto' entries (plus `extraAutoTemplates`) share the remaining images: for
+ *   each page the auto template that fits the next images best is chosen,
+ *   avoiding repeating the previous template, so books get varied layouts
  */
 export function generateBookLayout(input: BookLayoutInput): BookLayoutOutput {
   const { bookTemplate, pageTemplates, pageWidth, pageHeight, title } = input;
@@ -179,6 +185,10 @@ export function generateBookLayout(input: BookLayoutInput): BookLayoutOutput {
     }
     const count = item.repeat === 'once' ? 1 : Math.max(0, item.repeat);
     for (let i = 0; i < count && queue.length > 0; i++) pushPage(template);
+  }
+
+  for (const t of input.extraAutoTemplates ?? []) {
+    if (imageSlotCount(t) > 0 && !autoTemplates.some((a) => a.id === t.id)) autoTemplates.push(t);
   }
 
   // Auto templates: choose the best fit for the next images, rotate for variety

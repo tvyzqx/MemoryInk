@@ -271,6 +271,10 @@ Die Zeichenfläche hat das Seitenverhältnis des offenen Projekts (ohne Projekt 
 
 **Eigene Vorlagen:** „In meinen Vorlagen speichern“ legt die Vorlage in einer Bibliothek im Browser ab (`localStorage`, Schlüssel `memoryink:templates`); sie erscheint in allen Projekten im Seiten-Editor unter „Seiten-Layout“ (mit ★). Nutzt eine Seite sie, kommt eine Kopie ins Projekt (`project.templates`), damit Sync, andere Geräte und der PDF-Export (`POST /export`, `POST /projects/:id/export`) sie kennen; nicht mehr genutzte Kopien fallen wieder heraus (`syncProjectTemplates`). Im Seiten-Editor öffnet „Layout anpassen…“ das Layout der aktuellen Seite (eingebaute Layouts als Kopie, gleiche Platz-IDs, Inhalte bleiben); „Speichern & auf Seite anwenden“ kehrt mit der neuen Vorlage zurück. Wird eine eigene Vorlage erneut gespeichert, ändern sich die Seiten des offenen Projekts mit (ein Rückgängig-Schritt); andere Projekte behalten ihre Kopie, bis die Vorlage dort erneut angewendet wird.
 
+**Drehung und Textstil:** Jeder Platz lässt sich drehen — per Drehgriff am Auswahlrahmen (rastet alle 15° ein), per Gradfeld oder Schnellknöpfen (−90° … +90°); gedreht wird um die Mitte, wie im Seiten-Editor und im PDF. Hilfslinien und Ausrichten rechnen mit dem ungedrehten Rahmen. Textplätze bekommen eine Textstil-Voreinstellung (Schrift, Größe, Farbe, fett/kursiv, Ausrichtung, Zeilenabstand; „Textstil zurücksetzen“), die die Zeichenfläche als „Beispieltext“ zeigt; auf der Seite gilt sie für jeden Text, solange er sie nicht selbst überschreibt. Die API übernimmt nur gültige Werte (`normalizeSlotRotation`, `sanitizeTextStyle` in core).
+
+**Im automatischen Layout:** Im Schritt „Buch-Template auswählen“ listet „Eigene Vorlagen mitverwenden“ alle eigenen Vorlagen mit mindestens einem Bildplatz; angehakte (Standard: alle, abgewählte merkt sich der Browser unter `memoryink:auto-layout-excluded`) teilen sich bei „Layout generieren“ die Bilder mit den automatischen Seiten des Buch-Templates (`extraAutoTemplates` in `generateBookLayout`). Hat ein Buch-Template keine automatischen Seiten, füllen die eigenen Vorlagen den Rest des Buchs.
+
 ---
 
 ## API-Referenz
@@ -419,7 +423,7 @@ MemoryInk liefert vorkonfigurierte Presets für gängige Druckereien. Seitenzahl
 
 ## Roadmap
 
-Siehe [ROADMAP.md](./ROADMAP.md) für den detaillierten Entwicklungsplan. Konzept für die optionale Cloud-Synchronisation: [docs/cloud-sync.md](./docs/cloud-sync.md).
+Siehe [ROADMAP.md](./ROADMAP.md) für den detaillierten Entwicklungsplan. Verfahren und Entscheidungen der Cloud-Synchronisation: [docs/cloud-sync.md](./docs/cloud-sync.md).
 
 ## Contributing
 

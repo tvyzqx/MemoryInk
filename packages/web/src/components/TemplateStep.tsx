@@ -3,6 +3,7 @@ import { generateBookLayout } from '@memoryink/layout-engine';
 import { useAppStore, syncOwnTemplates } from '../store';
 import type { BookTemplate } from '@memoryink/core';
 import { PageTemplatePreview } from './PageTemplatePreview';
+import { autoLayoutCandidates, readExcludedAutoTemplates, writeExcludedAutoTemplates } from '../utils/auto-templates';
 
 const CATEGORY_LABELS: Record<string, string> = {
   wedding: 'Hochzeit',
@@ -18,11 +19,24 @@ const CATEGORY_LABELS: Record<string, string> = {
 };
 
 export function TemplateStep() {
-  const { bookTemplates, pageTemplates, project, setStep, importProgress, openTemplateEditor } = useAppStore();
+  const { bookTemplates, pageTemplates, customTemplates, project, setStep, importProgress, openTemplateEditor } = useAppStore();
   const [selectedTemplate, setSelectedTemplate] = useState<BookTemplate | null>(
     bookTemplates[0] ?? null
   );
   const [activeCategory, setActiveCategory] = useState<string>('all');
+  const ownCandidates = useMemo(() => autoLayoutCandidates(customTemplates), [customTemplates]);
+  const [excluded, setExcluded] = useState<Set<string>>(readExcludedAutoTemplates);
+  const ownSelected = ownCandidates.filter((t) => !excluded.has(t.id));
+
+  const toggleOwn = (id: string) => {
+    setExcluded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      writeExcludedAutoTemplates(next);
+      return next;
+    });
+  };
 
   // Collect unique categories
   const categories = useMemo(() => {
@@ -52,6 +66,7 @@ export function TemplateStep() {
       pageWidth: selectedTemplate.defaultSize.width,
       pageHeight: selectedTemplate.defaultSize.height,
       title: project.name,
+      extraAutoTemplates: ownSelected,
     });
     const used = new Set(usedImageIds);
 
@@ -209,6 +224,27 @@ export function TemplateStep() {
           </div>
         ))}
       </div>
+
+      {ownCandidates.length > 0 && (
+        <section className="own-auto-templates" data-testid="own-auto-templates">
+          <h3>Eigene Vorlagen mitverwenden ({ownSelected.length} von {ownCandidates.length})</h3>
+          <p>Angehakte Vorlagen teilen sich die Bilder mit den automatischen Seiten des Buch-Templates.</p>
+          <div className="own-auto-templates-list">
+            {ownCandidates.map((t) => (
+              <label key={t.id} className={`own-auto-template ${excluded.has(t.id) ? '' : 'selected'}`} title={t.name}>
+                <input
+                  type="checkbox"
+                  checked={!excluded.has(t.id)}
+                  onChange={() => toggleOwn(t.id)}
+                  data-testid={`own-auto-${t.id}`}
+                />
+                <PageTemplatePreview template={t} width={64} height={48} />
+                <span>{t.name}</span>
+              </label>
+            ))}
+          </div>
+        </section>
+      )}
 
       <div style={{ display: 'flex', gap: 'var(--spacing-md)' }}>
         <button className="btn btn-secondary" onClick={() => setStep('import')}>
