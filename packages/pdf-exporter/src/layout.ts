@@ -15,6 +15,7 @@ import {
   type TextSlotContent,
   type TextStyle,
   CRITICAL_DPI,
+  insideSafeArea,
 } from '@memoryink/core';
 import type { ImagePreparer } from './images.js';
 
@@ -184,16 +185,6 @@ async function layoutSlots(
   }
 
   return elements;
-}
-
-function insideSafeArea(rect: MmRect, trim: MmRect): boolean {
-  const eps = 0.01;
-  return (
-    rect.x >= trim.x + SAFE_MARGIN_MM - eps &&
-    rect.y >= trim.y + SAFE_MARGIN_MM - eps &&
-    rect.x + rect.width <= trim.x + trim.width - SAFE_MARGIN_MM + eps &&
-    rect.y + rect.height <= trim.y + trim.height - SAFE_MARGIN_MM + eps
-  );
 }
 
 function pageLabel(ref: PageRef): string {

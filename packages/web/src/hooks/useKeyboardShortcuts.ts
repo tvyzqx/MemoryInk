@@ -8,9 +8,10 @@ export function useKeyboardShortcuts() {
       const state = useAppStore.getState();
       const mod = e.ctrlKey || e.metaKey;
 
-      // Ignore shortcuts when editing text (contentEditable, input, textarea)
+      // Ignore shortcuts when editing text (contentEditable, input, textarea, select)
       const target = e.target as HTMLElement;
-      const isEditing = target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA';
+      const isEditing =
+        target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
 
       // Ctrl+Z: Undo
       if (mod && e.key === 'z' && !e.shiftKey) {
@@ -44,6 +45,13 @@ export function useKeyboardShortcuts() {
 
       // Skip remaining shortcuts when editing text
       if (isEditing) return;
+
+      // G: toggle print guides (bleed / safety margin)
+      if (!mod && !e.altKey && (e.key === 'g' || e.key === 'G') && state.step === 'edit') {
+        e.preventDefault();
+        state.setShowGuides(!state.showGuides);
+        return;
+      }
 
       // Delete/Backspace: Remove content from active slot
       if (e.key === 'Delete' || e.key === 'Backspace') {

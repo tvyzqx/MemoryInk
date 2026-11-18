@@ -1,4 +1,4 @@
-import { BUNDLED_FONTS, type TextStyle, type TextAlign } from '@memoryink/core';
+import { BUNDLED_FONTS, type TextStyle, type VerticalAlign } from '@memoryink/core';
 import { useAppStore } from '../store';
 
 interface TextToolbarProps {
@@ -11,6 +11,18 @@ interface TextToolbarProps {
 /** Font sizes in pt (print size) */
 const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 60, 72];
 
+/** Line heights (multiple of the font size) — same default as the PDF renderer */
+export const LINE_HEIGHTS = [1, 1.15, 1.2, 1.3, 1.4, 1.5, 1.75, 2];
+export const DEFAULT_LINE_HEIGHT = 1.4;
+
+const VERTICAL_ALIGNS: { value: VerticalAlign; title: string; path: string }[] = [
+  { value: 'top', title: 'Oben ausrichten', path: 'M1 1.5h12M4 4h6M4 6.5h6' },
+  { value: 'middle', title: 'Vertikal zentrieren', path: 'M4 4.5h6M4 7h6M4 9.5h6M1 1.5h12M1 12.5h12' },
+  { value: 'bottom', title: 'Unten ausrichten', path: 'M1 12.5h12M4 10h6M4 7.5h6' },
+];
+
+const formatLineHeight = (v: number) => v.toLocaleString('de-DE', { maximumFractionDigits: 2 });
+
 export function TextToolbar({ pageIndex, slotId, currentStyle, templateStyle }: TextToolbarProps) {
   const { project, setSlotTextStyle } = useAppStore();
   // Template fonts first, then all other bundled fonts
@@ -22,6 +34,8 @@ export function TextToolbar({ pageIndex, slotId, currentStyle, templateStyle }: 
   const fontStyleVal = currentStyle.fontStyle ?? 'normal';
   const color = currentStyle.color ?? templateStyle?.color ?? '#1e293b';
   const align = currentStyle.align ?? templateStyle?.align ?? 'center';
+  const verticalAlign = currentStyle.verticalAlign ?? templateStyle?.verticalAlign ?? 'middle';
+  const lineHeight = currentStyle.lineHeight ?? templateStyle?.lineHeight ?? DEFAULT_LINE_HEIGHT;
 
   const update = (style: Partial<TextStyle>) => {
     setSlotTextStyle(pageIndex, slotId, style);
@@ -101,6 +115,35 @@ export function TextToolbar({ pageIndex, slotId, currentStyle, templateStyle }: 
       >
         <svg width="14" height="14" viewBox="0 0 14 14"><path d="M1 2h12M5 5h8M1 8h12M5 11h8" stroke="currentColor" strokeWidth="1.5" fill="none"/></svg>
       </button>
+
+      <span className="text-toolbar-separator" />
+
+      {VERTICAL_ALIGNS.map((v) => (
+        <button
+          key={v.value}
+          className={`text-toolbar-btn${verticalAlign === v.value ? ' active' : ''}`}
+          onClick={() => update({ verticalAlign: v.value })}
+          title={v.title}
+          aria-label={v.title}
+          aria-pressed={verticalAlign === v.value}
+        >
+          <svg width="14" height="14" viewBox="0 0 14 14"><path d={v.path} stroke="currentColor" strokeWidth="1.5" fill="none"/></svg>
+        </button>
+      ))}
+
+      <label className="text-toolbar-label" title="Zeilenabstand">
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M6 2.5h7M6 7h7M6 11.5h7M2.5 1.5v11M1 3l1.5-1.5L4 3M1 11l1.5 1.5L4 11" stroke="currentColor" strokeWidth="1.2" fill="none"/></svg>
+        <select
+          className="text-toolbar-select"
+          value={lineHeight}
+          onChange={(e) => update({ lineHeight: Number(e.target.value) })}
+          aria-label="Zeilenabstand"
+        >
+          {[...new Set([...LINE_HEIGHTS, lineHeight])].sort((a, b) => a - b).map((v) => (
+            <option key={v} value={v}>{formatLineHeight(v)}</option>
+          ))}
+        </select>
+      </label>
     </div>
   );
 }

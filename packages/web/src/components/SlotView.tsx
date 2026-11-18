@@ -24,9 +24,11 @@ interface SlotViewProps {
   pageIndex: number;
   onDrop: (e: React.DragEvent) => void;
   onDragOver: (e: React.DragEvent) => void;
+  /** Slot crosses the safety margin (highlighted while guides are shown) */
+  unsafe?: boolean;
 }
 
-export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }: SlotViewProps) {
+export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, unsafe }: SlotViewProps) {
   const { activeSlotId, setActiveSlotId, setSlotZoomPan, setSlotText } = useAppStore();
   const pageSize = useAppStore((s) => s.project?.size);
   const bleed = useAppStore((s) => s.project?.bleed ?? 0);
@@ -208,7 +210,9 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver }
   return (
     <div
       ref={containerRef}
-      className={`slot-container${isActive ? ' slot-active' : ''}${isEditing ? ' slot-editing' : ''}`}
+      className={`slot-container${isActive ? ' slot-active' : ''}${isEditing ? ' slot-editing' : ''}${unsafe ? ' slot-unsafe' : ''}`}
+      data-unsafe={unsafe || undefined}
+      title={unsafe ? `Text liegt näher als 5 mm am Seitenrand und könnte angeschnitten werden.` : undefined}
       style={{
         position: 'absolute',
         left: `${slot.x}%`,

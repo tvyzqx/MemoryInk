@@ -136,6 +136,34 @@ export function placeSlot(
   };
 }
 
+/** True if `rect` keeps the safety margin to every edge of `trim` (both in mm) */
+export function insideSafeArea(rect: MmRect, trim: MmRect, margin = SAFE_MARGIN_MM): boolean {
+  const eps = 0.01;
+  return (
+    rect.x >= trim.x + margin - eps &&
+    rect.y >= trim.y + margin - eps &&
+    rect.x + rect.width <= trim.x + trim.width - margin + eps &&
+    rect.y + rect.height <= trim.y + trim.height - margin + eps
+  );
+}
+
+/** Whether a percentage-based slot keeps the safety margin on a page of the given trim size */
+export function slotInsideSafeArea(
+  slot: Pick<SlotDefinition, 'x' | 'y' | 'width' | 'height'>,
+  pageWidthMm: number,
+  pageHeightMm: number,
+  margin = SAFE_MARGIN_MM,
+): boolean {
+  const trim: MmRect = { x: 0, y: 0, width: pageWidthMm, height: pageHeightMm };
+  const rect: MmRect = {
+    x: (slot.x / 100) * pageWidthMm,
+    y: (slot.y / 100) * pageHeightMm,
+    width: (slot.width / 100) * pageWidthMm,
+    height: (slot.height / 100) * pageHeightMm,
+  };
+  return insideSafeArea(rect, trim, margin);
+}
+
 // --------------------------------------------
 // Image cropping (matches the editor's zoom/pan semantics)
 // --------------------------------------------

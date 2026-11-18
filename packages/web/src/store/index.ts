@@ -161,6 +161,11 @@ export interface AppState {
   activeSlotId: string | null;
   setActiveSlotId: (slotId: string | null) => void;
 
+  // Editor view options (persisted in localStorage, not part of the project)
+  /** Show safety margin and bleed guides */
+  showGuides: boolean;
+  setShowGuides: (show: boolean) => void;
+
   // Undo/Redo
   undo: () => void;
   redo: () => void;
@@ -190,6 +195,30 @@ function getImageDimensions(file: File): Promise<{ width: number; height: number
     };
     img.src = url;
   });
+}
+
+// ============================================
+// Editor view options
+// ============================================
+
+const VIEW_OPTIONS_KEY = 'memoryink:view';
+
+function readViewOption<T>(key: string, fallback: T): T {
+  try {
+    const stored = JSON.parse(globalThis.localStorage?.getItem(VIEW_OPTIONS_KEY) ?? '{}');
+    return key in stored ? (stored[key] as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeViewOption(key: string, value: unknown): void {
+  try {
+    const stored = JSON.parse(globalThis.localStorage?.getItem(VIEW_OPTIONS_KEY) ?? '{}');
+    globalThis.localStorage?.setItem(VIEW_OPTIONS_KEY, JSON.stringify({ ...stored, [key]: value }));
+  } catch {
+    /* private mode / quota — view options are not essential */
+  }
 }
 
 // ============================================
@@ -527,6 +556,12 @@ export const useAppStore = create<AppState>()(
     // Active slot
     activeSlotId: null,
     setActiveSlotId: (slotId) => set({ activeSlotId: slotId }),
+
+    showGuides: readViewOption('showGuides', false),
+    setShowGuides: (show) => {
+      writeViewOption('showGuides', show);
+      set({ showGuides: show });
+    },
 
     setSlotZoomPan: (pageIndex, slotId, zoom, panX, panY) =>
       set((state) => {

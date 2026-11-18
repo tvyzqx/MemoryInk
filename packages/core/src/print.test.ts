@@ -247,3 +247,15 @@ describe('effective DPI per slot (editor badge = export preflight)', () => {
     expect(dpiLevel(250, 300)).toBe('warning');
   });
 });
+
+describe('safety margin', () => {
+  it('detects slots closer than 5 mm to the trim edge', async () => {
+    const { slotInsideSafeArea, insideSafeArea } = await import('./print.js');
+    // 200 mm page: 5 mm = 2.5 %
+    expect(slotInsideSafeArea({ x: 2.5, y: 2.5, width: 95, height: 95 }, 200, 200)).toBe(true);
+    expect(slotInsideSafeArea({ x: 2, y: 10, width: 50, height: 10 }, 200, 200)).toBe(false);
+    expect(slotInsideSafeArea({ x: 10, y: 90, width: 50, height: 8 }, 200, 200)).toBe(false);
+    expect(slotInsideSafeArea({ x: 2, y: 10, width: 50, height: 10 }, 200, 200, 3)).toBe(true);
+    expect(insideSafeArea({ x: 15, y: 15, width: 10, height: 10 }, { x: 10, y: 10, width: 100, height: 100 })).toBe(true);
+  });
+});

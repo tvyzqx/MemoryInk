@@ -29,7 +29,8 @@
 - [x] Gespeicherte Projekte wieder öffnen (IndexedDB, inkl. Bilder)
 - [x] Auto-Layout über die Layout-Engine (chronologisch nach EXIF, ausrichtungsbewusst, abwechslungsreich)
 - [ ] Doppelseiten-Ansicht im Editor
-- [ ] Text-Toolbar: vertikale Ausrichtung, Zeilenabstand
+- [x] Text-Toolbar: vertikale Ausrichtung, Zeilenabstand
+- [x] Hilfslinien für Beschnitt und Sicherheitsabstand (5 mm), Taste G
 - [x] Bildqualitäts-Warnung (effektive DPI) schon im Editor anzeigen (live, gleiche Berechnung wie der Export)
 - [x] Bild-Zoom und Pan innerhalb Slots
 - [x] Text-Bearbeitung inline

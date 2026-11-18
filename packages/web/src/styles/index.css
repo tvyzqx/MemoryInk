@@ -669,3 +669,82 @@ body {
     overflow: visible;
   }
 }
+
+/* ============================================
+   Print guides (bleed / safety margin)
+   ============================================ */
+
+.page-guides {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.page-guide-bleed,
+.page-guide-safe {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.page-guide-bleed {
+  border: 1px dashed #dc2626;
+  background: transparent;
+}
+
+.page-guide-safe {
+  border: 1px dashed #0ea5e9;
+}
+
+.page-guide-label {
+  position: absolute;
+  font-size: 0.5625rem;
+  line-height: 1;
+  padding: 1px 3px;
+  border-radius: 2px;
+  white-space: nowrap;
+  color: white;
+}
+
+.page-guide-label-bleed {
+  bottom: calc(100% + 2px);
+  right: 0;
+  background: #dc2626;
+}
+
+.page-guide-label-safe {
+  top: 2px;
+  right: 2px;
+  background: #0ea5e9;
+  opacity: 0.85;
+}
+
+.page-guide-spine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: repeating-linear-gradient(to bottom, #64748b 0 4px, transparent 4px 8px);
+}
+
+.page-guide-spine-left { left: -1px; }
+.page-guide-spine-right { right: -1px; }
+
+/* text that crosses the safety margin (only highlighted while guides are shown) */
+.slot-container.slot-unsafe {
+  outline: 2px solid #f59e0b !important;
+  outline-offset: -2px !important;
+}
+
+.editor-view-toggle.active {
+  background: var(--color-primary);
+  color: white;
+  border-color: var(--color-primary);
+}
+
+.text-toolbar-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--color-text);
+}

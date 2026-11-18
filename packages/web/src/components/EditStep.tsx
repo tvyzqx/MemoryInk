@@ -1,8 +1,11 @@
 import { useAppStore } from '../store';
 import { SlotView } from './SlotView';
 import { TextToolbar } from './TextToolbar';
+import { PageGuides } from './PageGuides';
 import {
   getPageAt,
+  sizeToMm,
+  slotInsideSafeArea,
   selectionLabel,
   selectionToPageIndex,
   type ImageSlotContent,
@@ -11,6 +14,8 @@ import {
 
 export function EditStep() {
   const { project, pageTemplates, selectedPageIndex, setSlotImage, setActiveSlotId, activeSlotId, undo, redo, canUndo, canRedo } = useAppStore();
+  const showGuides = useAppStore((s) => s.showGuides);
+  const setShowGuides = useAppStore((s) => s.setShowGuides);
 
   if (!project) return null;
 
@@ -43,6 +48,7 @@ export function EditStep() {
     ? currentPage.content.find((c) => c.slotId === activeSlotId && c.type === 'text') as TextSlotContent | undefined
     : undefined;
   const isTextSlotActive = activeSlot?.type === 'text';
+  const pageMm = sizeToMm(project.size);
 
   return (
     <>
@@ -72,6 +78,14 @@ export function EditStep() {
           <span style={{ margin: '0 0.5rem', color: 'var(--color-text-muted)' }}>·</span>
           <span style={{ fontWeight: 500 }}>{template.name}</span>
         </div>
+        <button
+          className={`btn btn-secondary editor-view-toggle${showGuides ? ' active' : ''}`}
+          onClick={() => setShowGuides(!showGuides)}
+          aria-pressed={showGuides}
+          title="Beschnitt und Sicherheitsabstand einblenden (G)"
+        >
+          Hilfslinien
+        </button>
       </div>
 
       {/* Fixed slot for the toolbar: showing it must not shift the page
@@ -115,9 +129,19 @@ export function EditStep() {
               pageIndex={pageIndex}
               onDrop={handleDrop(slot.id)}
               onDragOver={handleDragOver}
+              unsafe={
+                showGuides &&
+                slot.type === 'text' &&
+                content?.type === 'text' &&
+                !!(content as TextSlotContent).text.trim() &&
+                !slotInsideSafeArea(slot, pageMm.width, pageMm.height)
+              }
             />
           );
         })}
+        {showGuides && (
+          <PageGuides pageIndex={pageIndex} widthMm={pageMm.width} heightMm={pageMm.height} bleed={project.bleed} />
+        )}
       </div>
 
       <div
