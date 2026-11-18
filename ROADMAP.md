@@ -44,6 +44,19 @@
 - [x] Template-Kategorien (Hochzeit, Reise, Baby, etc.)
 - [x] Template-Vorschau mit Beispielbildern
 
+### 1.4 Editor-Ausbau (Auswahl vom 18. November 2026)
+- [ ] Bilder per Drag & Drop zwischen Bildplätzen verschieben bzw. tauschen (auch seitenübergreifend)
+- [ ] Seite duplizieren
+- [ ] Hintergrundfarbe pro Seite (Editor und PDF)
+- [ ] Bild pro Bildplatz drehen (90°), spiegeln, Schwarzweiß/Sepia (Editor per CSS, Export mit sharp)
+- [ ] (zurückgestellt) Projekt mit Originalen als Datei sichern/öffnen, ohne Cloud
+
+### 1.5 Zuverlässiger PDF-Export (Auswahl vom 18. November 2026)
+- [ ] PDF-Vergleichstest: exportiertes PDF mit Ghostscript rendern und Positionen/Farben von Bildern, Text und Beschnitt prüfen
+- [ ] Korrekturabzug (schnelles Proof-PDF mit Wasserzeichen) bzw. Blättervorschau des ganzen Buchs
+- [ ] Preflight erweitern: Text nah an Bund/Rand, leere Textplätze, doppelte Bilder, Schrift unter 6 pt, Seitenzahl passend zur Bindung
+- [ ] Externe PDF/X-Prüfung vorbereiten: Testdateien und Checkliste für Acrobat/pdfToolbox bzw. Druckerei
+
 ---
 
 ## Phase 2: Erweiterte Features
