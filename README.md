@@ -370,7 +370,7 @@ Der Export (`packages/pdf-exporter`) erzeugt pro Buch bis zu drei Dateien:
 2. **Bilder:** EXIF-Drehung, Drehung/Spiegelung des Bildplatzes, Zuschnitt exakt wie im Editor (Zoom/Pan), Schwarzweiß/Sepia mit den Matrizen von CSS `grayscale(1)`/`sepia(1)`, Umrechnung nach sRGB (z. B. Display-P3 vom iPhone) und Verkleinerung auf die Ziel-Auflösung, ohne Hochrechnen (sharp).
 3. **Rendering:** Chromium (Puppeteer) erzeugt das PDF, danach werden auf jeder Seite **TrimBox** und **BleedBox** gesetzt (pdf-lib).
 4. **Farbe (optional):** Ghostscript wandelt alles nach CMYK um, mit dem Ausgabeprofil als OutputIntent → **PDF/X-1a:2001/2003** oder **PDF/X-3:2002** (PDF 1.3, Transparenzen reduziert, Schriften eingebettet) oder **PDF/X-4** (PDF 1.6, Transparenz bleibt erhalten; nur mit Ghostscript ≥ 10.05, sonst Fallback auf PDF/X-3 mit Hinweis im Bericht).
-5. **Preflight:** effektive Bildauflösung, leere Bildplätze, Text zu nah am Rand (< 5 mm), fehlende Vorlagen, Seitenzahl gemäß Druckerei, Rückentext.
+5. **Preflight:** effektive Bildauflösung, leere Bildplätze, Text zu nah am Rand bzw. am Bund (Werte siehe „Druckerei-Presets“), leere Textplätze (Hinweis), Schrift unter 6 pt, mehrfach verwendete Bilder (auch dieselbe Datei zweimal importiert, per SHA-256), ungerade Seitenzahl bzw. Seitenzahl gemäß Druckerei, fehlende Vorlagen, Rückentext. Die Prüfungen ohne Rendern stehen in `preflightProject` (core) und laufen auch live im Export-Schritt (Klick auf einen Eintrag öffnet die Seite im Editor). **Textüberlauf** wird beim Rendern in Chromium gemessen (`TEXT_OVERFLOW`) und im Editor live rot umrandet.
 
 **Seitengeometrie:** MediaBox = Endformat + 2 × Beschnitt (+ 2 × 10 mm Rand für Schnittmarken, falls aktiviert). Die Schnittmarken liegen vollständig außerhalb des Beschnitts.
 
@@ -421,6 +421,8 @@ MemoryInk liefert vorkonfigurierte Presets für gängige Druckereien. Seitenzahl
 | myposter | 300 | sRGB | 3 mm | — | 24–150, gerade |
 | Professionelle Druckerei | 300 | CMYK (Fogra39) | 3 mm | PDF/X-1a:2003 | Vielfaches von 4 |
 | Shutterfly | 300 | sRGB | 3 mm (+15 mm Einschlag) | — | 20–100, gerade |
+
+**Beschnitt, Rand und Bund einstellen** (Export-Schritt, „Ränder & Beschnitt“): Die Wahl eines Presets setzt den Beschnitt des Projekts auf den Wert der Druckerei; danach lässt er sich frei ändern (0–10 mm), weicht er vom Preset ab, erscheint ein Hinweis mit „Übernehmen“. Rand (Mindestabstand von Text zur Schnittkante, Standard 5 mm) und Bund (Abstand zur Bindung) kommen aus den Exporteinstellungen, sonst aus dem Preset (`safeMarginMm`, `gutterMarginMm` — bei den mitgelieferten Presets nicht gesetzt, weil die Druckereien dazu keine verbindlichen Werte veröffentlichen), sonst gilt: Rand 5 mm, Bund berechnet als Rand + 3 mm (Klebebindung) bzw. + 4 mm (Hardcover) + 20 % der Buchblockdicke (höchstens + 7 mm), auf 0,5 mm gerundet; bei Doppelseiten (Layflat) nur der Rand. Hilfslinien im Editor (Bund schraffiert auf der Innenseite: ungerade Seiten links, gerade rechts), Live-Prüfung und Prüfbericht verwenden dieselben Werte (`effectiveMargins` in core).
 
 ---
 

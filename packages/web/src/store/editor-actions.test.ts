@@ -139,3 +139,17 @@ describe('setSlotImageEdits', () => {
     expect(slot(1, 'x')).toMatchObject({ imageId: 'i1', rotation: 270, filter: 'grayscale', zoom: 1 });
   });
 });
+
+describe('setProjectBleed', () => {
+  it('clamps to 0–10 mm, ignores invalid input and coalesces typing into one undo step', () => {
+    state().setProjectBleed(2);
+    state().setProjectBleed(2.5);
+    expect(state().project!.bleed).toBe(2.5);
+    state().setProjectBleed(NaN);
+    expect(state().project!.bleed).toBe(2.5);
+    state().setProjectBleed(25);
+    expect(state().project!.bleed).toBe(10);
+    state().undo();
+    expect(state().project!.bleed).toBe(3);
+  });
+});

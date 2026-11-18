@@ -64,8 +64,15 @@ function pushHistory(project: BookProject | null) {
   history.future = [];
 }
 
-/** Last page colour change (several picker events in a row form one undo step) */
-let lastBackgroundEdit: { pageId: string; at: number } | null = null;
+/** Last continuous edit (colour picker, number field): events in a row form one undo step */
+let lastCoalescedEdit: { key: string; at: number } | null = null;
+
+/** Push history unless the same continuous edit happened less than a second ago */
+function pushHistoryCoalesced(project: BookProject, key: string) {
+  const now = Date.now();
+  if (!lastCoalescedEdit || lastCoalescedEdit.key !== key || now - lastCoalescedEdit.at > 1000) pushHistory(project);
+  lastCoalescedEdit = { key, at: now };
+}
 
 // ============================================
 // Auto-Save (debounced)
@@ -161,6 +168,8 @@ export interface AppState {
   movePage: (fromIndex: number, toIndex: number) => void;
   /** Copy a content page (new id, same content) and insert it right after the original */
   duplicatePage: (index: number) => void;
+  /** Bleed of the book in mm (0–10; the print service decides) */
+  setProjectBleed: (bleedMm: number) => void;
   /** Page colour; `undefined` = colour of the template */
   setPageBackground: (pageIndex: number, color: string | undefined) => void;
 
@@ -533,6 +542,15 @@ export const useAppStore = create<AppState>()(
         };
       }),
 
+    setProjectBleed: (bleedMm) =>
+      set((state) => {
+        if (!state.project || !Number.isFinite(bleedMm)) return state;
+        const bleed = Math.round(Math.min(10, Math.max(0, bleedMm)) * 10) / 10;
+        if (bleed === state.project.bleed) return state;
+        pushHistoryCoalesced(state.project, 'bleed');
+        return { project: { ...state.project, bleed, updatedAt: new Date() } };
+      }),
+
     setPageBackground: (pageIndex, color) =>
       set((state) => {
         if (!state.project) return state;
@@ -540,11 +558,7 @@ export const useAppStore = create<AppState>()(
         if (!page || page.background === color) return state;
         if (color !== undefined && !isPageColor(color)) return state;
         // the colour picker reports every intermediate colour: one undo step per page and second
-        const now = Date.now();
-        if (!lastBackgroundEdit || lastBackgroundEdit.pageId !== page.id || now - lastBackgroundEdit.at > 1000) {
-          pushHistory(state.project);
-        }
-        lastBackgroundEdit = { pageId: page.id, at: now };
+        pushHistoryCoalesced(state.project, `background:${page.id}`);
         const next: Page = { ...page, background: color };
         if (color === undefined) delete next.background;
         return { project: { ...setPageAt(state.project, pageIndex, next), updatedAt: new Date() } };

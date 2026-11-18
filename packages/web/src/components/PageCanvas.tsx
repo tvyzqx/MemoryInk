@@ -6,7 +6,9 @@ import {
   pageBackground,
   selectionToPageIndex,
   sizeToMm,
-  slotInsideSafeArea,
+  effectiveMargins,
+  gutterSide,
+  marginViolation,
   type ImageSlotContent,
   type TextSlotContent,
 } from '@memoryink/core';
@@ -30,6 +32,7 @@ export function PageCanvas({ selection, selected, inSpread = false, side }: Page
   const project = useAppStore((s) => s.project);
   const pageTemplates = useAppStore((s) => s.pageTemplates);
   const showGuides = useAppStore((s) => s.showGuides);
+  const exportSettings = useAppStore((s) => s.exportSettings);
   const setSlotImage = useAppStore((s) => s.setSlotImage);
   const moveSlotImage = useAppStore((s) => s.moveSlotImage);
   const setActiveSlotId = useAppStore((s) => s.setActiveSlotId);
@@ -42,6 +45,9 @@ export function PageCanvas({ selection, selected, inSpread = false, side }: Page
   if (!page || !template) return null;
 
   const pageMm = sizeToMm(project.size);
+  const margins = effectiveMargins(project, exportSettings);
+  // content pages: page 1 is a right-hand page, bound on the left
+  const inner = selection > 0 ? gutterSide(selection) : null;
 
   const selectThisPage = () => {
     if (!selected) {
@@ -119,9 +125,22 @@ export function PageCanvas({ selection, selected, inSpread = false, side }: Page
               showGuides &&
               slot.type === 'text' &&
               content?.type === 'text' &&
-              !!(content as TextSlotContent).text.trim() &&
-              !slotInsideSafeArea(slot, pageMm.width, pageMm.height)
+              !!(content as TextSlotContent).text.trim()
+                ? (marginViolation(
+                    {
+                      x: (slot.x / 100) * pageMm.width,
+                      y: (slot.y / 100) * pageMm.height,
+                      width: (slot.width / 100) * pageMm.width,
+                      height: (slot.height / 100) * pageMm.height,
+                    },
+                    pageMm.width,
+                    pageMm.height,
+                    margins,
+                    inner,
+                  ) ?? undefined)
+                : undefined
             }
+            margins={margins}
           />
         );
       })}
@@ -132,6 +151,8 @@ export function PageCanvas({ selection, selected, inSpread = false, side }: Page
           heightMm={pageMm.height}
           bleed={project.bleed}
           innerSide={inSpread && side ? (side === 'left' ? 'right' : 'left') : undefined}
+          edgeMm={margins.edge}
+          gutter={inner ? { side: inner, mm: margins.gutter } : undefined}
         />
       )}
     </div>

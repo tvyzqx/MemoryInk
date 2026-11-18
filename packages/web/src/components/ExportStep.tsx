@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useAppStore } from '../store';
 import {
-  checkPageCount,
   computeCoverGeometry,
+  effectiveMargins,
+  preflightProject,
   sizeToMm,
   PAPER_STOCKS,
   PRINT_SERVICE_PRESETS,
@@ -100,16 +101,17 @@ function progressLabel(p: ExportProgress | null): string {
 
 /** Group identical issue codes so 40 low-DPI warnings don't flood the UI */
 function groupIssues(issues: PreflightIssue[]) {
-  const groups = new Map<string, { issue: PreflightIssue; count: number; pages: (number | 'cover')[] }>();
+  const groups = new Map<string, { issue: PreflightIssue; count: number; pages: (number | 'cover')[]; all: PreflightIssue[] }>();
   for (const issue of issues) {
     // Same code + same message (without the page prefix) → one line
-    const key = `${issue.severity}:${issue.code}:${issue.message.replace(/^(Seite \d+|Cover): /, '')}`;
+    const key = `${issue.severity}:${issue.code}:${issue.message.replace(/^(Seite \d+|Cover|Rückseite|Umschlag): /, '')}`;
     const g = groups.get(key);
     if (g) {
       g.count++;
+      g.all.push(issue);
       if (issue.page !== undefined) g.pages.push(issue.page);
     } else {
-      groups.set(key, { issue, count: 1, pages: issue.page !== undefined ? [issue.page] : [] });
+      groups.set(key, { issue, count: 1, pages: issue.page !== undefined ? [issue.page] : [], all: [issue] });
     }
   }
   const order = { error: 0, warning: 1, info: 2 };
@@ -124,6 +126,9 @@ function formatPages(pages: (number | 'cover')[]): string {
 
 export function ExportStep() {
   const { project, exportSettings, setExportSettings, setStep, pageTemplates } = useAppStore();
+  const setProjectBleed = useAppStore((s) => s.setProjectBleed);
+  const setSelectedPageIndex = useAppStore((s) => s.setSelectedPageIndex);
+  const setActiveSlotId = useAppStore((s) => s.setActiveSlotId);
   const [isExporting, setIsExporting] = useState(false);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [result, setResult] = useState<ExportResult | null>(null);
@@ -175,9 +180,36 @@ export function ExportStep() {
     });
   }, [project, paperStock, coverType, exportSettings.spineWidthMm, exportSettings.coverWrapMm, preset]);
 
+  // Live check without rendering (same rules as the export, image resolution from the metadata)
+  const liveIssues = useMemo(
+    () => (project ? preflightProject({ project, templates: pageTemplates, settings: exportSettings, live: true }) : []),
+    [project, pageTemplates, exportSettings],
+  );
+
   if (!project || !cover) return null;
 
-  const pageIssues = preset ? checkPageCount(project.pages.length, preset) : [];
+  const margins = effectiveMargins(project, exportSettings);
+
+  /** Open the page (and slot) an issue refers to in the editor */
+  const gotoIssue = (issue: PreflightIssue) => {
+    let selection: number | null = null;
+    if (issue.pageId === project.cover.id) selection = 0;
+    else if (issue.pageId && issue.pageId === project.backCover?.id) selection = -1;
+    else if (issue.pageId) {
+      const i = project.pages.findIndex((p) => p.id === issue.pageId);
+      if (i >= 0) selection = i + 1;
+    }
+    if (selection === null && issue.page !== undefined) selection = issue.page === 'cover' ? 0 : issue.page;
+    if (selection === null) return;
+    setSelectedPageIndex(selection);
+    setActiveSlotId(issue.slotId ?? null);
+    setStep('edit');
+  };
+
+  const mmInput = (value: string): number | undefined => {
+    const n = Number(value.replace(',', '.'));
+    return value.trim() === '' || !Number.isFinite(n) ? undefined : Math.min(50, Math.max(0, n));
+  };
 
   const handleExport = () => {
     if (needsLogin) {
@@ -240,7 +272,11 @@ export function ExportStep() {
       pdfXConformance: p.pdfXConformance,
       outputConditionIdentifier: p.outputConditionIdentifier,
       format: p.pdfXConformance.startsWith('PDF/X-1a') ? 'pdf-x1a' : p.pdfXConformance === 'none' ? 'pdf' : 'pdf-x4',
+      // the service's margins, or the defaults / calculation
+      safeMarginMm: p.safeMarginMm,
+      gutterMarginMm: p.gutterMarginMm,
     });
+    setProjectBleed(p.bleedMm);
   };
 
   const setFormat = (conformance: PdfXConformance) => {
@@ -367,6 +403,71 @@ export function ExportStep() {
           </p>
         </div>
 
+        {/* Ränder & Beschnitt */}
+        <div style={{ marginBottom: 'var(--spacing-lg)' }} data-testid="export-margins">
+          <label className="section-title">Ränder &amp; Beschnitt</label>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 'var(--spacing-sm)' }}>
+            <label style={{ fontSize: '0.875rem' }}>
+              Beschnitt (mm)
+              <input
+                type="number"
+                data-testid="export-bleed"
+                min={0}
+                max={10}
+                step={0.5}
+                value={project.bleed}
+                onChange={(e) => {
+                  const v = mmInput(e.target.value);
+                  if (v !== undefined) setProjectBleed(v);
+                }}
+                style={selectStyle}
+              />
+            </label>
+            <label style={{ fontSize: '0.875rem' }}>
+              Rand (mm)
+              <input
+                type="number"
+                data-testid="export-safe-margin"
+                min={0}
+                max={50}
+                step={0.5}
+                value={exportSettings.safeMarginMm ?? ''}
+                placeholder={`${formatMm(margins.edge)} (${margins.source.edge === 'preset' ? 'Druckerei' : 'Standard'})`}
+                onChange={(e) => setExportSettings({ safeMarginMm: mmInput(e.target.value) })}
+                style={selectStyle}
+              />
+            </label>
+            <label style={{ fontSize: '0.875rem' }}>
+              Bund (mm)
+              <input
+                type="number"
+                data-testid="export-gutter"
+                min={0}
+                max={50}
+                step={0.5}
+                value={exportSettings.gutterMarginMm ?? ''}
+                placeholder={`${formatMm(margins.gutter)} (${margins.source.gutter === 'preset' ? 'Druckerei' : 'berechnet'})`}
+                onChange={(e) => setExportSettings({ gutterMarginMm: mmInput(e.target.value) })}
+                style={selectStyle}
+              />
+            </label>
+          </div>
+          {preset && preset.bleedMm !== project.bleed && (
+            <p style={{ ...hintStyle, color: SEVERITY_COLOR.warning }} data-testid="bleed-preset-hint">
+              {preset.name} erwartet {formatMm(preset.bleedMm)} mm Beschnitt.{' '}
+              <button type="button" className="btn btn-secondary" style={{ padding: '0 0.4rem', fontSize: '0.75rem' }} onClick={() => setProjectBleed(preset.bleedMm)}>
+                Übernehmen
+              </button>
+            </p>
+          )}
+          <p style={hintStyle}>
+            Beschnitt: so weit laufen randabfallende Bilder und Farben über das Endformat hinaus. Rand: Mindestabstand von
+            Text zur Schnittkante. Bund: Mindestabstand zur Bindung — leer lassen für den berechneten Wert (Rand + 3 mm
+            Klebebindung bzw. 4 mm Hardcover + 20 % der Buchblockdicke; bei Doppelseiten/Layflat nur der Rand). Hilfslinien
+            und Prüfung im Editor verwenden dieselben Werte.
+          </p>
+        </div>
+
         {/* Umschlag */}
         <div style={{ marginBottom: 'var(--spacing-lg)' }}>
           <label className="section-title">Umschlag &amp; Buchrücken</label>
@@ -467,12 +568,21 @@ export function ExportStep() {
               Farbe: {exportSettings.pdfXConformance === 'none' && exportSettings.colorProfile !== 'CMYK' ? 'sRGB' : 'CMYK'}
               {exportSettings.pdfXConformance !== 'none' ? ` · ${exportSettings.pdfXConformance}` : ''}
             </div>
-            {pageIssues.map((i) => (
-              <div key={i.code} style={{ color: SEVERITY_COLOR[i.severity], marginTop: '0.25rem' }}>
-                ⚠ {i.message}
-              </div>
-            ))}
           </div>
+        </div>
+
+        {/* Prüfung vor dem Export */}
+        <div style={{ marginBottom: 'var(--spacing-lg)' }} data-testid="live-preflight">
+          <div className="section-title">Prüfung</div>
+          {liveIssues.length === 0 ? (
+            <p style={{ fontSize: '0.875rem', color: '#2e7d32', margin: 0 }}>✓ Keine Auffälligkeiten gefunden.</p>
+          ) : (
+            <IssueList issues={liveIssues} onGoto={gotoIssue} />
+          )}
+          <p style={hintStyle}>
+            Geprüft ohne PDF: Ränder und Bund, leere Plätze, Schriftgröße, doppelte Bilder, Seitenzahl, Auflösung. Ob Text
+            in seinen Platz passt, zeigt der Editor (roter Rahmen) und der Prüfbericht des Exports.
+          </p>
         </div>
 
         {/* Ergebnis */}
@@ -586,18 +696,47 @@ export function ExportStep() {
   );
 }
 
-function IssueList({ issues }: { issues: PreflightIssue[] }) {
+function IssueList({ issues, onGoto }: { issues: PreflightIssue[]; onGoto?: (issue: PreflightIssue) => void }) {
+  const linkStyle = { background: 'none', border: 'none', padding: 0, color: 'inherit', textDecoration: 'underline', cursor: 'pointer', font: 'inherit' } as const;
   return (
     <ul style={{ listStyle: 'none', padding: 0, margin: 'var(--spacing-sm) 0 0', display: 'grid', gap: '0.35rem' }}>
-      {groupIssues(issues).map(({ issue, count, pages }) => (
-        <li key={`${issue.severity}-${issue.code}-${issue.message}`} style={{ color: SEVERITY_COLOR[issue.severity] }}>
+      {groupIssues(issues).map(({ issue, count, pages, all }) => (
+        <li key={`${issue.severity}-${issue.code}-${issue.message}`} style={{ color: SEVERITY_COLOR[issue.severity] }} data-code={issue.code}>
           <strong>{SEVERITY_LABEL[issue.severity]}:</strong> {count > 1 ? `${count}× ` : ''}
-          {count > 1 ? issue.message.replace(/^(Seite \d+|Cover): /, '') : issue.message}
-          {count > 1 && pages.length > 0 && (
-            <span style={{ color: 'var(--color-text-muted)' }}> ({formatPages(pages)})</span>
+          {count > 1 ? issue.message.replace(/^(Seite \d+|Cover|Rückseite): /, '') : issue.message}
+          {onGoto && all.some((i) => i.page !== undefined) ? (
+            <span style={{ color: 'var(--color-text-muted)' }}>
+              {' ('}
+              {all
+                .filter((i, n, list) => i.page !== undefined && list.findIndex((j) => j.pageId === i.pageId && j.page === i.page) === n)
+                .slice(0, 8)
+                .map((i, n) => (
+                  <span key={`${i.pageId ?? i.page}-${n}`}>
+                    {n > 0 && ', '}
+                    <button type="button" style={linkStyle} data-testid="issue-goto" onClick={() => onGoto(i)}>
+                      {issueLabel(i)}
+                    </button>
+                  </span>
+                ))}
+              {count > 8 ? ', …' : ''}
+              {')'}
+            </span>
+          ) : (
+            count > 1 &&
+            pages.length > 0 && <span style={{ color: 'var(--color-text-muted)' }}> ({formatPages(pages)})</span>
           )}
         </li>
       ))}
     </ul>
   );
+}
+
+/** Short page label of an issue: „Cover“, „Rückseite“, „S. 3“ */
+function issueLabel(issue: PreflightIssue): string {
+  if (issue.page === 'cover') return issue.message.startsWith('Rückseite') ? 'Rückseite' : 'Cover';
+  return `S. ${issue.page}`;
+}
+
+function formatMm(v: number): string {
+  return v.toLocaleString('de-DE', { maximumFractionDigits: 1 });
 }

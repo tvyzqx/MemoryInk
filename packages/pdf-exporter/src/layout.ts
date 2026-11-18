@@ -15,7 +15,6 @@ import {
   type TextSlotContent,
   type TextStyle,
   CRITICAL_DPI,
-  insideSafeArea,
   imagePrintRect,
   pageBackground,
   IMAGE_FILTERS,
@@ -43,6 +42,8 @@ export interface RenderText {
   text: string;
   style: TextStyle;
   rotation?: number;
+  /** Page and slot of the text — set for slot texts, whose overflow is measured when rendering */
+  check?: { page: number | 'cover'; slotId: string };
 }
 
 export interface RenderRect {
@@ -92,7 +93,6 @@ async function layoutSlots(
   area: MmRect,
   bleed: number,
   outerEdges: { left: boolean; top: boolean; right: boolean; bottom: boolean },
-  trimBox: MmRect,
   ctx: LayoutContext,
   pageRef: PageRef,
 ): Promise<RenderElement[]> {
@@ -183,16 +183,15 @@ async function layoutSlots(
     if (!text.trim()) continue;
 
     const style: TextStyle = { ...slot.textStyle, ...tc?.style };
-    if (!insideSafeArea(placement.designRect, trimBox)) {
-      ctx.issues.push({
-        severity: 'warning',
-        code: 'TEXT_OUTSIDE_SAFE_AREA',
-        message: `${pageLabel(pageRef)}: Text in „${slot.id}“ liegt näher als ${SAFE_MARGIN_MM} mm am Seitenrand und könnte angeschnitten werden.`,
-        page: pageRef,
-        slotId: slot.id,
-      });
-    }
-    elements.push({ kind: 'text', rect: placement.designRect, text, style, rotation: slot.rotation });
+    // margins, font size etc. are checked by preflightProject (core); overflow is measured when rendering
+    elements.push({
+      kind: 'text',
+      rect: placement.designRect,
+      text,
+      style,
+      rotation: slot.rotation,
+      check: { page: pageRef, slotId: slot.id },
+    });
   }
 
   return elements;
@@ -232,7 +231,6 @@ export async function layoutContentPage(
     geometry.trimBox,
     ctx.project.bleed,
     { left: true, top: true, right: true, bottom: true },
-    geometry.trimBox,
     ctx,
     pageNumber,
   );
@@ -285,7 +283,7 @@ export async function layoutSpread(
         color,
       });
     }
-    elements.push(...(await layoutSlots(side.page, template, area, bleed, edges, area, ctx, side.pageNumber)));
+    elements.push(...(await layoutSlots(side.page, template, area, bleed, edges, ctx, side.pageNumber)));
   }
 
   const fold = geometry.trimBox.x + width;
@@ -340,7 +338,6 @@ export async function layoutCover(
         geometry.wrap,
         // the spine side of the front panel must not bleed onto the spine
         { left: false, top: true, right: true, bottom: true },
-        geometry.frontPanel,
         ctx,
         'cover',
       )),
@@ -361,7 +358,6 @@ export async function layoutCover(
           geometry.backPanel,
           geometry.wrap,
           { left: true, top: true, right: false, bottom: true },
-          geometry.backPanel,
           ctx,
           'cover',
         )),

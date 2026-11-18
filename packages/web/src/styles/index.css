@@ -756,6 +756,23 @@ body {
 .page-guide-spine-left { left: -1px; }
 .page-guide-spine-right { right: -1px; }
 
+/* binding side of a content page: the area text should keep clear of */
+.page-guide-gutter {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(135deg, rgba(14, 165, 233, 0.12) 0 4px, transparent 4px 8px);
+}
+
+.page-guide-gutter-left { left: 0; }
+.page-guide-gutter-right { right: 0; }
+
+/* text that does not fit its slot: cut off in the PDF (always shown) */
+.slot-container.slot-overflow {
+  outline: 2px solid #dc2626 !important;
+  outline-offset: -2px !important;
+}
+
 /* text that crosses the safety margin (only highlighted while guides are shown) */
 .slot-container.slot-unsafe {
   outline: 2px solid #f59e0b !important;

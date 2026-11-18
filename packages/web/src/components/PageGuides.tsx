@@ -8,6 +8,10 @@ interface PageGuidesProps {
   bleed: number;
   /** Spread view: edge at the fold — the bleed is not drawn over the facing page */
   innerSide?: 'left' | 'right';
+  /** Margin to the trim edges (default 5 mm) */
+  edgeMm?: number;
+  /** Content pages: bound side and the margin to the binding there */
+  gutter?: { side: 'left' | 'right'; mm: number };
 }
 
 const pct = (mm: number, total: number) => `${(mm / total) * 100}%`;
@@ -17,7 +21,7 @@ const pct = (mm: number, total: number) => `${(mm / total) * 100}%`;
  * the bleed outside the trim edge and the safety margin inside it.
  * On the cover the spine side has no bleed — it continues into the spine.
  */
-export function PageGuides({ pageIndex, widthMm, heightMm, bleed, innerSide }: PageGuidesProps) {
+export function PageGuides({ pageIndex, widthMm, heightMm, bleed, innerSide, edgeMm = SAFE_MARGIN_MM, gutter }: PageGuidesProps) {
   const spineSide =
     pageIndex === COVER_PAGE_INDEX ? 'left' : pageIndex === BACK_COVER_PAGE_INDEX ? 'right' : null;
   const b = (side: 'left' | 'right' | 'top' | 'bottom') => (side === spineSide || side === innerSide ? 0 : bleed);
@@ -41,15 +45,26 @@ export function PageGuides({ pageIndex, widthMm, heightMm, bleed, innerSide }: P
       <div
         className="page-guide-safe"
         data-testid="guide-safe"
+        data-gutter-side={gutter?.side}
         style={{
-          left: pct(SAFE_MARGIN_MM, widthMm),
-          right: pct(SAFE_MARGIN_MM, widthMm),
-          top: pct(SAFE_MARGIN_MM, heightMm),
-          bottom: pct(SAFE_MARGIN_MM, heightMm),
+          left: pct(gutter?.side === 'left' ? gutter.mm : edgeMm, widthMm),
+          right: pct(gutter?.side === 'right' ? gutter.mm : edgeMm, widthMm),
+          top: pct(edgeMm, heightMm),
+          bottom: pct(edgeMm, heightMm),
         }}
       >
-        <span className="page-guide-label page-guide-label-safe">Sicherheitsabstand {SAFE_MARGIN_MM} mm</span>
+        <span className="page-guide-label page-guide-label-safe">
+          Sicherheitsabstand {formatMm(edgeMm)} mm{gutter ? ` · Bund ${formatMm(gutter.mm)} mm` : ''}
+        </span>
       </div>
+      {gutter && (
+        <div
+          className={`page-guide-gutter page-guide-gutter-${gutter.side}`}
+          data-testid="guide-gutter"
+          title={`Bund: ${formatMm(gutter.mm)} mm Abstand zur Bindung`}
+          style={{ width: pct(gutter.mm, widthMm) }}
+        />
+      )}
       {spineSide && <div className={`page-guide-spine page-guide-spine-${spineSide}`} title="Buchrücken" />}
     </div>
   );

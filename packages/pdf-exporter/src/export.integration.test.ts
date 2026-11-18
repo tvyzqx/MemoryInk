@@ -184,6 +184,32 @@ describe.skipIf(!chromeAvailable)('exportToPdf (integration)', () => {
     }
   }, 120_000);
 
+  it('reports text overflow (measured in Chromium) and the core preflight checks', async () => {
+    const long = 'Ein sehr langer Satz, der niemals in diesen kleinen Textplatz passt. '.repeat(12);
+    const p: BookProject = {
+      ...project,
+      backCover: undefined,
+      cover: { id: 'cover', templateId: 'title', content: [{ slotId: 'img', type: 'image', imageId: 'red' }, { slotId: 'text', type: 'text', text: 'Kurz' }] },
+      pages: [
+        { id: 'p1', templateId: 'title', content: [{ slotId: 'img', type: 'image', imageId: 'red' }, { slotId: 'text', type: 'text', text: long }] },
+        { id: 'p2', templateId: 'title', content: [{ slotId: 'img', type: 'image', imageId: 'red' }, { slotId: 'text', type: 'text', text: 'passt', style: { fontSize: 5 } }] },
+        { id: 'p3', templateId: 'title', content: [{ slotId: 'img', type: 'image', imageId: 'red' }] },
+      ],
+    };
+    const r = await exportToPdf(p, templates, path.join(dir, 'overflow'), { includeCropMarks: false, spineWidthMm: 10 });
+    const byCode = (code: string) => r.report.issues.filter((i) => i.code === code);
+    expect(byCode('TEXT_OVERFLOW')).toEqual([
+      expect.objectContaining({ severity: 'warning', page: 1, pageId: 'p1', slotId: 'text' }),
+    ]);
+    expect(byCode('TEXT_TOO_SMALL')).toEqual([expect.objectContaining({ page: 2 })]);
+    expect(byCode('TEXT_EMPTY')).toEqual([expect.objectContaining({ page: 3, severity: 'info' })]);
+    expect(byCode('IMAGE_DUPLICATE')).toHaveLength(1);
+    expect(byCode('PAGE_COUNT_ODD')).toHaveLength(1);
+    // the report on disk contains the measured overflow too
+    const onDisk = JSON.parse(await fs.readFile(r.reportPath, 'utf-8'));
+    expect(onDisk.issues.map((i: { code: string }) => i.code)).toContain('TEXT_OVERFLOW');
+  }, 120_000);
+
   it('aborts before writing PDFs when failOnErrors is set', async () => {
     const out = path.join(dir, 'strict');
     await expect(exportToPdf(project, templates, out, {}, { failOnErrors: true })).rejects.toBeInstanceOf(

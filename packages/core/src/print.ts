@@ -513,7 +513,13 @@ export type PreflightCode =
   | 'COLOR_CONVERSION_UNAVAILABLE'
   | 'ICC_PROFILE_FALLBACK'
   | 'PDFX_VERSION_FALLBACK'
-  | 'SPREAD_LAYOUT';
+  | 'SPREAD_LAYOUT'
+  | 'TEXT_IN_GUTTER'
+  | 'TEXT_EMPTY'
+  | 'TEXT_TOO_SMALL'
+  | 'TEXT_OVERFLOW'
+  | 'IMAGE_DUPLICATE'
+  | 'PAGE_COUNT_ODD';
 
 export interface PreflightIssue {
   severity: PreflightSeverity;
@@ -521,6 +527,8 @@ export interface PreflightIssue {
   message: string;
   /** 'cover' or the 1-based content page number */
   page?: number | 'cover';
+  /** Id of the page (front or back cover, content page) — lets the UI jump to it */
+  pageId?: string;
   slotId?: string;
   imageId?: string;
   /** Effective DPI for IMAGE_LOW_DPI */

@@ -365,6 +365,16 @@ export interface ExportSettings {
    * spread (layflat binding: 1 | 2-3 | … , bleed only on the outer edges).
    */
   pageLayout?: 'single' | 'spreads';
+  /**
+   * Minimum distance of text to the trim edge in mm (preflight and editor guides).
+   * Default: the print service preset, else SAFE_MARGIN_MM (5 mm).
+   */
+  safeMarginMm?: number;
+  /**
+   * Minimum distance of text to the binding (inner edge of content pages) in mm.
+   * Default: the preset, else `recommendedGutterMm` (binding, book thickness, layflat).
+   */
+  gutterMarginMm?: number;
 }
 
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
@@ -563,6 +573,10 @@ export interface PrintServicePreset {
   minEffectiveDpi?: number;
   /** Whether the service expects cover and content as separate files */
   separateCoverFile?: boolean;
+  /** Safety margin to the trim edge in mm, if the service specifies one */
+  safeMarginMm?: number;
+  /** Margin to the binding in mm, if the service specifies one */
+  gutterMarginMm?: number;
 }
 
 export const PRINT_SERVICE_PRESETS: PrintServicePreset[] = [
@@ -742,3 +756,4 @@ export type IccProfile = keyof typeof ICC_PROFILES;
 export * from './print.js';
 export * from './pages.js';
 export * from './merge.js';
+export * from './preflight.js';

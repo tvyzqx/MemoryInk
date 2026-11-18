@@ -84,10 +84,13 @@ export function renderElement(el: RenderElement): string {
       return `<div style="${rectStyle(el.rect, el.rotation)};overflow:hidden"><img src="${escapeHtml(
         pathToFileURL(el.src).href,
       )}" style="width:100%;height:100%;object-fit:${el.objectFit};display:block" alt=""></div>`;
-    case 'text':
-      return `<div style="${rectStyle(el.rect, el.rotation)};${textCss(el.style)}"><span style="width:100%">${escapeHtml(
+    case 'text': {
+      // slot texts carry their page/slot so that an overflow can be reported after layout
+      const check = el.check ? ` data-page="${escapeHtml(String(el.check.page))}" data-slot="${escapeHtml(el.check.slotId)}"` : '';
+      return `<div${check} style="${rectStyle(el.rect, el.rotation)};${textCss(el.style)}"><span style="width:100%">${escapeHtml(
         el.text,
       )}</span></div>`;
+    }
   }
 }
 

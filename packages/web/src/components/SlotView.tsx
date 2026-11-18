@@ -1,4 +1,4 @@
-import { useRef, useState, useCallback, useEffect, useMemo } from 'react';
+import { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
 import {
   BACK_COVER_EDGES,
   BACK_COVER_PAGE_INDEX,
@@ -18,6 +18,8 @@ import {
 } from '@memoryink/core';
 import { useAppStore } from '../store';
 import { SlotImage } from './SlotImage';
+
+const fmtMm = (mm: number) => mm.toLocaleString('de-DE', { maximumFractionDigits: 1 });
 
 /** Drag data of an image dragged out of a slot: `{ pageIndex, slotId }` */
 export const SLOT_DRAG_TYPE = 'application/x-memoryink-slot';
@@ -39,15 +41,17 @@ interface SlotViewProps {
   pageIndex: number;
   onDrop: (e: React.DragEvent) => void;
   onDragOver: (e: React.DragEvent) => void;
-  /** Slot crosses the safety margin (highlighted while guides are shown) */
-  unsafe?: boolean;
+  /** Text crosses the safety margin ('edge') or the binding margin ('gutter') — highlighted while guides are shown */
+  unsafe?: 'edge' | 'gutter';
+  /** Margins in effect (for the hint) */
+  margins?: { edge: number; gutter: number };
   /** False for the facing page in the spread view: slots there are never active */
   pageSelected?: boolean;
   /** Make this slot's page the selected page (spread view) */
   onSelectPage?: () => void;
 }
 
-export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, unsafe, pageSelected = true, onSelectPage }: SlotViewProps) {
+export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, unsafe, margins, pageSelected = true, onSelectPage }: SlotViewProps) {
   const { activeSlotId, setActiveSlotId, setSlotZoomPan, setSlotText } = useAppStore();
   const pageSize = useAppStore((s) => s.project?.size);
   const bleed = useAppStore((s) => s.project?.bleed ?? 0);
@@ -116,6 +120,23 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
   const fontSizeCss = `calc(${textStyle.fontSize} * ${MM_PER_PT} / ${pageWidthMm} * 100cqw)`;
   const quote = (f: string) => (/^(serif|sans-serif|monospace|cursive)$/.test(f) ? f : `'${f}'`);
   const fontFamilyCss = `${quote(textStyle.fontFamily || DEFAULT_FONT_FAMILY)}, sans-serif`;
+
+  // Text that does not fit the slot is cut off in the PDF (same layout engine: Chromium).
+  // Measured after every render: the text's line boxes against the slot box.
+  const [overflow, setOverflow] = useState(false);
+  useLayoutEffect(() => {
+    const box = textRef.current;
+    if (slot.type !== 'text' || !box || !textContent?.text.trim() || isEditing) {
+      if (overflow) setOverflow(false);
+      return;
+    }
+    const range = document.createRange();
+    range.selectNodeContents(box);
+    const text = range.getBoundingClientRect();
+    const frame = box.getBoundingClientRect();
+    const next = text.height > frame.height + 1 || text.width > frame.width + 1;
+    if (next !== overflow) setOverflow(next);
+  });
 
   // Stop editing when slot is deactivated
   useEffect(() => {
@@ -246,14 +267,23 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
   return (
     <div
       ref={containerRef}
-      className={`slot-container${isActive ? ' slot-active' : ''}${isEditing ? ' slot-editing' : ''}${unsafe ? ' slot-unsafe' : ''}${dropHover ? ' slot-drop-hover' : ''}`}
+      className={`slot-container${isActive ? ' slot-active' : ''}${isEditing ? ' slot-editing' : ''}${unsafe ? ' slot-unsafe' : ''}${overflow ? ' slot-overflow' : ''}${dropHover ? ' slot-drop-hover' : ''}`}
       data-slot-id={slot.id}
       draggable={canDrag}
       onDragStart={canDrag ? handleDragStart : undefined}
       onDragEnter={slot.type === 'image' ? () => setDropHover(true) : undefined}
       onDragLeave={slot.type === 'image' ? () => setDropHover(false) : undefined}
-      data-unsafe={unsafe || undefined}
-      title={unsafe ? `Text liegt näher als 5 mm am Seitenrand und könnte angeschnitten werden.` : undefined}
+      data-unsafe={unsafe}
+      data-overflow={overflow || undefined}
+      title={
+        overflow
+          ? 'Der Text passt nicht in den Textplatz und wird im PDF abgeschnitten.'
+          : unsafe === 'gutter'
+            ? `Text liegt näher als ${fmtMm(margins?.gutter ?? 10)} mm am Bund und kann in der Bindung verschwinden.`
+            : unsafe
+              ? `Text liegt näher als ${fmtMm(margins?.edge ?? 5)} mm am Seitenrand und könnte angeschnitten werden.`
+              : undefined
+      }
       style={{
         position: 'absolute',
         left: `${slot.x}%`,

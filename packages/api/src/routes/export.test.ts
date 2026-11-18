@@ -34,6 +34,12 @@ describe('sanitizeSettings', () => {
     expect(s).not.toHaveProperty('foo');
   });
 
+  it('accepts margins to the edge and the binding (clamped to 0–50 mm)', () => {
+    expect(sanitizeSettings({ safeMarginMm: 6.5, gutterMarginMm: '12' })).toMatchObject({ safeMarginMm: 6.5, gutterMarginMm: 12 });
+    expect(sanitizeSettings({ safeMarginMm: -3, gutterMarginMm: 999 })).toMatchObject({ safeMarginMm: 0, gutterMarginMm: 50 });
+    expect(sanitizeSettings({ gutterMarginMm: 'breit' })).not.toHaveProperty('gutterMarginMm');
+  });
+
   it('handles garbage input', () => {
     expect(sanitizeSettings(null)).toEqual({});
     expect(sanitizeSettings('x')).toEqual({});

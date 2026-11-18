@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import {
   DEFAULT_EXPORT_SETTINGS,
   PRINT_SERVICE_PRESETS,
-  checkPageCount,
+  preflightProject,
   sanitizeFilename,
   sizeToMm,
   type BookProject,
@@ -143,12 +143,32 @@ export async function closeBrowser(): Promise<void> {
 // Rendering
 // ============================================
 
+/** A slot text that does not fit its box (measured in Chromium) */
+export interface TextOverflow {
+  page: number | 'cover';
+  slotId: string;
+}
+
+/**
+ * Slot texts whose content is taller (or wider) than their box — they are cut off in the PDF.
+ * Runs in the page (Chromium); compares the layout size of the inner span with the box.
+ */
+function measureOverflow(): { page: string; slotId: string }[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('[data-slot]'))
+    .filter((box) => {
+      const span = box.firstElementChild as HTMLElement | null;
+      if (!span) return false;
+      return span.offsetHeight > box.clientHeight + 0.5 || span.scrollWidth > box.clientWidth + 0.5;
+    })
+    .map((box) => ({ page: box.dataset.page ?? '', slotId: box.dataset.slot ?? '' }));
+}
+
 async function renderPdf(
   pages: RenderPage[],
   title: string,
   workDir: string,
   name: string,
-): Promise<Uint8Array> {
+): Promise<{ pdf: Uint8Array; overflow: TextOverflow[] }> {
   const html = renderDocument(pages, title, await fontCssForPages(pages));
   const htmlPath = path.join(workDir, `${name}.html`);
   await fs.writeFile(htmlPath, html, 'utf-8');
@@ -170,14 +190,20 @@ async function renderPdf(
       );
     }
 
+    const overflow = (await tab.evaluate(measureOverflow)).map((o) => ({
+      page: o.page === 'cover' ? ('cover' as const) : Number(o.page),
+      slotId: o.slotId,
+    }));
+
     const { mediaWidth, mediaHeight } = pages[0]!.geometry;
-    return await tab.pdf({
+    const pdf = await tab.pdf({
       width: `${mediaWidth}mm`,
       height: `${mediaHeight}mm`,
       printBackground: true,
       preferCSSPageSize: true,
       timeout: 10 * 60_000,
     });
+    return { pdf, overflow };
   } finally {
     await tab.close().catch(() => {});
   }
@@ -193,8 +219,8 @@ interface WriteOptions {
   quality: number;
 }
 
-async function writePdf(opts: WriteOptions): Promise<void> {
-  const rgb = await renderPdf(opts.pages, opts.title, opts.workDir, opts.name);
+async function writePdf(opts: WriteOptions): Promise<TextOverflow[]> {
+  const { pdf: rgb, overflow } = await renderPdf(opts.pages, opts.title, opts.workDir, opts.name);
   const geometries: PageGeometry[] = opts.pages.map((p) => p.geometry);
   const boxed = await applyPageBoxes(rgb, geometries, {
     title: opts.title,
@@ -203,7 +229,7 @@ async function writePdf(opts: WriteOptions): Promise<void> {
 
   if (!opts.cmyk) {
     await fs.writeFile(opts.outputPath, boxed);
-    return;
+    return overflow;
   }
 
   const rgbPath = path.join(opts.workDir, `${opts.name}-rgb.pdf`);
@@ -217,6 +243,7 @@ async function writePdf(opts: WriteOptions): Promise<void> {
     jpegQuality: opts.quality,
     workDir: opts.workDir,
   });
+  return overflow;
 }
 
 // ============================================
@@ -293,10 +320,8 @@ export async function exportToPdf(
       }
     }
 
-    // ---- Page count rules ------------------------------------------------
-    if (preset) {
-      issues.push(...checkPageCount(project.pages.length, preset));
-    }
+    // ---- Checks without rendering (margins, binding, fonts, duplicates, page count)
+    issues.push(...preflightProject({ project, templates, settings: opts }));
 
     const ctx: LayoutContext = {
       project,
@@ -381,9 +406,10 @@ export async function exportToPdf(
     // ---- Write PDFs ------------------------------------------------------
     const result: ExportResult = { pageCount: 0, reportPath, report };
 
+    const overflow: TextOverflow[] = [];
     if (coverLayout) {
       const coverPath = path.join(outputDir, `${baseName}-cover.pdf`);
-      await writePdf({
+      overflow.push(...await writePdf({
         pages: [coverLayout.page],
         outputPath: coverPath,
         title: `${title} – Cover`,
@@ -391,14 +417,14 @@ export async function exportToPdf(
         name: 'cover',
         cmyk,
         quality: opts.quality,
-      });
+      }));
       result.coverPath = coverPath;
       result.pageCount += 1;
     }
 
     if (contentPages.length > 0) {
       const contentPath = path.join(outputDir, `${baseName}-content.pdf`);
-      await writePdf({
+      overflow.push(...await writePdf({
         pages: contentPages,
         outputPath: contentPath,
         title,
@@ -406,9 +432,24 @@ export async function exportToPdf(
         name: 'content',
         cmyk,
         quality: opts.quality,
-      });
+      }));
       result.contentPath = contentPath;
       result.pageCount += contentPages.length;
+    }
+
+    // ---- Measured while rendering: texts that do not fit their box --------
+    if (overflow.length > 0) {
+      for (const o of overflow) {
+        report.issues.push({
+          severity: 'warning',
+          code: 'TEXT_OVERFLOW',
+          message: `${o.page === 'cover' ? 'Umschlag' : `Seite ${o.page}`}: Text in „${o.slotId}“ passt nicht in den Textplatz und wird abgeschnitten.`,
+          page: o.page,
+          pageId: o.page === 'cover' ? undefined : project.pages[o.page - 1]?.id,
+          slotId: o.slotId,
+        });
+      }
+      await fs.writeFile(reportPath, JSON.stringify(report, null, 2), 'utf-8');
     }
 
     return result;
