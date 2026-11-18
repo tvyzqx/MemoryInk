@@ -55,7 +55,8 @@
 - [x] PDF-Vergleichstest: exportiertes PDF mit Ghostscript rendern und Positionen/Farben von Bildern, Text und Beschnitt prüfen (`render.integration.test.ts`; Fund: `contain` am Rand saß 0,75 mm versetzt, Editor ignorierte `imageFit`)
 - [x] Korrekturabzug (schnelles Proof-PDF, Vermerk in einer Fußzeile unter der Seite) und Blättervorschau des ganzen Buchs (Taste B)
 - [x] Preflight erweitern: Text nah an Bund/Rand, leere Textplätze, doppelte Bilder, Schrift unter 6 pt, Seitenzahl passend zur Bindung (dazu: Rand/Bund/Beschnitt einstellbar, Live-Prüfung im Export-Schritt, Textüberlauf in Editor und PDF)
-- [ ] Externe PDF/X-Prüfung vorbereiten: Testdateien und Checkliste für Acrobat/pdfToolbox bzw. Druckerei
+- [x] Externe PDF/X-Prüfung vorbereiten: Testdateien und Checkliste für Acrobat/pdfToolbox bzw. Druckerei ([docs/pdfx-pruefung.md](./docs/pdfx-pruefung.md), Skript `pdfx-samples.mjs`; dabei gefunden und behoben: schwarzer Text war Vierfarbschwarz)
+- [ ] Externe Prüfung tatsächlich durchführen (Acrobat/pdfToolbox oder Datencheck einer Druckerei) und Ergebnis eintragen
 
 ---
 
