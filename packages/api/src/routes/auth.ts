@@ -94,7 +94,7 @@ export async function authRoutes(fastify: FastifyInstance, opts: AuthRoutesOptio
       request.session.data = displayName ? { displayName } : {};
       await request.session.save();
       request.user = user;
-      users.claimLegacyProjects(config.mode);
+      users.adoptLocalData(config.mode);
       return sessionInfo(config, request);
     },
   );

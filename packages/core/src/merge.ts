@@ -1,5 +1,5 @@
 /**
- * Three-way merge of project documents for the cloud sync (docs/cloud-sync.md, sections 6 and 16).
+ * Three-way merge of project documents for the cloud sync (docs/cloud-sync.md, section 7).
  *
  * `merge3(base, local, remote)` merges per unit, not per document:
  *

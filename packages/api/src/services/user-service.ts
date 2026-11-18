@@ -102,7 +102,7 @@ export function ensureProxyUser(name: string): User | null {
     name,
     new Date().toISOString(),
   );
-  claimLegacyProjects('proxy');
+  adoptLocalData('proxy');
   const user = getUserByName(name);
   return user && !user.revokedAt ? user : null;
 }
@@ -154,25 +154,34 @@ export function findUserByToken(token: string): User | null {
   return match ? mapUser(match) : null;
 }
 
+export interface AdoptedLocalData {
+  projects: number;
+  blobs: number;
+}
+
 /**
- * Give projects without owner to their rightful owner (decision 8 in docs/cloud-sync.md):
- * - `none`: to the implicit user "local"
- * - `token`/`proxy`: to the first created (active) user — this includes projects that were
- *   created as "local" while the auth was off. Without any user nothing changes.
- * Idempotent; returns the number of reassigned projects.
+ * Hand the data of the implicit user "local" (made while MEMORYINK_AUTH=none) to the first
+ * created active user once the auth is on (`token`/`proxy`, decision 8 in docs/cloud-sync.md):
+ * projects and the uploaded images they reference. Images the user already has stay theirs.
+ * Without any user, or with the auth off, nothing changes. Idempotent.
  */
-export function claimLegacyProjects(mode: AuthMode): number {
-  if (mode === 'none') {
-    ensureLocalUser();
-    return db.prepare('UPDATE projects SET owner_id = ? WHERE owner_id IS NULL').run(LOCAL_USER_ID).changes;
-  }
+export function adoptLocalData(mode: AuthMode): AdoptedLocalData {
+  if (mode === 'none') return { projects: 0, blobs: 0 };
   const first = db
     .prepare(
       'SELECT id FROM users WHERE id != ? AND revoked_at IS NULL ORDER BY created_at ASC, rowid ASC LIMIT 1',
     )
     .get(LOCAL_USER_ID) as { id: string } | undefined;
-  if (!first) return 0;
-  return db
-    .prepare('UPDATE projects SET owner_id = ? WHERE owner_id IS NULL OR owner_id = ?')
-    .run(first.id, LOCAL_USER_ID).changes;
+  if (!first) return { projects: 0, blobs: 0 };
+  return db.transaction(() => {
+    const projects = db.prepare('UPDATE projects SET owner_id = ? WHERE owner_id = ?').run(first.id, LOCAL_USER_ID).changes;
+    const blobs = db
+      .prepare(
+        `INSERT OR IGNORE INTO blobs (owner_id, sha256, size, mime_type, width, height, created_at)
+         SELECT ?, sha256, size, mime_type, width, height, created_at FROM blobs WHERE owner_id = ?`,
+      )
+      .run(first.id, LOCAL_USER_ID).changes;
+    db.prepare('DELETE FROM blobs WHERE owner_id = ?').run(LOCAL_USER_ID);
+    return { projects, blobs };
+  })();
 }

@@ -162,8 +162,10 @@ export function setupAuth(fastify: FastifyInstance, config: AuthConfig): void {
   fastify.decorateRequest('authVia', null);
   fastify.addHook('onRequest', (request, reply) => authHook(fastify, config, request, reply));
 
-  const claimed = users.claimLegacyProjects(config.mode);
-  if (claimed > 0) fastify.log.info(`${claimed} Projekt(e) ohne Besitzer zugeordnet`);
+  const adopted = users.adoptLocalData(config.mode);
+  if (adopted.projects > 0 || adopted.blobs > 0) {
+    fastify.log.info(`Daten aus dem Betrieb ohne Anmeldung übernommen: ${adopted.projects} Projekt(e), ${adopted.blobs} Bild(er)`);
+  }
   if (config.mode === 'none') {
     fastify.log.warn(
       'MEMORYINK_AUTH=none: Die API ist ohne Anmeldung erreichbar (alle Anfragen laufen als Nutzer "local"). ' +

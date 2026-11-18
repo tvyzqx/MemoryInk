@@ -57,33 +57,47 @@ describe('migration of old databases', () => {
   });
 });
 
-describe('projects without owner (created while the auth was off)', () => {
-  const add = (id: string, owner: string | null) =>
+describe('data of "local" (made while the auth was off)', () => {
+  const add = (id: string, owner: string) =>
     db
       .prepare(
         `INSERT INTO projects (id, name, book_template_id, size_width, size_height, created_at, updated_at, owner_id, revision)
          VALUES (?, 'P', 'classic', 210, 210, '2026-01-01', '2026-01-01', ?, 1)`,
       )
       .run(id, owner);
+  const addBlob = (owner: string, sha: string) =>
+    db
+      .prepare(
+        `INSERT INTO blobs (owner_id, sha256, size, mime_type, created_at) VALUES (?, ?, 10, 'image/jpeg', '2026-01-01')`,
+      )
+      .run(owner, sha);
+  const blobs = () =>
+    (db.prepare('SELECT owner_id, sha256 FROM blobs ORDER BY sha256, owner_id').all() as Array<{ owner_id: string; sha256: string }>).map(
+      (r) => `${r.owner_id}:${r.sha256}`,
+    );
 
-  it('go to "local" while the auth is off', () => {
-    add('p1', null);
-    add('p2', null);
-    expect(users.claimLegacyProjects('none')).toBe(2);
-    expect(users.claimLegacyProjects('none')).toBe(0);
+  it('stays with "local" while the auth is off', () => {
+    users.ensureLocalUser();
+    add('p1', 'local');
+    add('p2', 'local');
+    addBlob('local', 'a'.repeat(64));
+    addBlob('local', 'b'.repeat(64));
+    expect(users.adoptLocalData('none')).toEqual({ projects: 0, blobs: 0 });
     expect(owners()).toEqual({ p1: 'local', p2: 'local' });
   });
 
-  it('stay with "local" in token mode before the first user exists', () => {
-    expect(users.claimLegacyProjects('token')).toBe(0);
+  it('stays with "local" in token mode before the first user exists', () => {
+    expect(users.adoptLocalData('token')).toEqual({ projects: 0, blobs: 0 });
     expect(owners()).toEqual({ p1: 'local', p2: 'local' });
   });
 
-  it('move to the first created user once the auth is on — later users get nothing', () => {
+  it('moves projects and images to the first created user once the auth is on — later users get nothing', () => {
     const first = users.createUser('erste').user;
     users.createUser('zweite');
-    expect(users.claimLegacyProjects('token')).toBe(2);
+    addBlob(first.id, 'b'.repeat(64)); // already uploaded by the user: kept once
+    expect(users.adoptLocalData('token')).toEqual({ projects: 2, blobs: 1 });
     expect(owners()).toEqual({ p1: first.id, p2: first.id });
-    expect(users.claimLegacyProjects('token')).toBe(0);
+    expect(blobs()).toEqual([`${first.id}:${'a'.repeat(64)}`, `${first.id}:${'b'.repeat(64)}`]);
+    expect(users.adoptLocalData('token')).toEqual({ projects: 0, blobs: 0 });
   });
 });

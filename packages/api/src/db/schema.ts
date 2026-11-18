@@ -62,7 +62,7 @@ export function addColumnIfMissing(table: string, column: string, definition: st
   return true;
 }
 
-// Projects created before stage 1 (or while the auth was off) — see claimLegacyProjects()
+// Owner of a project ("local" while the auth is off — see adoptLocalData())
 addColumnIfMissing('projects', 'owner_id', 'TEXT REFERENCES users(id)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(owner_id)');
 
@@ -140,11 +140,12 @@ db.exec(`
 // ============================================
 // Removed fine-grained project API (POST /projects, /pages, /cover, /upload, …)
 // ============================================
-// Projects are only written through /sync/projects. Projects never written via sync and the
-// page/image tables of that API are dropped (files in the former UPLOAD_DIR are not used).
+// Projects are only written through /sync/projects (always with an owner). Projects never
+// written via sync, rows without owner (from before stage 1) and the page/image tables of that
+// API are dropped (files in the former UPLOAD_DIR are not used).
 
 db.exec(`
-  DELETE FROM projects WHERE revision = 0;
+  DELETE FROM projects WHERE revision = 0 OR owner_id IS NULL;
   DROP TABLE IF EXISTS pages;
   DROP TABLE IF EXISTS images;
 `);

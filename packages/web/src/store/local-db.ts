@@ -11,7 +11,7 @@ export const DB_NAME = 'memoryink';
  * Schema versions:
  * 1 — stores `projects` and `images` (index `projectId`)
  * 2 — cloud sync: `images.sha256` (+ index), stores `sync` and `outbox`
- * 3 — store `overwritten`: units overwritten by the sync merge (restorable, docs/cloud-sync.md §16)
+ * 3 — store `overwritten`: units overwritten by the sync merge (restorable, docs/cloud-sync.md §7)
  */
 export const DB_VERSION = 3;
 
@@ -310,7 +310,7 @@ export async function deleteSyncState(projectId: string): Promise<void> {
 export interface OutboxEntry {
   id: number;
   projectId: string;
-  kind: 'upload-blob' | 'delete-project';
+  kind: 'upload-blob';
   imageId?: string;
   sha256?: string;
   attempts: number;
