@@ -63,6 +63,7 @@
 - [x] Vorlagen-Editor: Seitenfarbe und Satzspiegel-Rand pro Vorlage (Hilfslinie, Einrasten, „In Rand einpassen“); Buch-Template-Editor: Rückseite festlegen (`backCoverTemplateId`, „Layout generieren“ legt sie an)
 - [x] Vorlagen-Bibliothek im Konto-Bereich verwalten („Eigene Vorlagen …“: Liste mit Bearbeiten/Löschen, Konflikt-Kopien mit `conflictOf` markiert, „Diese behalten“ legt die gewählte Fassung unter die ursprüngliche ID und biegt Verweise in Buch-Templates um; Auswahl vom 18. November 2026)
 - [x] Eingebaute Buch-Templates mit Rückseite („Rückseite“ mit Bild und Text; „Layout generieren“ setzt ein unbenutztes, sonst das letzte Foto außer dem Titelfoto ein); „Rückseite entfernen“ im Editor
+- [x] Klappentext-Vorschlag für die Rückseite: „Text vorschlagen“ in der Textleiste (Projektname, Aufnahmezeitraum aus EXIF, Umfang; vier Varianten, rückgängig machbar; Auswahl vom 18. November 2026)
 - [ ] (zurückgestellt) Projekt mit Originalen als Datei sichern/öffnen, ohne Cloud
 
 ### 1.5 Zuverlässiger PDF-Export (Auswahl vom 18. November 2026)

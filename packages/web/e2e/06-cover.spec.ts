@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import path from 'node:path';
-import { goToEditStep } from './helpers.js';
+import { goToEditStep, importImages, writeTestImages } from './helpers.js';
 
 test.describe('Umschlag (Cover & Rückseite)', () => {
   let tmpDir: string;
@@ -71,5 +71,38 @@ test.describe('Umschlag (Cover & Rückseite)', () => {
     await expect(result).toBeVisible({ timeout: 120_000 });
     await expect(result).not.toContainText('Seitenvorlage');
     await expect(result.getByRole('link', { name: /Umschlag/ })).toBeVisible();
+  });
+
+  test('Klappentext vorschlagen (Projektname, Zeitraum, Umfang)', async ({ page }) => {
+    // test JPEGs have no EXIF: the file date stands in for the capture date
+    const dir = fs.mkdtempSync(path.join(tmpDir, 'blurb-'));
+    const files = writeTestImages(dir, 2);
+    fs.utimesSync(files[0], new Date(2026, 6, 3, 12), new Date(2026, 6, 3, 12));
+    fs.utimesSync(files[1], new Date(2026, 6, 17, 12), new Date(2026, 6, 17, 12));
+    await importImages(page, files, 'Sommer in Ligurien');
+    await page.getByRole('button', { name: /Layout generieren/i }).click();
+    await page.locator('[data-page="back"]').click();
+
+    const preview = page.getByTestId('page-preview');
+    const textSlot = preview.locator('.slot-container').nth(1);
+    await textSlot.click();
+    await page.getByTestId('suggest-text').click();
+    const menu = page.getByTestId('suggest-text-menu');
+    await expect(menu.getByRole('menuitem')).toHaveCount(4);
+    await expect(menu.getByRole('menuitem').first()).toContainText('3.–17. Juli 2026');
+    await menu.getByRole('menuitem', { name: /Erzählend/ }).click();
+    await expect(menu).toHaveCount(0);
+    await expect(textSlot).toContainText('Erinnerungen an „Sommer in Ligurien“ – festgehalten vom 3. bis 17. Juli 2026.');
+
+    // replaced text comes back with undo
+    await page.keyboard.press('Control+z');
+    await expect(textSlot).toContainText('Doppelklick zum Bearbeiten');
+
+    // only offered on the back cover
+    await page.locator('[data-page="cover"]').click();
+    await page.locator('.sidebar-right .template-card[title="Titelseite"]').click();
+    await preview.locator('.slot-container').nth(1).click();
+    await expect(page.locator('.text-toolbar')).toBeVisible();
+    await expect(page.getByTestId('suggest-text')).toHaveCount(0);
   });
 });

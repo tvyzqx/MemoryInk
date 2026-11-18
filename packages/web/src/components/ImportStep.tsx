@@ -7,7 +7,7 @@ import { AccountPanel } from './AccountPanel';
 import { SavedProjects } from './SavedProjects';
 import { DropboxImport } from './DropboxImport';
 import { ICloudImport } from './ICloudImport';
-import { DEFAULT_PROJECT_NAME } from '../api/remote-import';
+import { DEFAULT_PROJECT_NAME } from '@memoryink/core';
 
 type ImportTab = 'files' | 'immich' | 'google' | 'dropbox' | 'icloud';
 

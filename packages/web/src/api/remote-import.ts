@@ -7,6 +7,8 @@
  * large album never sits completely in memory.
  */
 
+import { DEFAULT_PROJECT_NAME } from '@memoryink/core';
+
 export interface RemoteImageSource {
   /** File name in the project (also used for the MIME guess) */
   name: string;
@@ -146,8 +148,6 @@ export async function importRemoteImages(
   return { imported, failed, aborted: false };
 }
 
-/** Default name of a new project in the import step */
-export const DEFAULT_PROJECT_NAME = 'Mein Fotobuch';
 
 /**
  * Name for a project created by importing an album/folder: the name typed by the user,

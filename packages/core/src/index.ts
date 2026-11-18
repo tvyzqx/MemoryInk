@@ -779,3 +779,4 @@ export * from './slot-align.js';
 export * from './custom-templates.js';
 export * from './custom-book-templates.js';
 export * from './template-library.js';
+export * from './blurb.js';

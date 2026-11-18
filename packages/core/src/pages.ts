@@ -63,7 +63,7 @@ export function selectionLabel(selection: number, contentPageCount: number): str
 }
 
 /** All pages that can hold images (for "used" bookkeeping) */
-export function allPages(project: BookProject): Page[] {
+export function allPages(project: Pick<BookProject, 'cover' | 'backCover' | 'pages'>): Page[] {
   return [project.cover, ...(project.backCover ? [project.backCover] : []), ...project.pages];
 }
 

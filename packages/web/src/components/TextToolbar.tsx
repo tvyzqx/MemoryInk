@@ -1,4 +1,11 @@
-import { BUNDLED_FONTS, type TextStyle, type VerticalAlign } from '@memoryink/core';
+import { useEffect, useRef, useState } from 'react';
+import {
+  BACK_COVER_PAGE_INDEX,
+  BUNDLED_FONTS,
+  suggestBackCoverTexts,
+  type TextStyle,
+  type VerticalAlign,
+} from '@memoryink/core';
 import { useAppStore } from '../store';
 
 interface TextToolbarProps {
@@ -33,7 +40,75 @@ export function TextToolbar({ pageIndex, slotId, currentStyle, templateStyle }: 
         fonts={project?.fonts}
         onChange={(style) => setSlotTextStyle(pageIndex, slotId, style)}
       />
+      {pageIndex === BACK_COVER_PAGE_INDEX && <SuggestTextButton pageIndex={pageIndex} slotId={slotId} />}
     </div>
+  );
+}
+
+/** „Text vorschlagen“: back cover texts from project name, photo period (EXIF) and book size */
+function SuggestTextButton({ pageIndex, slotId }: { pageIndex: number; slotId: string }) {
+  const project = useAppStore((s) => s.project);
+  const setSlotText = useAppStore((s) => s.setSlotText);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, [open]);
+
+  if (!project) return null;
+  const suggestions = open ? suggestBackCoverTexts(project) : [];
+
+  return (
+    <span className="text-suggest" ref={ref}>
+      <span className="text-toolbar-separator" />
+      <button
+        type="button"
+        className={`text-toolbar-btn text-suggest-toggle${open ? ' active' : ''}`}
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        data-testid="suggest-text"
+        title="Klappentext aus Projektname, Aufnahmezeitraum und Umfang vorschlagen"
+      >
+        Text vorschlagen
+      </button>
+      {open && (
+        <div className="text-suggest-menu" role="menu" data-testid="suggest-text-menu">
+          {suggestions.length === 0 ? (
+            <p className="text-suggest-empty">
+              Noch nichts vorzuschlagen: Gib dem Projekt einen Namen oder füge Fotos mit Aufnahmedatum hinzu.
+            </p>
+          ) : (
+            suggestions.map((s) => (
+              <button
+                key={s.label}
+                type="button"
+                role="menuitem"
+                className="text-suggest-item"
+                onClick={() => {
+                  setSlotText(pageIndex, slotId, s.text);
+                  setOpen(false);
+                }}
+              >
+                <span className="text-suggest-label">{s.label}</span>
+                <span className="text-suggest-text">{s.text}</span>
+              </button>
+            ))
+          )}
+          <p className="text-suggest-hint">Ersetzt den Text dieses Felds — rückgängig mit Strg+Z.</p>
+        </div>
+      )}
+    </span>
   );
 }
 
