@@ -5,7 +5,7 @@
  * the images that are actually placed in the book are uploaded.
  */
 
-import type { BookProject, ExportReport, ExportSettings, Page, PageTemplate } from '@memoryink/core';
+import { allPages, type BookProject, type ExportReport, type ExportSettings, type Page, type PageTemplate } from '@memoryink/core';
 import { getProjectImageBlobs } from '../store/local-db.js';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
@@ -44,14 +44,13 @@ export function usedImageIds(project: BookProject): Set<string> {
       if (c.type === 'image' && c.imageId) ids.add(c.imageId);
     }
   };
-  collect(project.cover);
-  project.pages.forEach(collect);
+  allPages(project).forEach(collect);
   return ids;
 }
 
 /** Page templates used by the project (sent along so custom templates work) */
 export function usedTemplates(project: BookProject, templates: PageTemplate[]): PageTemplate[] {
-  const ids = new Set([project.cover.templateId, ...project.pages.map((p) => p.templateId)]);
+  const ids = new Set(allPages(project).map((p) => p.templateId));
   return templates.filter((t) => ids.has(t.id));
 }
 

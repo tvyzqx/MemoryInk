@@ -297,6 +297,41 @@ export async function layoutCover(
     );
   }
 
+  // Back cover on the left panel — its spine side must not bleed onto the spine
+  const back = ctx.project.backCover;
+  if (back) {
+    const backTemplate = ctx.templates.get(back.templateId);
+    if (!backTemplate) {
+      missingTemplate(ctx, back.templateId, 'cover');
+    } else {
+      elements.unshift(
+        ...(await layoutSlots(
+          back,
+          backTemplate,
+          geometry.backPanel,
+          geometry.wrap,
+          { left: true, top: true, right: false, bottom: true },
+          geometry.backPanel,
+          ctx,
+          'cover',
+        )),
+      );
+      if (backTemplate.background && backTemplate.background !== background) {
+        // back panel colour incl. its bleed/wrap
+        elements.unshift({
+          kind: 'rect',
+          rect: {
+            x: geometry.bleedBox.x,
+            y: geometry.bleedBox.y,
+            width: geometry.backPanel.x + geometry.backPanel.width - geometry.bleedBox.x,
+            height: geometry.bleedBox.height,
+          },
+          color: backTemplate.background,
+        });
+      }
+    }
+  }
+
   // Spine text
   const spineText = (opts.spineText ?? ctx.project.name).trim();
   if (spineText) {

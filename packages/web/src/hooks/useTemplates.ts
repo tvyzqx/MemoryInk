@@ -20,6 +20,7 @@ import panorama from '../../../../templates/pages/panorama.json';
 import centerFocus from '../../../../templates/pages/center-focus.json';
 import imageWithCaption from '../../../../templates/pages/image-with-caption.json';
 import twoLargeTextCenter from '../../../../templates/pages/two-large-text-center.json';
+import backCover from '../../../../templates/pages/back-cover.json';
 
 import travelClassic from '../../../../templates/books/travel-classic.json';
 import minimalWhite from '../../../../templates/books/minimal-white.json';
@@ -46,6 +47,7 @@ const pageTemplates: PageTemplate[] = [
   centerFocus as PageTemplate,
   imageWithCaption as PageTemplate,
   twoLargeTextCenter as PageTemplate,
+  backCover as PageTemplate,
 ];
 
 const bookTemplates: BookTemplate[] = [

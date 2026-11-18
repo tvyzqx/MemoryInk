@@ -1,3 +1,4 @@
+import { getPageAt, selectionOrder, selectionToPageIndex } from '@memoryink/core';
 import { useEffect } from 'react';
 import { useAppStore } from '../store';
 
@@ -48,39 +49,29 @@ export function useKeyboardShortcuts() {
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (state.activeSlotId && state.step === 'edit' && state.project) {
           e.preventDefault();
-          const pageIndex = state.selectedPageIndex === 0 ? -1 : state.selectedPageIndex - 1;
-          if (pageIndex >= 0) {
-            const page = state.project.pages[pageIndex];
-            const content = page?.content.find((c) => c.slotId === state.activeSlotId);
-            if (content?.type === 'image') {
-              // Remove image from slot by setting empty content
-              state.setSlotImage(pageIndex, state.activeSlotId, '');
-            }
+          const pageIndex = selectionToPageIndex(state.selectedPageIndex);
+          const page = getPageAt(state.project, pageIndex);
+          const content = page?.content.find((c) => c.slotId === state.activeSlotId);
+          if (content?.type === 'image') {
+            state.setSlotImage(pageIndex, state.activeSlotId, '');
           }
           state.setActiveSlotId(null);
           return;
         }
       }
 
-      // Arrow keys: Navigate between pages
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-        if (state.step === 'edit' && state.selectedPageIndex > 0) {
+      // Arrow keys: navigate cover → back cover → content pages
+      const isPrev = e.key === 'ArrowLeft' || e.key === 'ArrowUp';
+      const isNext = e.key === 'ArrowRight' || e.key === 'ArrowDown';
+      if ((isPrev || isNext) && state.step === 'edit' && state.project) {
+        const order = selectionOrder(state.project);
+        const pos = order.indexOf(state.selectedPageIndex);
+        const target = order[pos + (isNext ? 1 : -1)];
+        if (target !== undefined) {
           e.preventDefault();
-          state.setSelectedPageIndex(state.selectedPageIndex - 1);
+          if (target < 0) state.ensureBackCover();
+          state.setSelectedPageIndex(target);
           state.setActiveSlotId(null);
-          return;
-        }
-      }
-
-      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-        if (state.step === 'edit' && state.project) {
-          const maxIndex = state.project.pages.length; // cover = 0, pages = 1..n
-          if (state.selectedPageIndex < maxIndex) {
-            e.preventDefault();
-            state.setSelectedPageIndex(state.selectedPageIndex + 1);
-            state.setActiveSlotId(null);
-            return;
-          }
         }
       }
     };

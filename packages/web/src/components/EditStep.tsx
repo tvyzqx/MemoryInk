@@ -1,34 +1,29 @@
 import { useAppStore } from '../store';
 import { SlotView } from './SlotView';
 import { TextToolbar } from './TextToolbar';
-import type { ImageSlotContent, TextSlotContent } from '@memoryink/core';
+import {
+  getPageAt,
+  selectionLabel,
+  selectionToPageIndex,
+  type ImageSlotContent,
+  type TextSlotContent,
+} from '@memoryink/core';
 
 export function EditStep() {
   const { project, pageTemplates, selectedPageIndex, setSlotImage, setActiveSlotId, activeSlotId, undo, redo, canUndo, canRedo } = useAppStore();
 
   if (!project) return null;
 
-  const currentPage =
-    selectedPageIndex === 0
-      ? project.cover
-      : project.pages[selectedPageIndex - 1];
-
+  const pageIndex = selectionToPageIndex(selectedPageIndex);
+  const currentPage = getPageAt(project, pageIndex);
   const template = pageTemplates.find((t) => t.id === currentPage?.templateId);
 
   if (!currentPage || !template) return null;
 
-  const pageIndex = selectedPageIndex === 0 ? -1 : selectedPageIndex - 1;
-
   const handleDrop = (slotId: string) => (e: React.DragEvent) => {
     e.preventDefault();
     const imageId = e.dataTransfer.getData('imageId');
-    if (imageId) {
-      if (selectedPageIndex === 0) {
-        // Handle cover separately if needed
-      } else {
-        setSlotImage(selectedPageIndex - 1, slotId, imageId);
-      }
-    }
+    if (imageId) setSlotImage(pageIndex, slotId, imageId);
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -72,9 +67,7 @@ export function EditStep() {
         </div>
         <div>
           <span style={{ color: 'var(--color-text-muted)' }}>
-            {selectedPageIndex === 0
-              ? 'Cover'
-              : `Seite ${selectedPageIndex} von ${project.pages.length}`}
+            {selectionLabel(selectedPageIndex, project.pages.length)}
           </span>
           <span style={{ margin: '0 0.5rem', color: 'var(--color-text-muted)' }}>·</span>
           <span style={{ fontWeight: 500 }}>{template.name}</span>

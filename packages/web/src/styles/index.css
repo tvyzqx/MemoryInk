@@ -192,6 +192,19 @@ body {
   overflow: hidden;
 }
 
+.page-thumbnail-empty {
+  border-style: dashed;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  font: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: auto;
+  min-height: 3rem;
+}
+
 .page-thumbnail:hover {
   border-color: var(--color-primary);
 }

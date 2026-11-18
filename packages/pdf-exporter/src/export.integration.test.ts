@@ -67,6 +67,11 @@ describe.skipIf(!chromeAvailable)('exportToPdf (integration)', () => {
       bleed: 3,
       fonts: [],
       images: [red, small],
+      backCover: {
+        id: 'back',
+        templateId: 'full',
+        content: [{ slotId: 'main', type: 'image', imageId: 'small' }],
+      },
       cover: {
         id: 'cover',
         templateId: 'title',
@@ -110,6 +115,23 @@ describe.skipIf(!chromeAvailable)('exportToPdf (integration)', () => {
     expect(content.length).toBeGreaterThan(20_000);
 
     const coverBytes = await fs.readFile(r.coverPath!);
+    // back cover photo is rendered on the left panel
+    const { execFileSync } = await import('node:child_process');
+    if (gsAvailable) {
+      const png = path.join(dir, 'cover.png');
+      execFileSync('gs', ['-q', '-dNOPAUSE', '-dBATCH', '-sDEVICE=png16m', '-r10', '-dUseTrimBox', `-sOutputFile=${png}`, r.coverPath!]);
+      const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+      const px = (fx: number, fy: number) => {
+        const i = (Math.floor(fy * info.height) * info.width + Math.floor(fx * info.width)) * info.channels;
+        return [data[i]!, data[i + 1]!, data[i + 2]!];
+      };
+      const [r1, g1, b1] = px(0.25, 0.5); // centre of the back panel → blue photo
+      expect(b1).toBeGreaterThan(150);
+      expect(r1).toBeLessThan(120);
+      expect(g1).toBeLessThan(150);
+      const [r2] = px(0.75, 0.3); // front panel photo → red
+      expect(r2).toBeGreaterThan(150);
+    }
     // bundled font is embedded (not a system fallback)
     expect(await readFontNames(coverBytes)).toEqual(expect.arrayContaining([expect.stringMatching(/^PlayfairDisplay/)]));
     const cover = await readPageBoxes(coverBytes);

@@ -24,13 +24,13 @@ test.describe('Seiten bearbeiten', () => {
 
   test('navigiert über die Seitenliste', async ({ page }) => {
     await goToEditStep(page, tmpDir, 5);
-    await page.locator('.page-thumbnail').nth(1).click();
+    await page.locator('[data-page="1"]').click();
     await expect(page.getByText(/Seite 1 von/i)).toBeVisible({ timeout: 2000 });
   });
 
   test('Undo/Redo per Tastatur für Textänderungen', async ({ page }) => {
     await goToEditStep(page, tmpDir);
-    await page.locator('.page-thumbnail').nth(1).click();
+    await page.locator('[data-page="1"]').click();
     const preview = page.getByTestId('page-preview');
     await preview.locator('.slot-container').filter({ hasText: 'Doppelklick' }).first().dblclick();
     await page.keyboard.type('Rückgängig-Test');
@@ -54,7 +54,7 @@ test.describe('Seiten bearbeiten', () => {
 
   test('Text per Doppelklick bearbeiten und Schrift wählen', async ({ page }) => {
     await goToEditStep(page, tmpDir);
-    await page.locator('.page-thumbnail').nth(1).click(); // title page
+    await page.locator('[data-page="1"]').click(); // title page
     const slot = page.getByTestId('page-preview').locator('.slot-container').filter({ hasText: 'Doppelklick' }).first();
     await slot.dblclick();
     await page.keyboard.type('Unsere Reise');

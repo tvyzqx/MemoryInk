@@ -1,3 +1,4 @@
+import { getPageAt, selectionToPageIndex } from '@memoryink/core';
 import { useAppStore } from '../store';
 import { VirtualImageGrid } from './VirtualImageGrid';
 import { PageTemplatePreview } from './PageTemplatePreview';
@@ -8,10 +9,8 @@ export function ImageSidebar() {
 
   if (!project) return null;
 
-  const currentPage =
-    selectedPageIndex === 0
-      ? project.cover
-      : project.pages[selectedPageIndex - 1];
+  const pageIndex = selectionToPageIndex(selectedPageIndex);
+  const currentPage = getPageAt(project, pageIndex);
 
   const unusedImages = project.images.filter((img) => !img.used);
   const usedImages = project.images.filter((img) => img.used);
@@ -25,11 +24,7 @@ export function ImageSidebar() {
           <div
             key={template.id}
             className={`template-card ${currentPage?.templateId === template.id ? 'selected' : ''}`}
-            onClick={() => {
-              if (selectedPageIndex > 0) {
-                changePageTemplate(selectedPageIndex - 1, template.id);
-              }
-            }}
+            onClick={() => changePageTemplate(pageIndex, template.id)}
             title={template.name}
           >
             <PageTemplatePreview template={template} width={40} height={30} />
@@ -57,6 +52,7 @@ export function ImageSidebar() {
             images={usedImages}
             thumbnailClassName="image-thumbnail used"
             maxVisible={12}
+            draggable
           />
         </>
       )}

@@ -238,8 +238,10 @@ export interface BookProject {
   size: Size;
   /** Bleed amount */
   bleed: number;
-  /** Cover page */
+  /** Cover page (front panel of the cover spread) */
   cover: Page;
+  /** Optional back panel of the cover spread */
+  backCover?: Page;
   /** Content pages */
   pages: Page[];
   /** Project images */
@@ -693,3 +695,4 @@ export const ICC_PROFILES = {
 export type IccProfile = keyof typeof ICC_PROFILES;
 
 export * from './print.js';
+export * from './pages.js';

@@ -185,3 +185,48 @@ describe('PAPER_STOCKS', () => {
     );
   });
 });
+
+// ============================================
+// Page addressing
+// ============================================
+
+import {
+  selectionToPageIndex,
+  getPageAt,
+  setPageAt,
+  selectionOrder,
+  COVER_PAGE_INDEX,
+  BACK_COVER_PAGE_INDEX,
+  type BookProject,
+} from './index.js';
+
+describe('page addressing', () => {
+  const project = {
+    cover: { id: 'c', templateId: 't', content: [] },
+    pages: [
+      { id: 'p1', templateId: 't', content: [] },
+      { id: 'p2', templateId: 't', content: [] },
+    ],
+  } as unknown as BookProject;
+
+  it('maps editor selections to page indices', () => {
+    expect(selectionToPageIndex(0)).toBe(COVER_PAGE_INDEX);
+    expect(selectionToPageIndex(-1)).toBe(BACK_COVER_PAGE_INDEX);
+    expect(selectionToPageIndex(2)).toBe(1);
+  });
+
+  it('reads and replaces cover, back cover and content pages', () => {
+    expect(getPageAt(project, COVER_PAGE_INDEX)?.id).toBe('c');
+    expect(getPageAt(project, BACK_COVER_PAGE_INDEX)).toBeUndefined();
+    const withBack = setPageAt(project, BACK_COVER_PAGE_INDEX, { id: 'b', templateId: 't', content: [] });
+    expect(withBack.backCover?.id).toBe('b');
+    const replaced = setPageAt(withBack, 1, { id: 'x', templateId: 't', content: [] });
+    expect(replaced.pages.map((p) => p.id)).toEqual(['p1', 'x']);
+    expect(project.pages[1]!.id).toBe('p2'); // immutable
+    expect(setPageAt(project, 5, { id: 'y', templateId: 't', content: [] })).toBe(project);
+  });
+
+  it('lists cover, back cover, then content', () => {
+    expect(selectionOrder(project)).toEqual([0, -1, 1, 2]);
+  });
+});

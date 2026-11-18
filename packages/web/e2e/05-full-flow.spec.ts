@@ -23,7 +23,7 @@ test.describe('Vollständiger User Flow', () => {
     await page.getByRole('button', { name: /Layout generieren/i }).click();
     await expect(page.locator('.page-thumbnail').first().getByText('Cover')).toBeVisible();
 
-    await page.locator('.page-thumbnail').nth(1).click();
+    await page.locator('[data-page="1"]').click();
     await expect(page.getByText(/Seite 1 von/i)).toBeVisible();
 
     await page.getByRole('button', { name: 'Exportieren →' }).click();

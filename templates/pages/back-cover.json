@@ -1,0 +1,18 @@
+{
+  "id": "back-cover",
+  "name": "Rückseite",
+  "category": "special",
+  "description": "Umschlag-Rückseite mit kleinem Bild und Text",
+  "slots": [
+    { "id": "image", "type": "image", "x": 25, "y": 18, "width": 50, "height": 40, "imageFit": "cover" },
+    {
+      "id": "text",
+      "type": "text",
+      "x": 15,
+      "y": 64,
+      "width": 70,
+      "height": 18,
+      "textStyle": { "fontSize": 11, "align": "center", "verticalAlign": "top", "lineHeight": 1.5 }
+    }
+  ]
+}

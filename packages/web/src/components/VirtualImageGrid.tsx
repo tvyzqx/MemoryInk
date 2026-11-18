@@ -70,10 +70,11 @@ function LazyImage({
       title={img.metadata.filename}
       draggable={draggable}
       onDragStart={
-        draggable && onDragStart
+        draggable
           ? (e) => {
               e.dataTransfer.setData('imageId', img.id);
-              onDragStart(img.id);
+              e.dataTransfer.effectAllowed = 'copy';
+              onDragStart?.(img.id);
             }
           : undefined
       }

@@ -10,8 +10,16 @@ import type {
   SortConfig,
   GroupConfig,
   TextStyle,
+  ImageSlotContent,
 } from '@memoryink/core';
-import { generateId, DEFAULT_EXPORT_SETTINGS } from '@memoryink/core';
+import {
+  generateId,
+  DEFAULT_EXPORT_SETTINGS,
+  DEFAULT_BACK_COVER_TEMPLATE,
+  allPages,
+  getPageAt,
+  setPageAt,
+} from '@memoryink/core';
 import {
   saveProject as saveProjectLocal,
   loadProject as loadProjectLocal,
@@ -132,7 +140,10 @@ export interface AppState {
   // Page editing
   selectedPageIndex: number;
   setSelectedPageIndex: (index: number) => void;
+  /** pageIndex: -1 = cover, -2 = back cover, 0..n-1 = content page */
   changePageTemplate: (pageIndex: number, templateId: string) => void;
+  /** Create the back cover page if it does not exist yet */
+  ensureBackCover: () => void;
   addPage: (position: number, templateId: string) => void;
   removePage: (index: number) => void;
   movePage: (fromIndex: number, toIndex: number) => void;
@@ -359,14 +370,24 @@ export const useAppStore = create<AppState>()(
     changePageTemplate: (pageIndex, templateId) =>
       set((state) => {
         if (!state.project) return state;
+        const page = getPageAt(state.project, pageIndex);
+        if (!page || page.templateId === templateId) return state;
         pushHistory(state.project);
-        const pages = [...state.project.pages];
-        const page = pages[pageIndex];
-        if (page) {
-          pages[pageIndex] = { ...page, templateId };
-        }
         return {
-          project: { ...state.project, pages, updatedAt: new Date() },
+          project: { ...setPageAt(state.project, pageIndex, { ...page, templateId }), updatedAt: new Date() },
+        };
+      }),
+
+    ensureBackCover: () =>
+      set((state) => {
+        if (!state.project || state.project.backCover) return state;
+        pushHistory(state.project);
+        return {
+          project: {
+            ...state.project,
+            backCover: { id: generateId(), templateId: DEFAULT_BACK_COVER_TEMPLATE, content: [] },
+            updatedAt: new Date(),
+          },
         };
       }),
 
@@ -416,40 +437,35 @@ export const useAppStore = create<AppState>()(
     setSlotImage: (pageIndex, slotId, imageId) =>
       set((state) => {
         if (!state.project) return state;
-        pushHistory(state.project);
-        const pages = [...state.project.pages];
-        const page = pages[pageIndex];
+        const page = getPageAt(state.project, pageIndex);
         if (!page) return state;
+        pushHistory(state.project);
 
         const content = page.content.filter((c) => c.slotId !== slotId);
-        content.push({
-          slotId,
-          type: 'image',
-          imageId,
-          panX: 0.5,
-          panY: 0.5,
-          zoom: 1,
-        });
+        if (imageId) {
+          content.push({ slotId, type: 'image', imageId, panX: 0.5, panY: 0.5, zoom: 1 });
+        }
+        const project = setPageAt(state.project, pageIndex, { ...page, content });
 
-        pages[pageIndex] = { ...page, content };
-
-        // Mark image as used
-        const images = state.project.images.map((img) =>
-          img.id === imageId ? { ...img, used: true } : img
+        // Recompute "used" flags from all pages (also clears removed images)
+        const usedIds = new Set(
+          allPages(project).flatMap((p) =>
+            p.content.filter((c) => c.type === 'image').map((c) => (c as ImageSlotContent).imageId),
+          ),
+        );
+        const images = project.images.map((img) =>
+          img.used === usedIds.has(img.id) ? img : { ...img, used: usedIds.has(img.id) },
         );
 
-        return {
-          project: { ...state.project, pages, images, updatedAt: new Date() },
-        };
+        return { project: { ...project, images, updatedAt: new Date() } };
       }),
 
     setSlotText: (pageIndex, slotId, text) =>
       set((state) => {
         if (!state.project) return state;
-        pushHistory(state.project);
-        const pages = [...state.project.pages];
-        const page = pages[pageIndex];
+        const page = getPageAt(state.project, pageIndex);
         if (!page) return state;
+        pushHistory(state.project);
 
         const existing = page.content.find((c) => c.slotId === slotId && c.type === 'text');
         const content = page.content.filter((c) => c.slotId !== slotId);
@@ -459,30 +475,26 @@ export const useAppStore = create<AppState>()(
           text,
           style: existing?.type === 'text' ? existing.style : undefined,
         });
-
-        pages[pageIndex] = { ...page, content };
         return {
-          project: { ...state.project, pages, updatedAt: new Date() },
+          project: { ...setPageAt(state.project, pageIndex, { ...page, content }), updatedAt: new Date() },
         };
       }),
 
     setSlotTextStyle: (pageIndex, slotId, style) =>
       set((state) => {
         if (!state.project) return state;
-        pushHistory(state.project);
-        const pages = [...state.project.pages];
-        const page = pages[pageIndex];
+        const page = getPageAt(state.project, pageIndex);
         if (!page) return state;
+        pushHistory(state.project);
 
-        const content = page.content.map((c) =>
-          c.slotId === slotId && c.type === 'text'
-            ? { ...c, style: { ...c.style, ...style } }
-            : c
-        );
-
-        pages[pageIndex] = { ...page, content };
+        const hasText = page.content.some((c) => c.slotId === slotId && c.type === 'text');
+        const content = hasText
+          ? page.content.map((c) =>
+              c.slotId === slotId && c.type === 'text' ? { ...c, style: { ...c.style, ...style } } : c,
+            )
+          : [...page.content, { slotId, type: 'text' as const, text: '', style }];
         return {
-          project: { ...state.project, pages, updatedAt: new Date() },
+          project: { ...setPageAt(state.project, pageIndex, { ...page, content }), updatedAt: new Date() },
         };
       }),
 
@@ -494,19 +506,13 @@ export const useAppStore = create<AppState>()(
       set((state) => {
         if (!state.project) return state;
         // No history push for zoom/pan — too granular (continuous dragging)
-        const pages = [...state.project.pages];
-        const page = pages[pageIndex];
+        const page = getPageAt(state.project, pageIndex);
         if (!page) return state;
-
         const content = page.content.map((c) =>
-          c.slotId === slotId && c.type === 'image'
-            ? { ...c, zoom, panX, panY }
-            : c
+          c.slotId === slotId && c.type === 'image' ? { ...c, zoom, panX, panY } : c,
         );
-
-        pages[pageIndex] = { ...page, content };
         return {
-          project: { ...state.project, pages, updatedAt: new Date() },
+          project: { ...setPageAt(state.project, pageIndex, { ...page, content }), updatedAt: new Date() },
         };
       }),
 
