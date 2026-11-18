@@ -292,6 +292,16 @@ Unabhängig von der gewählten Option:
 
 Details in Abschnitt 18.
 
+### Getroffen (18. November 2026, Konto-Import)
+
+| Thema | Entscheidung |
+|-------|--------------|
+| Wege | **CLI und Web-App:** `memoryink user import <name> <datei.zip>` (Umzug, Modus `none`) und „Aus ZIP wiederherstellen“ im Konto-Bereich (`POST /account/import`). |
+| Vorhandene Projekte | **Überspringen.** Ein zweiter Import ist harmlos; Tombstones des Kontos werden wiederbelebt, eine ID eines anderen Kontos bekommt eine neue ID. |
+| Kontingent | **Web ja (`507`), CLI nein** (mit Hinweis im Bericht). |
+
+Details in Abschnitt 19.
+
 ### Noch offen
 
 Keine. (Die Vorschläge der ursprünglichen Liste stehen in den Abschnitten oben.)
@@ -665,4 +675,37 @@ DELETE /account/data        — Body {confirm: <Nutzername>} → {projects, blob
 - Web: `SyncInfo.quotaFull` steuert den Status „Cloud-Speicher voll“; die Outbox bricht beim ersten `507` ab (die anderen passen auch nicht) und versucht es mit Backoff erneut. `detach` leert die Outbox des Projekts. Der Konto-Bereich erscheint bei `none` nur, wenn der Server Daten des Nutzers `local` hat.
 - Tests: API 21 (`ops.test.ts`: Konfiguration, Aufräumjob mit Schonfrist, Probelauf, Tombstone-Bilder, geteilter Hash, Wiederherstellen nach dem Aufräumen → `422`, Tombstone-TTL, Vorschau-Cache verwaist und LRU, Zeilen ohne Datei, verwaiste/temporäre Dateien und Sitzungen, Kontingent mit Dedupe und Override, `GET /account`, ZIP-Inhalt mit `unzip`, Owner-Isolation, Löschen mit Bestätigung, `resetAt` in Liste/`404`/`409`, `/health` mit `503`, `/metrics` lokal/Proxy/remote/Token; `cli.test.ts`: `quota`, `export`, `delete --yes`, `gc`, `stats`). Web 4 (Engine: `507` hält die Outbox und endet später, Reset trennt beim Push und beim Pull, verlorenes Projekt wird neu angelegt, älterer Reset trennt nicht). E2E: `12-account.spec.ts` (eigener Nutzer `e2e-konto`: Speicheranzeige, ZIP-Download, Gerät B lädt, A löscht die Cloud-Daten, B trennt sein Projekt mit Hinweis). Nebenbei: Race in `01-import.spec.ts` (IndexedDB wurde vor dem Speichern gelesen) behoben.
 
-**Restpunkte:** Import eines Konto-ZIPs (Wiederherstellen auf einem neuen Server) fehlt. `memoryink gc` teilt die Sperre nicht mit einer laufenden API (s. o.). OIDC-Anmeldung (Entscheidung 2) und ein S3-Backend (Entscheidung 12) stehen aus. Aus Etappe 5 offen: Zoom zeigt auf Geräten ohne Original die 1024-px-Vorschau, HEIC-Originale auf dem importierenden Gerät (außer Safari) ohne Anzeige; aus Etappe 3/4: Originale von Google Photos/immich über deren API, Hinweis „überschrieben“ nur auf dem zusammenführenden Gerät, „Löschen vs. Ändern“ ohne Hinweis.
+**Restpunkte:** ~~Import eines Konto-ZIPs (Wiederherstellen auf einem neuen Server)~~ (erledigt, Abschnitt 19). `memoryink gc` teilt die Sperre nicht mit einer laufenden API (s. o.). OIDC-Anmeldung (Entscheidung 2) und ein S3-Backend (Entscheidung 12) stehen aus. Aus Etappe 5 offen: Zoom zeigt auf Geräten ohne Original die 1024-px-Vorschau, HEIC-Originale auf dem importierenden Gerät (außer Safari) ohne Anzeige; aus Etappe 3/4: Originale von Google Photos/immich über deren API, Hinweis „überschrieben“ nur auf dem zusammenführenden Gerät, „Löschen vs. Ändern“ ohne Hinweis.
+
+---
+
+## 19. Konto-Import (ZIP wieder einspielen)
+
+**Ziel:** Das ZIP aus „Alle Daten herunterladen“ (`GET /account/export`, Abschnitt 18) lässt sich wieder einspielen: nach „Cloud-Daten löschen“, auf einem neuen Server oder in ein anderes Konto. Geräte, die den exportierten Stand kennen, machen danach ohne Zusammenführen weiter.
+
+### Entscheidungen (18. November 2026)
+
+| Thema | Entscheidung |
+|-------|--------------|
+| Wege | CLI `memoryink user import <name> <datei.zip>` (auch für den impliziten Nutzer `local`) und Web „Aus ZIP wiederherstellen …“ (`POST /account/import`). |
+| Vorhandene Projekte | Ein Projekt, das das Konto schon hat (auch ein altes Einzel-Endpunkt-Projekt), bleibt **unverändert**. Ein Tombstone des Kontos wird **wiederbelebt**. Gehört die ID einem anderen Konto, bekommt das Projekt eine **neue ID** (Revision 1). |
+| Kontingent | Der Web-Import prüft vorab und lehnt mit `507 {error: 'quota_exceeded', neededBytes, usedBytes, quotaBytes}` ab, ohne etwas einzuspielen. Die CLI importiert trotzdem und meldet „Kontingent überschritten“. |
+
+### Server
+
+- `services/account-import.ts`, `importAccountZip(ownerId, zipPath, options)` → Bericht `{ sourceUser, exportedAt, projects: [{id, name, result: created|revived|exists|renamed|invalid, newId?, missingImages?, error?}], images: {imported, existing, invalid, bytes}, warnings, overQuota }`. Gelesen wird mit `yauzl` (wahlfreier Zugriff, ZIP64).
+- **Prüfung:** `account.json` mit `format: 'memoryink-account-export'` und `version ≤ 1` (sonst `400 not_an_export` bzw. `unsupported_version`, keine ZIP-Datei → `invalid_zip`). Jedes `projects/*/project.json` wird wie ein `PUT` geprüft (`validateDocument`, `SYNC_DOC_MAX_BYTES`); fehlerhafte Projekte erscheinen als `invalid` im Bericht.
+- **Originale:** Dateinamen zählen nicht. Pass 1 hasht alle Einträge unter `projects/*/images/` und `unassigned/` (Größenlimit `BLOB_MAX_BYTES` auch beim Entpacken, gegen ZIP-Bomben). Daraus folgen die Bilder, die dem Konto fehlen, und der Platzbedarf fürs Kontingent. Pass 2 entpackt nur diese in eine Temp-Datei im Blob-Store, prüft den Hash erneut, bestimmt den Typ **aus dem Inhalt** (`detectImage`: sharp-Format, bei HEIF die ISO-BMFF-Marke; die Endung entscheidet nur zwischen HEIC und HEIF) und legt sie wie ein Upload unter derselben Sperre (`BlobLocks`) ab. Nicht lesbare Dateien zählen als `invalid`; volle Platte und ähnliche Fehler brechen ab.
+- **Dokumente** kommen nach den Originalen (`importDocument`): Die **exportierte Revision bleibt erhalten** (ein wiederbelebter Tombstone bekommt `max(exportiert, Tombstone + 1)`), `updated_at` ist der Importzeitpunkt (damit die Liste mit `since` sie meldet). Bilder ohne Original im ZIP sind erlaubt (`missingImages`); Geräte, die das Original haben, laden es beim nächsten Abgleich über `422 missingBlobs` hoch.
+- **Route** `POST /account/import`: Body `application/zip` (auch `x-zip-compressed`, `octet-stream`), gestreamt in eine Temp-Datei, höchstens `IMPORT_MAX_BYTES` (Default `20G`, `413`). Ein Import pro Konto gleichzeitig (`409 import_running`). Die Temp-Datei wird immer gelöscht. Antwort: der Bericht.
+- Die Prüfung von Bildtypen (`inspectImage`, `BLOB_MIME_TYPES`) liegt jetzt in `services/image-inspect.ts` und wird von Upload und Import geteilt.
+
+### Web
+
+- Konto-Bereich: **„Aus ZIP wiederherstellen …“** → Dateiauswahl → Dialog mit Dateiname und Größe → „Importieren“ (Upload per `XMLHttpRequest` mit Fortschritt, danach „Wird eingespielt …“). Der Bericht nennt importierte und unveränderte Projekte, neue IDs, Bilder ohne Original und Fehlerhaftes; Fehler (`507`, kein Export, zu groß) als Klartext.
+- **Lokale Kopien:** Liegen importierte Projekte (created/revived) mit derselben ID ohne Synchronisation auf dem Gerät (typisch nach „Cloud-Daten löschen“), bietet der Dialog **„Wieder verbinden“**: Der Sync wird eingeschaltet, der erste Abgleich führt beide Stände zusammen (gleicher Inhalt → sofort synchron). Danach wird die Liste „In der Cloud“ vollständig neu geladen.
+- Bei `MEMORYINK_AUTH=none` erscheint der Konto-Bereich erst, wenn der Server Daten hat; ein leerer Server wird dort per `memoryink user import local <datei.zip>` befüllt.
+
+**Tests:** API 13 (`account-import.test.ts`: Wiederherstellen nach „Cloud-Daten löschen“ mit Revisionen und Bildinhalt, zweiter Import ändert nichts, Tombstone wird wiederbelebt, fremde ID → neue ID, `507` ohne Teilimport, kein Export/kaputtes ZIP/neuere Version/falscher Typ, `401`/`403`, kaputte Einträge und Bilder ohne Original, `IMPORT_MAX_BYTES` ohne Temp-Reste, CLI über dem Kontingent, `user import local`, `detectImage` für AVIF/HEIC/HEIF/PNG). E2E: `12-account.spec.ts` spielt nach dem Löschen das heruntergeladene ZIP wieder ein, verbindet die lokale Kopie wieder und prüft, dass ein zweiter Import nichts ändert. Der Test leert das Konto vorher per API (`E2E_TOKEN_API`, Default `http://localhost:3903`).
+
+**Restpunkte:** Der Import läuft synchron in einer Anfrage; bei sehr großen ZIPs hinter einem Reverse-Proxy dessen Zeitlimits (Upload und Antwort) anheben. Projekte mit neuer ID verlieren die Verbindung zu lokalen Kopien mit der alten ID.

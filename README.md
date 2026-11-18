@@ -139,6 +139,8 @@ Projekte bleiben lokal im Browser. Pro Projekt lässt sich im Editor-Kopf **„I
 
 Auf der Startseite zeigt **„Cloud-Konto“** den belegten Speicher (und das Kontingent, falls gesetzt). **„Alle Daten herunterladen (ZIP)“** liefert alle Projekte (`project.json`) mit ihren Originalbildern. **„Cloud-Daten löschen …“** entfernt nach Eingabe des Kontonamens alle Projekte und Bilder des Kontos vom Server; vorher lädt die App fehlende Originale auf das Gerät. Die Projekte bleiben auf allen Geräten als lokale Projekte erhalten. Ist das Kontingent erschöpft, zeigt der Cloud-Status „Cloud-Speicher voll“, und die Bilder werden hochgeladen, sobald wieder Platz ist.
 
+**„Aus ZIP wiederherstellen …“** spielt so ein ZIP wieder ein, etwa nach dem Löschen oder auf einem neuen Server. Projekte, die schon in der Cloud sind, bleiben unverändert (ein zweiter Import schadet also nicht), gelöscht markierte werden wiederhergestellt; Revisionen bleiben erhalten, damit Geräte ohne Zusammenführen weitermachen. Liegen Projekte mit derselben ID ohne Synchronisation auf dem Gerät, bietet die App **„Wieder verbinden“** an. Der Import gilt fürs Kontingent; nicht passende Importe lehnt der Server ab. Ohne Anmeldung (`none`) und für Umzüge spielt der Admin das ZIP per `user import` ein (ohne Kontingentprüfung).
+
 ### Betrieb: Aufräumen, Kontingent, Monitoring
 
 Die API räumt einmal am Tag auf (`GC_INTERVAL_HOURS`): Bilder, die kein Projekt mehr braucht (nach `GC_BLOB_GRACE_HOURS`), gelöschte Projekte nach `TOMBSTONE_TTL_DAYS`, den Vorschau-Cache (über `PREVIEW_CACHE_MAX_BYTES` die am längsten nicht gebrauchten zuerst) und abgelaufene Sitzungen. Konten werden nie automatisch gelöscht.
@@ -147,6 +149,7 @@ Die API räumt einmal am Tag auf (`GC_INTERVAL_HOURS`): Bilder, die kein Projekt
 node packages/api/dist/cli.js user list                     # mit Speicher, Kontingent, letzter Aktivität
 node packages/api/dist/cli.js user quota anna 20G           # oder: default | unlimited
 node packages/api/dist/cli.js user export anna anna.zip     # alle Daten als ZIP
+node packages/api/dist/cli.js user import anna anna.zip     # ZIP einspielen (auch: local)
 node packages/api/dist/cli.js user delete anna --yes        # Konto mit allen Daten löschen
 node packages/api/dist/cli.js gc --dry-run                  # Aufräumen (ohne --dry-run: wirklich)
 node packages/api/dist/cli.js stats
@@ -192,6 +195,7 @@ node packages/api/dist/cli.js stats
 | `TOMBSTONE_TTL_DAYS` | Aufbewahrung „überall gelöschter“ Projekte für andere Geräte | `90` |
 | `PREVIEW_CACHE_MAX_BYTES` | Obergrenze des Vorschau-Caches, `0` = keine | `2G` |
 | `METRICS_TOKEN` | Bearer-Token für `GET /metrics` | — (nur Loopback) |
+| `IMPORT_MAX_BYTES` | Größte ZIP-Datei für `POST /account/import` (`unlimited` möglich) | `20G` |
 | `HEIC_CONVERTER` | Werkzeug für HEIC/HEIF: `auto` (`heif-dec`, `heif-convert`, `magick`, `convert`), ein Werkzeugname bzw. -pfad oder `none` | `auto` |
 | `GOOGLE_CLIENT_ID` | Google OAuth Client ID | — |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth Client Secret | — |
@@ -324,6 +328,7 @@ DELETE /sync/projects/:id      — Mit If-Match, hinterlässt einen Tombstone (4
 ```
 GET    /account                — { user, storage: { usedBytes, quotaBytes, blobs, projects }, resetAt }
 GET    /account/export         — ZIP mit account.json, projects/<Name>-<id>/project.json und images/
+POST   /account/import         — ZIP aus /account/export (application/zip) → Bericht; 507 bei vollem Kontingent
 DELETE /account/data           — { confirm: <Nutzername> } → alle Projekte und Bilder des Kontos löschen
 GET    /health                 — { status, checks: { database, blobs, previews } }, 503 bei Fehler
 GET    /metrics                — Prometheus (METRICS_TOKEN oder Loopback)

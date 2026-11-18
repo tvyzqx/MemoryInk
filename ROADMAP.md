@@ -109,6 +109,7 @@
   - [x] Etappe 4: Drei-Wege-Zusammenführen pro Einheit
   - [x] Etappe 5: Zweites Gerät (Vorschauen, Offline, Überall löschen, Server-Export)
   - [x] Etappe 6: Betrieb (Aufräumjob, Kontingent, Konto exportieren/löschen, `/metrics`)
+  - [x] Konto-ZIP wieder einspielen (Web und `memoryink user import`)
   - [ ] OIDC-Anmeldung
 - [ ] Projekt-Sharing
 
