@@ -64,6 +64,7 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
   const inMultiSelection = useAppStore((s) => pageSelected && s.extraSlotIds.includes(slot.id));
   const pageSize = useAppStore((s) => s.project?.size);
   const projectBleed = useAppStore((s) => s.project?.bleed ?? 0);
+  const coverSpread = useAppStore((s) => s.project?.coverSpread === true);
   const bleed = bleedOverride ?? projectBleed;
   const pageMm = pageMmOverride ?? (pageSize ? sizeToMm(pageSize) : { width: 210, height: 297 });
   const pageWidthMm = pageMm.width;
@@ -91,8 +92,13 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
   const imgH = shown.height;
   const dpi = useMemo(() => {
     if (slot.type !== 'image' || imgW <= 0 || imgH <= 0) return null;
+    // a cover designed as one surface bleeds on all sides
     const outerEdges =
-      pageIndex === COVER_PAGE_INDEX ? FRONT_COVER_EDGES : pageIndex === BACK_COVER_PAGE_INDEX ? BACK_COVER_EDGES : undefined;
+      pageIndex === COVER_PAGE_INDEX && !coverSpread
+        ? FRONT_COVER_EDGES
+        : pageIndex === BACK_COVER_PAGE_INDEX
+          ? BACK_COVER_EDGES
+          : undefined;
     return Math.round(
       slotEffectiveDpi({
         slot,
@@ -108,7 +114,7 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
         panY,
       }),
     );
-  }, [slot, imgW, imgH, pageIndex, pageMm.width, pageMm.height, bleed, imageContent?.fit, zoom, panX, panY]);
+  }, [slot, imgW, imgH, pageIndex, coverSpread, pageMm.width, pageMm.height, bleed, imageContent?.fit, zoom, panX, panY]);
   // Warning threshold: the chosen print service preset, otherwise 200 dpi
   const minDpi = useAppStore((s) => minEffectiveDpiForPreset(s.exportSettings.printServiceId));
   const quality = dpi === null ? null : dpiLevel(dpi, minDpi);

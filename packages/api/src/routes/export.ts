@@ -7,7 +7,7 @@ import { createWriteStream } from 'node:fs';
 import * as projectService from '../services/project-service.js';
 import * as blobs from '../services/blob-service.js';
 import { UnsupportedImageError, type ImageDerivatives } from '../services/image-derivatives.js';
-import { exportCapabilities, exportToPdf, PreflightError, type ExportResult } from '@memoryink/pdf-exporter';
+import { exportCapabilities, ExportAbortedError, exportToPdf, PreflightError, type ExportResult } from '@memoryink/pdf-exporter';
 import {
   PRINT_SERVICE_PRESETS,
   PAPER_STOCKS,
@@ -134,7 +134,23 @@ function exportResponse(result: ExportResult, prefix: string, id: string) {
   };
 }
 
+/**
+ * Abort signal for an export request: fires when the client closes the connection before the
+ * response was sent (fetch aborted with „Abbrechen“, tab closed)
+ */
+export function clientGone(reply: Pick<FastifyReply, 'raw'>): AbortSignal {
+  const controller = new AbortController();
+  reply.raw.on('close', () => {
+    if (!reply.raw.writableFinished) controller.abort();
+  });
+  return controller.signal;
+}
+
 function sendError(fastify: FastifyInstance, reply: FastifyReply, error: unknown) {
+  if (error instanceof ExportAbortedError) {
+    // nobody is listening any more; 499 = client closed request (nginx convention)
+    return reply.status(499).send({ error: 'Export aborted', message: error.message });
+  }
   if (error instanceof PreflightError) {
     return reply.status(422).send({ error: 'Preflight failed', message: error.message, report: error.report });
   }
@@ -243,6 +259,7 @@ export async function exportRoutes(fastify: FastifyInstance, opts: ExportRoutesO
       return reply.status(404).send({ error: 'Project not found' });
     }
 
+    const signal = clientGone(reply);
     try {
       // The auth hook has checked that the project belongs to the current user; images come
       // from the user's uploaded originals (never from paths in the document)
@@ -254,6 +271,7 @@ export async function exportRoutes(fastify: FastifyInstance, opts: ExportRoutesO
       const result = await withExportSlot(() =>
         exportToPdf(project!, templates, projectExportDir, sanitizeSettings(request.body), {
           failOnErrors: request.body?.strict === true,
+          signal,
         }),
       );
       return exportResponse(result, '/exports', projectId);
@@ -278,6 +296,7 @@ export async function exportRoutes(fastify: FastifyInstance, opts: ExportRoutesO
     // Downloads are only served to the user who started the export
     await fs.writeFile(path.join(sessionDir, OWNER_FILE), currentUser(request).id);
     scheduleCleanup(sessionDir);
+    const signal = clientGone(reply);
 
     try {
       let project: BookProject | null = null;
@@ -334,7 +353,7 @@ export async function exportRoutes(fastify: FastifyInstance, opts: ExportRoutesO
 
       const strict = (rawSettings as { strict?: unknown })?.strict === true;
       const result = await withExportSlot(() =>
-        exportToPdf(project!, templates, outputDir, sanitizeSettings(rawSettings), { failOnErrors: strict }),
+        exportToPdf(project!, templates, outputDir, sanitizeSettings(rawSettings), { failOnErrors: strict, signal }),
       );
 
       // Uploaded originals are no longer needed

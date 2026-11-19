@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   allSpreads,
+  coverGeometryFor,
   getPageAt,
   pageBackground,
   selectionToPageIndex,
@@ -20,17 +21,28 @@ import { swipeDirection } from '../utils/gestures';
  * Read-only page true to print: background, images (fit, zoom/pan, rotation, filters) and
  * texts in print size — the trim area as the bound book shows it, without guides or placeholders.
  */
-export function PageView({ project, templates, selection }: { project: BookProject; templates: PageTemplate[]; selection: number }) {
+export function PageView({
+  project,
+  templates,
+  selection,
+  sizeMm,
+}: {
+  project: BookProject;
+  templates: PageTemplate[];
+  selection: number;
+  /** Size the slots refer to (cover as one surface); default: the book page */
+  sizeMm?: { width: number; height: number };
+}) {
   const page = getPageAt(project, selectionToPageIndex(selection));
   const template = templates.find((t) => t.id === page?.templateId);
-  const pageMm = sizeToMm(project.size);
+  const pageMm = sizeMm ?? sizeToMm(project.size);
   return (
     <div
       className="book-preview-page"
       data-testid="book-preview-page"
       data-selection={selection}
       style={{
-        aspectRatio: `${project.size.width} / ${project.size.height}`,
+        aspectRatio: `${pageMm.width} / ${pageMm.height}`,
         background: page ? pageBackground(page, template) : '#ffffff',
         containerType: 'inline-size',
       }}
@@ -88,6 +100,7 @@ export function BookPreview({ onClose }: { onClose: () => void }) {
   const templates = useAppStore((s) => s.pageTemplates);
   const selected = useAppStore((s) => s.selectedPageIndex);
   const setSelectedPageIndex = useAppStore((s) => s.setSelectedPageIndex);
+  const exportSettings = useAppStore((s) => s.exportSettings);
   const n = project?.pages.length ?? 0;
   const spreads = allSpreads(n);
   const startSpread = spreadFor(selected, n);
@@ -123,6 +136,9 @@ export function BookPreview({ onClose }: { onClose: () => void }) {
       : [spread.left, spread.right].filter((s) => s !== null).length > 1
         ? `Seiten ${spread.left}–${spread.right}`
         : `Seite ${spread.left ?? spread.right}`;
+
+  // cover as one surface: one wide page instead of back | front
+  const surface = spread.kind === 'cover' && project.coverSpread ? coverGeometryFor(project, exportSettings) : null;
 
   const side = (selection: number | null) => {
     if (selection === null || (selection < 0 && !project.backCover)) {
@@ -177,8 +193,24 @@ export function BookPreview({ onClose }: { onClose: () => void }) {
           className={`book-preview-spread${spread.kind === 'cover' ? ' book-preview-cover' : ''}`}
           style={{ maxWidth: portrait ? `calc((var(--app-height, 100vh) - var(--book-preview-chrome, 9rem)) * ${(2 * project.size.width) / project.size.height})` : undefined }}
         >
-          {side(spread.left)}
-          {side(spread.right)}
+          {surface ? (
+            <button
+              type="button"
+              className="book-preview-open"
+              title="Den Umschlag im Editor öffnen"
+              onClick={() => {
+                setSelectedPageIndex(0);
+                onClose();
+              }}
+            >
+              <PageView project={project} templates={templates} selection={0} sizeMm={{ width: surface.trimWidth, height: surface.trimHeight }} />
+            </button>
+          ) : (
+            <>
+              {side(spread.left)}
+              {side(spread.right)}
+            </>
+          )}
         </div>
         <button
           type="button"

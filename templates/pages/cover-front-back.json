@@ -1,0 +1,28 @@
+{
+  "id": "cover-front-back",
+  "name": "Umschlag: Foto vorne und hinten",
+  "category": "cover-spread",
+  "description": "Farbfläche über den ganzen Umschlag, je ein Foto auf Vorder- und Rückseite, Titel vorne",
+  "slots": [
+    { "id": "back-image", "type": "image", "x": 6, "y": 10, "width": 38, "height": 55, "imageFit": "cover" },
+    { "id": "front-image", "type": "image", "x": 56, "y": 10, "width": 38, "height": 55, "imageFit": "cover" },
+    {
+      "id": "title",
+      "type": "text",
+      "x": 56,
+      "y": 72,
+      "width": 38,
+      "height": 10,
+      "textStyle": { "fontSize": 24, "fontWeight": "bold", "align": "center" }
+    },
+    {
+      "id": "back-text",
+      "type": "text",
+      "x": 6,
+      "y": 72,
+      "width": 38,
+      "height": 14,
+      "textStyle": { "fontSize": 11, "align": "center", "verticalAlign": "top", "lineHeight": 1.5 }
+    }
+  ]
+}

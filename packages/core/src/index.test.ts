@@ -117,7 +117,8 @@ describe('DEFAULT_EXPORT_SETTINGS', () => {
     expect(DEFAULT_EXPORT_SETTINGS.dpi).toBe(300);
     expect(DEFAULT_EXPORT_SETTINGS.colorProfile).toBe('sRGB');
     expect(DEFAULT_EXPORT_SETTINGS.includeBleedMarks).toBe(true);
-    expect(DEFAULT_EXPORT_SETTINGS.includeCropMarks).toBe(true);
+    // the PDF is exactly trim + bleed unless crop marks are asked for
+    expect(DEFAULT_EXPORT_SETTINGS.includeCropMarks).toBe(false);
     expect(DEFAULT_EXPORT_SETTINGS.quality).toBe(95);
   });
 });
@@ -229,6 +230,25 @@ describe('page addressing', () => {
 
   it('lists cover, back cover, then content', () => {
     expect(selectionOrder(project)).toEqual([0, -1, 1, 2]);
+  });
+
+  it('Umschlag als eine Fläche: keine eigene Rückseite in Reihenfolge und Seitenliste', async () => {
+    const { allPages } = await import('./pages.js');
+    const back = { id: 'b', templateId: 't', content: [] };
+    const surface = { ...project, backCover: back, coverSpread: true } as BookProject;
+    expect(selectionOrder(surface)).toEqual([0, 1, 2]);
+    expect(allPages(surface).map((p) => p.id)).toEqual(['c', 'p1', 'p2']);
+    // switched back: the kept back cover is part of the book again
+    expect(allPages({ ...surface, coverSpread: false }).map((p) => p.id)).toEqual(['c', 'b', 'p1', 'p2']);
+  });
+
+  it('bietet Umschlag-Layouts nur für den Umschlag als Fläche an', async () => {
+    const { layoutsFor, isCoverSpreadTemplate } = await import('./pages.js');
+    const list = [{ id: 'a', category: 'grid' }, { id: 's', category: 'cover-spread' }, { id: 't', category: 'special' }];
+    expect(isCoverSpreadTemplate(list[1])).toBe(true);
+    expect(layoutsFor(list, { coverSpread: true }, COVER_PAGE_INDEX).map((t) => t.id)).toEqual(['s']);
+    expect(layoutsFor(list, { coverSpread: true }, 0).map((t) => t.id)).toEqual(['a', 't']);
+    expect(layoutsFor(list, {}, COVER_PAGE_INDEX).map((t) => t.id)).toEqual(['a', 't']);
   });
 
   it('names the selection, also in a short form for narrow screens', () => {

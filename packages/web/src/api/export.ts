@@ -28,6 +28,18 @@ export type ExportProgress =
   | { phase: 'upload' }
   | { phase: 'render' };
 
+/** The user cancelled the export („Abbrechen“) */
+export class ExportCancelledError extends Error {
+  constructor() {
+    super('Export abgebrochen.');
+    this.name = 'ExportCancelledError';
+  }
+}
+
+function checkCancelled(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new ExportCancelledError();
+}
+
 export class ExportError extends Error {
   constructor(
     message: string,
@@ -71,6 +83,7 @@ export async function exportProject(
   settings: Partial<ExportSettings> & { strict?: boolean },
   templates: PageTemplate[],
   onProgress?: (p: ExportProgress) => void,
+  signal?: AbortSignal,
 ): Promise<ExportResult> {
   const formData = new FormData();
   const used = usedImageIds(project);
@@ -91,6 +104,7 @@ export async function exportProject(
   onProgress?.({ phase: 'collect', done, total: used.size });
 
   for (const img of stored) {
+    checkCancelled(signal);
     if (!used.has(img.id) || img.preview) continue;
     formData.append('images', img.blob, `${img.id}__${safeName(img.filename)}`);
     attached.add(img.id);
@@ -101,24 +115,27 @@ export async function exportProject(
   for (const image of project.images) {
     // An image with a preview only shows the preview's object URL — reported as missing instead
     if (!used.has(image.id) || attached.has(image.id) || previews.has(image.id)) continue;
+    checkCancelled(signal);
     const url = image.metadata.path;
     if (!url || !/^(https?:|blob:|data:)/.test(url)) continue;
     try {
-      const res = isApiUrl(url) ? await apiFetch(url) : await fetch(url, { credentials: 'include' });
+      const res = isApiUrl(url) ? await apiFetch(url, { signal }) : await fetch(url, { credentials: 'include', signal });
       if (res.ok) {
         formData.append('images', await res.blob(), `${image.id}__${safeName(image.metadata.filename)}`);
         attached.add(image.id);
       }
     } catch {
+      checkCancelled(signal);
       // Reported by the server preflight as IMAGE_MISSING
     }
     onProgress?.({ phase: 'collect', done: ++done, total: used.size });
   }
 
+  checkCancelled(signal);
   onProgress?.({ phase: 'upload' });
-  const request = apiFetch('/export', { method: 'POST', body: formData });
+  const request = apiFetch('/export', { method: 'POST', body: formData, signal });
   onProgress?.({ phase: 'render' });
-  return readExportResponse(request);
+  return readExportResponse(request, signal);
 }
 
 /**
@@ -130,27 +147,33 @@ export async function exportProjectOnServer(
   settings: Partial<ExportSettings> & { strict?: boolean },
   templates: PageTemplate[],
   onProgress?: (p: ExportProgress) => void,
+  signal?: AbortSignal,
 ): Promise<ExportResult> {
+  checkCancelled(signal);
   onProgress?.({ phase: 'render' });
   const request = apiFetch(`/projects/${encodeURIComponent(project.id)}/export`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...settings, templates: usedTemplates(project, templates) }),
+    signal,
   });
-  return readExportResponse(request);
+  return readExportResponse(request, signal);
 }
 
-async function readExportResponse(request: Promise<Response>): Promise<ExportResult> {
+async function readExportResponse(request: Promise<Response>, signal?: AbortSignal): Promise<ExportResult> {
   let response: Response;
   try {
     response = await request;
   } catch {
+    // closing the connection also stops the export on the server
+    checkCancelled(signal);
     throw new ExportError(
       `Der Export-Server (${API_BASE}) ist nicht erreichbar. Läuft die MemoryInk-API?`,
     );
   }
 
   const body = await response.json().catch(() => ({}));
+  checkCancelled(signal);
   if (response.status === 401) {
     throw new AuthRequiredError((body.authMode as AuthMode | undefined) ?? 'token');
   }

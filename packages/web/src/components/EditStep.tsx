@@ -300,7 +300,8 @@ export function EditorCanvas({ fill = false }: { fill?: boolean }) {
     return <PageCanvas selection={selection} selected={selection === selectedPageIndex} inSpread side={side} />;
   };
 
-  if (!spread) return <PageCanvas selection={selectedPageIndex} selected fill={fill} />;
+  // a cover designed as one surface is its own spread
+  if (!spread || (spread.kind === 'cover' && project.coverSpread)) return <PageCanvas selection={selectedPageIndex} selected fill={fill} />;
   return (
     <div
       className={`page-spread page-spread-${spread.kind}`}

@@ -295,12 +295,12 @@ describe.skipIf(!chromeAvailable || !gsAvailable)('PDF comparison (Ghostscript r
   }
 
   it('RGB export matches the editor model', async () => {
-    const res = await exportToPdf(project, templates, path.join(dir, 'rgb'), { target: 'content' });
+    const res = await exportToPdf(project, templates, path.join(dir, 'rgb'), { target: 'content', includeCropMarks: true });
     checkPage(await renderPage(res.contentPath!), 12);
   }, 120_000);
 
   it('page colour overrides the template colour, also in the bleed and in spreads', async () => {
-    const single = await exportToPdf(project, templates, path.join(dir, 'bg'), { target: 'content' });
+    const single = await exportToPdf(project, templates, path.join(dir, 'bg'), { target: 'content', includeCropMarks: true });
     const r = await renderPage(single.contentPath!, 2);
     for (const [x, y] of [[100, 100], [-2.5, 50], [202.5, 150], [100, 202.5]] as const) {
       expect(dist(at(r, x, y), hex(PAGE_COLOR))).toBeLessThan(12);
@@ -324,7 +324,7 @@ describe.skipIf(!chromeAvailable || !gsAvailable)('PDF comparison (Ghostscript r
   }, 120_000);
 
   it('rotation, mirroring and colour filters as in the editor', async () => {
-    const res = await exportToPdf(project, templates, path.join(dir, 'edits'), { target: 'content' });
+    const res = await exportToPdf(project, templates, path.join(dir, 'edits'), { target: 'content', includeCropMarks: true });
     const r = await renderPage(res.contentPath!, 3);
     // CSS grayscale(1) / sepia(1) matrices (Chromium applies them to sRGB values)
     const apply = (m: number[][], c: Rgb) => m.map((row) => Math.min(255, Math.round(row.reduce((a, k, i) => a + k * c[i]!, 0)))) as Rgb;
@@ -423,6 +423,7 @@ describe.skipIf(!chromeAvailable || !gsAvailable)('PDF comparison (Ghostscript r
       target: 'content',
       colorProfile: 'CMYK',
       pdfXConformance: 'PDF/X-3:2002',
+      includeCropMarks: true,
     });
     expect(res.report.colorSpace).toBe('CMYK');
     checkPage(await renderPage(res.contentPath!), 45);

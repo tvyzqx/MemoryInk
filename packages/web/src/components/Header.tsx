@@ -3,7 +3,7 @@ import { SyncStatus } from './SyncStatus';
 import { AccountMenu } from './AccountMenu';
 
 export function Header() {
-  const { step, setStep, project } = useAppStore();
+  const { step, setStep, project, closeProject } = useAppStore();
 
   const steps = [
     { id: 'import', label: 'Bilder importieren', short: 'Bilder' },
@@ -14,7 +14,20 @@ export function Header() {
 
   return (
     <header className="header">
-      <h1 className="header-logo">MemoryInk</h1>
+      <h1 className="header-logo">
+        {/* back to the start screen: continue this book or start a new one */}
+        <button
+          type="button"
+          className="header-logo-button"
+          data-testid="header-home"
+          onClick={() => void closeProject()}
+          title={project ? 'Zur Startseite: Fotobuch weiterbearbeiten oder ein neues beginnen' : 'Zur Startseite'}
+          aria-label="Zur Startseite"
+        >
+          <span className="header-logo-text">MemoryInk</span>
+          <span className="header-logo-home" aria-hidden="true">⌂</span>
+        </button>
+      </h1>
 
       <nav className="header-steps" aria-label="Schritte">
         {steps.map((s, index) => {

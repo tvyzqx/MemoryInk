@@ -3,6 +3,7 @@
 // ============================================
 
 import {
+  coverGeometryFor,
   PAPER_STOCKS,
   PRINT_SERVICE_PRESETS,
   rotatedSize,
@@ -146,9 +147,22 @@ interface PageEntry {
   /** Bound side (content pages) */
   inner: 'left' | 'right' | null;
   edges?: { left: boolean; top: boolean; right: boolean; bottom: boolean };
+  /** Size the slot percentages refer to (mm); absent: the book page */
+  size?: { width: number; height: number };
 }
 
-function pageEntries(project: BookProject): PageEntry[] {
+const ALL_EDGES = { left: true, top: true, right: true, bottom: true };
+
+function pageEntries(project: BookProject, settings: Partial<ExportSettings>): PageEntry[] {
+  if (project.coverSpread) {
+    // one surface over back panel, spine and front panel
+    const geo = coverGeometryFor(project, settings);
+    const entries: PageEntry[] = [
+      { page: project.cover, ref: 'cover', label: 'Umschlag', inner: null, edges: ALL_EDGES, size: { width: geo.trimWidth, height: geo.trimHeight } },
+    ];
+    project.pages.forEach((page, i) => entries.push({ page, ref: i + 1, label: `Seite ${i + 1}`, inner: gutterSide(i + 1) }));
+    return entries;
+  }
   const entries: PageEntry[] = [{ page: project.cover, ref: 'cover', label: 'Cover', inner: null, edges: FRONT_COVER_EDGES }];
   if (project.backCover) {
     entries.push({ page: project.backCover, ref: 'cover', label: 'Rückseite', inner: null, edges: BACK_COVER_EDGES });
@@ -171,13 +185,14 @@ export function preflightProject(input: PreflightInput): PreflightIssue[] {
     input.templates instanceof Map ? input.templates : new Map(input.templates.map((t) => [t.id, t] as const));
   const preset = findPreset(settings);
   const margins = effectiveMargins(project, settings);
-  const { width: pageW, height: pageH } = sizeToMm(project.size);
+  const bookPage = sizeToMm(project.size);
   const minDpi = preset?.minEffectiveDpi ?? Math.min(MIN_RECOMMENDED_DPI, settings.dpi ?? MIN_RECOMMENDED_DPI);
   const issues: PreflightIssue[] = [];
   const usages = new Map<string, { label: string; ref: number | 'cover'; pageId: string; slotId: string }[]>();
 
-  for (const entry of pageEntries(project)) {
+  for (const entry of pageEntries(project, settings)) {
     const { page, ref, label } = entry;
+    const { width: pageW, height: pageH } = entry.size ?? bookPage;
     const template = templates.get(page.templateId);
     if (!template) {
       if (input.live) {
@@ -324,4 +339,22 @@ export function preflightProject(input: PreflightInput): PreflightIssue[] {
   }
 
   return issues;
+}
+
+/**
+ * Stable key of an issue for „Ignorieren“: code and the place it refers to (page id, slot,
+ * image) — not the message, so a changed dpi value or page number keeps the issue ignored.
+ */
+export function issueKey(issue: Pick<PreflightIssue, 'code' | 'page' | 'pageId' | 'slotId' | 'imageId'>): string {
+  return [issue.code, issue.pageId ?? (issue.page !== undefined ? String(issue.page) : ''), issue.slotId ?? '', issue.imageId ?? ''].join('|');
+}
+
+/** Split issues into those to show and those the project ignores */
+export function partitionIgnored<T extends PreflightIssue>(issues: T[], ignored: readonly string[] | undefined): { shown: T[]; ignored: T[] } {
+  if (!ignored?.length) return { shown: issues, ignored: [] };
+  const keys = new Set(ignored);
+  const shown: T[] = [];
+  const hidden: T[] = [];
+  for (const issue of issues) (keys.has(issueKey(issue)) ? hidden : shown).push(issue);
+  return { shown, ignored: hidden };
 }

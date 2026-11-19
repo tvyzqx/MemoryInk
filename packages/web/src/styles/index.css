@@ -60,6 +60,24 @@ body {
   font-size: 1.25rem;
   font-weight: 600;
   white-space: nowrap;
+  margin: 0;
+}
+
+.header-logo-button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.header-logo-button:hover .header-logo-text {
+  text-decoration: underline;
+}
+
+.header-logo-home {
+  display: none;
 }
 
 .header-steps {
@@ -458,6 +476,45 @@ body {
 
 .image-thumbnail.used {
   opacity: 0.5;
+}
+
+/* thumbnail with a remove button (×) in its corner */
+.image-thumbnail-wrap {
+  position: relative;
+}
+
+.image-thumbnail-wrap > .image-thumbnail {
+  width: 100%;
+}
+
+.image-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 14px;
+  line-height: 22px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.image-thumbnail-wrap:hover .image-remove,
+.image-remove:focus-visible {
+  opacity: 1;
+}
+
+/* touch: no hover, the button is always visible */
+@media (hover: none) {
+  .image-remove {
+    opacity: 1;
+  }
 }
 
 /* Slot Zoom/Pan Controls */
@@ -1097,9 +1154,16 @@ button.album-card {
     min-height: 52px;
   }
 
-  .header-logo,
-  .header-project {
+  .header-project,
+  .header-logo-text {
     display: none;
+  }
+
+  .header-logo-home {
+    display: inline-block;
+    font-size: 1.5rem;
+    line-height: 1;
+    padding: 0 0.25rem;
   }
 
   .header-steps {
@@ -1563,6 +1627,35 @@ button.album-card {
 
 .page-guide-spine-left { left: -1px; }
 .page-guide-spine-right { right: -1px; }
+
+/* cover as one surface: the spine inside the canvas */
+.page-guide-surface-spine,
+.cover-surface-spine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+  border-left: 1px dashed #64748b;
+  border-right: 1px dashed #64748b;
+}
+
+.page-guide-surface-spine {
+  background: rgba(100, 116, 139, 0.12);
+}
+
+.page-guide-surface-spine .page-guide-label {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(-90deg);
+  white-space: nowrap;
+}
+
+.cover-surface-spine {
+  z-index: 2;
+  border-color: rgba(255, 255, 255, 0.7);
+  outline: 1px dashed rgba(0, 0, 0, 0.35);
+}
 
 /* binding side of a content page: the area text should keep clear of */
 .page-guide-gutter {
@@ -2375,4 +2468,85 @@ button.album-card {
 .template-card-actions .btn {
   padding: 0.2rem 0.6rem;
   font-size: 0.75rem;
+}
+
+/* cover as one surface: back | spine | front is a wide canvas */
+.page-preview.page-preview-cover-surface {
+  max-width: 1000px;
+}
+
+.cover-surface-toggle {
+  display: flex;
+  gap: var(--spacing-sm);
+  align-items: flex-start;
+  margin: var(--spacing-xs) 0 var(--spacing-sm);
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+/* export step: running export with elapsed time, estimate and cancel */
+.export-progress {
+  padding: var(--spacing-md);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  margin-bottom: var(--spacing-md);
+  font-size: 0.875rem;
+}
+
+.export-progress-head,
+.export-progress-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.export-progress-head span:last-child {
+  font-variant-numeric: tabular-nums;
+}
+
+.export-progress-bar {
+  position: relative;
+  height: 6px;
+  margin: var(--spacing-sm) 0;
+  border-radius: 3px;
+  background: var(--color-border);
+  overflow: hidden;
+}
+
+.export-progress-bar > div {
+  height: 100%;
+  background: var(--color-primary);
+  transition: width 0.5s linear;
+}
+
+.export-progress-bar.indeterminate > div {
+  position: absolute;
+  width: 30%;
+  animation: export-progress-slide 1.4s ease-in-out infinite;
+}
+
+@keyframes export-progress-slide {
+  from { left: -30%; }
+  to { left: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .export-progress-bar.indeterminate > div {
+    animation: none;
+    left: 0;
+    width: 100%;
+    opacity: 0.4;
+  }
+}
+
+.issue-ignore {
+  background: none;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm);
+  padding: 0 0.35rem;
+  font: inherit;
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+  cursor: pointer;
 }

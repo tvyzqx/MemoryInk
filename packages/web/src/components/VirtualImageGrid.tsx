@@ -23,6 +23,8 @@ interface VirtualImageGridProps {
   onPick?: (imageId: string) => void;
   /** Photo picked for placing (highlighted) */
   pickedId?: string | null;
+  /** Remove a photo from the project (× on each thumbnail) */
+  onRemove?: (imageId: string) => void;
   /** Extra styles on the grid container */
   style?: React.CSSProperties;
 }
@@ -37,6 +39,7 @@ function LazyImage({
   onDragStart,
   onPick,
   picked,
+  onRemove,
 }: {
   img: ProjectImage;
   className: string;
@@ -44,6 +47,7 @@ function LazyImage({
   onDragStart?: (id: string) => void;
   onPick?: (id: string) => void;
   picked?: boolean;
+  onRemove?: (id: string) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
@@ -66,7 +70,7 @@ function LazyImage({
 
   const src = img.metadata.thumbnailPath || img.metadata.path;
 
-  return (
+  const thumb = (
     <div
       ref={ref}
       className={`${className}${picked ? ' picked' : ''}`}
@@ -104,6 +108,25 @@ function LazyImage({
       }
     />
   );
+  if (!onRemove) return thumb;
+  return (
+    <div className="image-thumbnail-wrap">
+      {thumb}
+      <button
+        type="button"
+        className="image-remove"
+        data-testid="image-remove"
+        aria-label={`„${img.metadata.filename}“ entfernen`}
+        title="Foto aus dem Projekt entfernen"
+        onClick={(e) => {
+          e.stopPropagation();
+          onRemove(img.id);
+        }}
+      >
+        ×
+      </button>
+    </div>
+  );
 }
 
 /**
@@ -118,6 +141,7 @@ export function VirtualImageGrid({
   onDragStart,
   onPick,
   pickedId,
+  onRemove,
   style,
 }: VirtualImageGridProps) {
   const [visibleCount, setVisibleCount] = useState(maxVisible || images.length);
@@ -146,6 +170,7 @@ export function VirtualImageGrid({
             onDragStart={onDragStart}
             onPick={onPick}
             picked={pickedId === img.id}
+            onRemove={onRemove}
           />
         ))}
       </div>

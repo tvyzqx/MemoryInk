@@ -64,7 +64,11 @@ export function MobileEditor() {
   const spread = showSpreads ? spreadFor(selectedPageIndex, project.pages.length) : null;
   const coverGeo = selectedPageIndex <= 0 ? coverGeometryFor(project, exportSettings) : null;
   const pageAspect = coverGeo ? coverGeo.frontPanel.width / coverGeo.frontPanel.height : project.size.width / project.size.height;
-  const aspect = !spread
+  // cover as one surface: the whole cover on one canvas
+  const surface = selectedPageIndex === 0 && project.coverSpread && coverGeo ? coverGeo : null;
+  const aspect = surface
+    ? surface.trimWidth / surface.trimHeight
+    : !spread
     ? pageAspect
     : spread.kind === 'cover' && coverGeo
       ? (2 * coverGeo.frontPanel.width + coverGeo.spineWidth) / coverGeo.frontPanel.height
@@ -167,6 +171,9 @@ export function MobileEditor() {
                 <ViewControls />
                 <button type="button" className="btn btn-secondary" onClick={() => setStep('template')}>
                   ← Template ändern
+                </button>
+                <button type="button" className="btn btn-secondary" data-testid="m-home" onClick={() => void useAppStore.getState().closeProject()}>
+                  ⌂ Zur Startseite
                 </button>
               </div>
             )}

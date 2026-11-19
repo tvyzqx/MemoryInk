@@ -16,6 +16,8 @@ interface PageGuidesProps {
   outerLabel?: string;
   /** Cover: safety margin to the spine (edge margin + spine tolerance) */
   spineSafeMm?: number;
+  /** Cover as one surface: position of the spine (mm from the left trim edge) */
+  surfaceSpine?: { x: number; width: number };
 }
 
 const pct = (mm: number, total: number) => `${(mm / total) * 100}%`;
@@ -25,9 +27,10 @@ const pct = (mm: number, total: number) => `${(mm / total) * 100}%`;
  * the bleed outside the trim edge and the safety margin inside it.
  * On the cover the spine side has no bleed — it continues into the spine.
  */
-export function PageGuides({ pageIndex, widthMm, heightMm, bleed, innerSide, edgeMm = SAFE_MARGIN_MM, gutter, outerLabel, spineSafeMm }: PageGuidesProps) {
+export function PageGuides({ pageIndex, widthMm, heightMm, bleed, innerSide, edgeMm = SAFE_MARGIN_MM, gutter, outerLabel, spineSafeMm, surfaceSpine }: PageGuidesProps) {
+  // the surface has bleed on all sides; its spine lies inside
   const spineSide =
-    pageIndex === COVER_PAGE_INDEX ? 'left' : pageIndex === BACK_COVER_PAGE_INDEX ? 'right' : null;
+    surfaceSpine ? null : pageIndex === COVER_PAGE_INDEX ? 'left' : pageIndex === BACK_COVER_PAGE_INDEX ? 'right' : null;
   const b = (side: 'left' | 'right' | 'top' | 'bottom') => (side === spineSide || side === innerSide ? 0 : bleed);
   /** Safety margin of a side: binding (content pages), spine (cover) or the trim edge */
   const safe = (side: 'left' | 'right') =>
@@ -74,6 +77,16 @@ export function PageGuides({ pageIndex, widthMm, heightMm, bleed, innerSide, edg
         />
       )}
       {spineSide && <div className={`page-guide-spine page-guide-spine-${spineSide}`} title="Buchrücken" />}
+      {surfaceSpine && (
+        <div
+          className="page-guide-surface-spine"
+          data-testid="guide-surface-spine"
+          title={`Buchrücken ${formatMm(surfaceSpine.width)} mm`}
+          style={{ left: pct(surfaceSpine.x, widthMm), width: pct(surfaceSpine.width, widthMm) }}
+        >
+          <span className="page-guide-label">Rücken {formatMm(surfaceSpine.width)} mm</span>
+        </div>
+      )}
     </div>
   );
 }

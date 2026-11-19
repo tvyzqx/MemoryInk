@@ -137,6 +137,9 @@ describe('PUT /sync/projects/:id', () => {
       doc('p-1', { pages: [{ id: 'x', templateId: 'single', content: [], background: 'url(evil)' }] }),
       doc('p-1', { cover: { id: 'cover-1', templateId: 'full-bleed', content: [], background: 123 } }),
       doc('p-1', { images: [{ id: 'i1', metadata: { sha256: 'nope' }, used: false }] }),
+      doc('p-1', { coverSpread: 'ja' }),
+      doc('p-1', { ignoredIssues: 'SLOT_EMPTY' }),
+      doc('p-1', { ignoredIssues: [42] }),
       'not an object',
     ];
     for (const d of cases) {

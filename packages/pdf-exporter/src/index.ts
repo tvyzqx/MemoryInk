@@ -101,6 +101,19 @@ export interface ExportResult {
 export interface ExportOptions {
   /** Do not write PDFs if preflight finds errors (default: false — errors are only reported) */
   failOnErrors?: boolean;
+  /** Cancels the export (client went away / pressed „Abbrechen“); throws ExportAbortedError */
+  signal?: AbortSignal;
+}
+
+export class ExportAbortedError extends Error {
+  constructor() {
+    super('Export abgebrochen.');
+    this.name = 'ExportAbortedError';
+  }
+}
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new ExportAbortedError();
 }
 
 export class PreflightError extends Error {
@@ -302,6 +315,7 @@ export async function exportToPdf(
     ? PRINT_SERVICE_PRESETS.find((p) => p.id === opts.printServiceId)
     : undefined;
 
+  throwIfAborted(options.signal);
   await fs.mkdir(outputDir, { recursive: true });
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'memoryink-export-'));
   const issues: PreflightIssue[] = [];
@@ -369,6 +383,7 @@ export async function exportToPdf(
     // ---- Layout (collects all preflight issues before writing) -----------
     let coverLayout: Awaited<ReturnType<typeof layoutCover>> | null = null;
     if (wantCover) {
+      throwIfAborted(options.signal);
       coverLayout = await layoutCover(ctx, { ...coverSpecFor(opts, preset), spineText: opts.spineText });
     }
     const contentPages: RenderPage[] = [];
@@ -377,6 +392,7 @@ export async function exportToPdf(
       const n = project.pages.length;
       const at = (s: number | null) => (s !== null && s >= 1 && s <= n ? { page: project.pages[s - 1]!, pageNumber: s } : null);
       for (const spread of allSpreads(n).filter((sp) => sp.kind === 'pages')) {
+        throwIfAborted(options.signal);
         const page = await layoutSpread(at(spread.left), at(spread.right), ctx);
         const sides = [spread.left, spread.right].filter((s): s is number => s !== null && s >= 1 && s <= n);
         if (opts.proof) {
@@ -394,6 +410,7 @@ export async function exportToPdf(
       });
     } else if (wantContent) {
       for (const [i, page] of project.pages.entries()) {
+        throwIfAborted(options.signal);
         contentPages.push(await layoutContentPage(page, i + 1, ctx));
       }
     }
@@ -433,6 +450,7 @@ export async function exportToPdf(
     }
 
     // ---- Write PDFs ------------------------------------------------------
+    throwIfAborted(options.signal);
     const result: ExportResult = { pageCount: 0, reportPath, report };
 
     const overflow: TextOverflow[] = [];
@@ -483,6 +501,7 @@ export async function exportToPdf(
     }
 
     if (contentPages.length > 0 && !opts.proof) {
+      throwIfAborted(options.signal);
       const contentPath = path.join(outputDir, `${baseName}-content.pdf`);
       overflow.push(...await writePdf({
         pages: contentPages,

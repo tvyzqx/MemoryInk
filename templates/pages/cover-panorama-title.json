@@ -1,0 +1,27 @@
+{
+  "id": "cover-panorama-title",
+  "name": "Umschlag: Panorama mit Titel",
+  "category": "cover-spread",
+  "description": "Ein Foto über den ganzen Umschlag, Titel und Untertitel auf der Vorderseite",
+  "slots": [
+    { "id": "image", "type": "image", "x": 0, "y": 0, "width": 100, "height": 100, "imageFit": "cover" },
+    {
+      "id": "title",
+      "type": "text",
+      "x": 56,
+      "y": 8,
+      "width": 38,
+      "height": 10,
+      "textStyle": { "fontSize": 28, "fontWeight": "bold", "align": "center", "color": "#ffffff" }
+    },
+    {
+      "id": "subtitle",
+      "type": "text",
+      "x": 56,
+      "y": 18,
+      "width": 38,
+      "height": 5,
+      "textStyle": { "fontSize": 14, "align": "center", "color": "#ffffff" }
+    }
+  ]
+}

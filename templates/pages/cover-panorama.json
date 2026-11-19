@@ -1,0 +1,7 @@
+{
+  "id": "cover-panorama",
+  "name": "Umschlag: Panorama",
+  "category": "cover-spread",
+  "description": "Ein Foto über Rückseite, Buchrücken und Vorderseite",
+  "slots": [{ "id": "image", "type": "image", "x": 0, "y": 0, "width": 100, "height": 100, "imageFit": "cover" }]
+}

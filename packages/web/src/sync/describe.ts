@@ -11,6 +11,8 @@ const FIELD_LABELS: Record<string, string> = {
   fonts: 'Schriften',
   cover: 'Titelseite',
   backCover: 'Rückseite',
+  coverSpread: 'Umschlag als eine Fläche',
+  ignoredIssues: 'Ignorierte Prüfhinweise',
 };
 
 function pageLabel(project: BookProject | null, pageId: string): string {

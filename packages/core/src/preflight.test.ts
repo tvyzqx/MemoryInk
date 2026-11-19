@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
   effectiveMargins,
   gutterSide,
+  issueKey,
+  partitionIgnored,
   marginViolation,
   preflightProject,
   recommendedGutterMm,
@@ -171,5 +173,63 @@ describe('preflightProject', () => {
     expect(low?.dpi).toBe(188);
     (proj.cover.content[0] as { rotation?: number }).rotation = 90;
     expect(preflightProject({ project: proj, templates, live: true }).find((i) => i.code === 'IMAGE_LOW_DPI')).toBeUndefined();
+  });
+});
+
+describe('ignorierte Hinweise', () => {
+  it('Schlüssel hängt am Ort, nicht am Text (dpi-Wert oder Seitenzahl dürfen sich ändern)', () => {
+    const a = { code: 'IMAGE_LOW_DPI' as const, severity: 'warning' as const, message: 'Seite 2: 120 dpi', page: 2, pageId: 'p2', slotId: 's', imageId: 'i' };
+    const b = { ...a, message: 'Seite 3: 110 dpi', page: 3 };
+    expect(issueKey(a)).toBe(issueKey(b));
+    expect(issueKey({ ...a, slotId: 'other' })).not.toBe(issueKey(a));
+    // issues without a page id (server report of the cover) use the page reference
+    expect(issueKey({ code: 'SLOT_EMPTY', page: 'cover', slotId: 'x' })).toBe('SLOT_EMPTY|cover|x|');
+  });
+
+  it('teilt Hinweise in angezeigte und ignorierte', () => {
+    const issues = preflightProject({
+      project: project([{ id: 'p1', templateId: 'pic', content: [{ slotId: 'caption', type: 'text', text: '' }] }]),
+      templates,
+      live: true,
+    });
+    const empty = issues.find((i) => i.code === 'SLOT_EMPTY')!;
+    const { shown, ignored } = partitionIgnored(issues, [issueKey(empty)]);
+    expect(ignored).toEqual([empty]);
+    expect(shown).toHaveLength(issues.length - 1);
+    expect(partitionIgnored(issues, undefined).shown).toBe(issues);
+  });
+});
+
+describe('Umschlag als eine Fläche', () => {
+  const wide: PageTemplate = {
+    id: 'wide',
+    name: 'Panorama',
+    category: 'cover-spread',
+    // title near the right outer edge of the whole cover (≈ 3 mm from it)
+    slots: [
+      { id: 'img', type: 'image', x: 0, y: 0, width: 100, height: 100 },
+      { id: 'title', type: 'text', x: 60, y: 40, width: 39.4, height: 10 },
+    ],
+  };
+
+  it('prüft Ränder und Auflösung auf dem ganzen Umschlag, nicht auf einer Seite', () => {
+    const p: BookProject = {
+      ...project([]),
+      coverSpread: true,
+      images: [image('a', 3000, 1500)],
+      cover: { id: 'cover', templateId: 'wide', content: [{ slotId: 'img', type: 'image', imageId: 'a' }, { slotId: 'title', type: 'text', text: 'Titel' }] },
+      backCover: { id: 'back', templateId: 'pic', content: [{ slotId: 'img', type: 'image', imageId: 'zzz' }] },
+    };
+    const issues = preflightProject({ project: p, templates: [...templates, wide], settings: { spineWidthMm: 10 }, live: true });
+    const cover = issues.filter((i) => i.page === 'cover');
+    // the title is ~2.4 mm from the outer edge of the 410 mm wide cover
+    expect(cover.map((i) => i.code)).toContain('TEXT_OUTSIDE_SAFE_AREA');
+    // 3000 px over ~416 mm → ~183 dpi: low
+    const dpi = cover.find((i) => i.code === 'IMAGE_LOW_DPI');
+    expect(dpi?.dpi).toBeLessThan(200);
+    expect(dpi?.dpi).toBeGreaterThan(150);
+    // the kept back cover is not checked
+    expect(issues.some((i) => i.pageId === 'back')).toBe(false);
+    expect(cover.every((i) => i.message.startsWith('Umschlag'))).toBe(true);
   });
 });

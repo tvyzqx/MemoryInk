@@ -38,6 +38,9 @@ import {
   placedImageIds,
   selectionOrder,
   selectionToPageIndex,
+  COVER_PAGE_INDEX,
+  DEFAULT_COVER_SPREAD_TEMPLATE,
+  isCoverSpreadTemplate,
 } from '@memoryink/core';
 import {
   saveProject as saveProjectLocal,
@@ -101,11 +104,46 @@ function pushHistoryCoalesced(project: BookProject, key: string) {
   lastCoalescedEdit = { key, at: now };
 }
 
+/** A history snapshot with the current export settings and ignored issues (no undo steps) */
+function keepUnversioned(snapshot: BookProject, current: BookProject): BookProject {
+  const { ignoredIssues: _old, ...rest } = snapshot;
+  return {
+    ...rest,
+    exportSettings: current.exportSettings,
+    ...(current.ignoredIssues && { ignoredIssues: current.ignoredIssues }),
+  };
+}
+
+/** Forget the undo history (another project is opened or the project is closed) */
+function clearHistory() {
+  history.past = [];
+  history.future = [];
+  lastCoalescedEdit = null;
+}
+
 // ============================================
 // Auto-Save (debounced)
 // ============================================
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Save a pending auto-save right away (before the project is closed) */
+async function flushSave(project: BookProject): Promise<void> {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  await saveProjectLocal(project).catch((err) => console.warn('Save failed:', err));
+}
+
+/** Delete stored image files of a project whose photo is no longer in it */
+async function pruneImageBlobs(project: BookProject): Promise<void> {
+  const keep = new Set(project.images.map((img) => img.id));
+  const blobs = await getProjectImageBlobs(project.id);
+  for (const blob of blobs) {
+    if (keep.has(blob.id)) continue;
+    revokeObjectUrl(blob.id);
+    await deleteImageBlob(blob.id);
+  }
+}
 
 function debouncedSave(project: BookProject) {
   if (saveTimer) clearTimeout(saveTimer);
@@ -209,6 +247,11 @@ export interface AppState {
   savedProjects: ProjectSummary[];
   loadSavedProjects: () => Promise<void>;
   openProject: (id: string) => Promise<void>;
+  /**
+   * Leave the open project for the start screen (title click): saves it at once, drops image
+   * files no longer in it and clears the undo history. It stays under „Zuletzt bearbeitet“.
+   */
+  closeProject: () => Promise<void>;
   deleteProject: (id: string) => Promise<void>;
 
   // Images
@@ -216,7 +259,11 @@ export interface AppState {
   addImagesWithFiles: (files: File[]) => Promise<void>;
   /** Progress of a running file import (null when idle) */
   importProgress: { done: number; total: number } | null;
-  removeImage: (imageId: string) => void;
+  /**
+   * Take imported photos out of the project, also from the pages they are placed on (undoable;
+   * the files are deleted when the project is closed or opened).
+   */
+  removeImages: (imageIds: string[]) => void;
   /** Take images out of the tray „Zum Einsetzen“ (all without ids); they stay in the project */
   clearPendingImages: (imageIds?: string[]) => void;
 
@@ -253,6 +300,11 @@ export interface AppState {
   applyChapters: (mode: ChapterMode | null) => number;
   /** Create the back cover page if it does not exist yet */
   ensureBackCover: () => void;
+  /**
+   * Cover as one surface (back | spine | front) or as separate front and back cover. The cover
+   * gets a surface layout (or the book template's cover layout back); undoable.
+   */
+  setCoverSpread: (on: boolean) => void;
   /** Remove the designed back cover (it then only gets the cover colour); undoable */
   removeBackCover: () => void;
   addPage: (position: number, templateId: string) => void;
@@ -327,6 +379,10 @@ export interface AppState {
   // Export
   exportSettings: ExportSettings;
   setExportSettings: (settings: Partial<ExportSettings>) => void;
+  /** Hide preflight issues (`issueKey`) in the export step; stored with the project, no undo step */
+  ignoreIssues: (keys: string[]) => void;
+  /** Show all ignored issues again */
+  restoreIgnoredIssues: () => void;
 }
 
 /** Tap to place: a photo of the list or the image of a slot (to move or swap it) */
@@ -456,10 +512,10 @@ function distribution(project: BookProject, state: Pick<AppState, 'customTemplat
     const book = state.bookTemplates.find((b) => b.id === project.bookTemplateId);
     const fromBook = (book?.pageSequence ?? []).filter((item) => item.repeat === 'auto').map((item) => templatesById.get(item.templateId));
     const own = (project.templates ?? []).map((t) => templatesById.get(t.id));
-    const list = [...new Set([...fromBook, ...own].filter(hasImages))];
+    const list = [...new Set([...fromBook, ...own].filter((t): t is PageTemplate => hasImages(t) && !isCoverSpreadTemplate(t)))];
     if (list.length > 0) return list;
-    const used = [...new Set(project.pages.map((p) => templatesById.get(p.templateId)).filter(hasImages))];
-    return used.length > 0 ? used : templates.filter((t) => t.category !== 'special' && hasImages(t));
+    const used = [...new Set(project.pages.map((p) => templatesById.get(p.templateId)).filter((t): t is PageTemplate => hasImages(t) && !isCoverSpreadTemplate(t)))];
+    return used.length > 0 ? used : templates.filter((t) => t.category !== 'special' && !isCoverSpreadTemplate(t) && hasImages(t));
   };
 
   return { templates, templatesById, imagesById, placed, size, candidatesFor, autoTemplates };
@@ -611,7 +667,15 @@ export const useAppStore = create<AppState>()(
         images: [],
         fonts: bookTemplate.fonts ?? [],
       };
-      set({ project, exportSettings: NEW_PROJECT_EXPORT_SETTINGS, ...(options?.stayOnStep ? {} : { step: 'template' as const }) });
+      clearHistory();
+      set({
+        project,
+        exportSettings: NEW_PROJECT_EXPORT_SETTINGS,
+        selectedPageIndex: 0,
+        activeSlotId: null,
+        extraSlotIds: [],
+        ...(options?.stayOnStep ? {} : { step: 'template' as const }),
+      });
     },
 
     // Local project management
@@ -644,7 +708,30 @@ export const useAppStore = create<AppState>()(
         return img;
       });
 
-      set({ project, step: 'edit', exportSettings: { ...NEW_PROJECT_EXPORT_SETTINGS, ...project.exportSettings } });
+      clearHistory();
+      set({
+        project,
+        step: 'edit',
+        selectedPageIndex: 0,
+        activeSlotId: null,
+        extraSlotIds: [],
+        placing: null,
+        exportSettings: { ...NEW_PROJECT_EXPORT_SETTINGS, ...project.exportSettings },
+      });
+      // files of photos removed before the last save
+      void pruneImageBlobs(project).catch(() => {});
+    },
+
+    closeProject: async () => {
+      const project = get().project;
+      if (project) {
+        await flushSave(project);
+        await pruneImageBlobs(project).catch(() => {});
+        for (const img of project.images) revokeObjectUrl(img.id);
+      }
+      clearHistory();
+      set({ project: null, step: 'import', selectedPageIndex: 0, activeSlotId: null, extraSlotIds: [], placing: null });
+      await get().loadSavedProjects();
     },
 
     deleteProject: async (id: string) => {
@@ -763,23 +850,28 @@ export const useAppStore = create<AppState>()(
         return { project: { ...project, updatedAt: new Date() } };
       }),
 
-    removeImage: (imageId) => {
-      // Delete from IndexedDB
-      deleteImageBlob(imageId).catch(() => {});
-      revokeObjectUrl(imageId);
-
+    removeImages: (imageIds) =>
       set((state) => {
-        if (!state.project) return state;
-        pushHistory(state.project);
-        return {
-          project: {
-            ...state.project,
-            images: state.project.images.filter((img) => img.id !== imageId),
-            updatedAt: new Date(),
-          },
+        const current = state.project;
+        if (!current) return state;
+        const ids = new Set(imageIds);
+        if (!current.images.some((img) => ids.has(img.id))) return state;
+        pushHistory(current);
+        // empty the slots that show one of the photos (the file stays until close/open: undo)
+        const strip = (page: Page): Page =>
+          page.content.some((c) => c.type === 'image' && ids.has(c.imageId))
+            ? { ...page, content: page.content.filter((c) => !(c.type === 'image' && ids.has(c.imageId))) }
+            : page;
+        const project: BookProject = {
+          ...current,
+          cover: strip(current.cover),
+          ...(current.backCover && { backCover: strip(current.backCover) }),
+          pages: current.pages.map(strip),
+          images: current.images.filter((img) => !ids.has(img.id)),
         };
-      });
-    },
+        const placing = state.placing?.kind === 'image' && ids.has(state.placing.imageId) ? null : state.placing;
+        return { project: { ...withImageState(current, project, state), updatedAt: new Date() }, placing };
+      }),
 
     // Sorting
     sortConfig: { criterion: 'date', direction: 'asc' },
@@ -952,6 +1044,32 @@ export const useAppStore = create<AppState>()(
             backCover: { id: generateId(), templateId: DEFAULT_BACK_COVER_TEMPLATE, content: [] },
             updatedAt: new Date(),
           },
+        };
+      }),
+
+    setCoverSpread: (on) =>
+      set((state) => {
+        const current = state.project;
+        if (!current || (current.coverSpread === true) === on) return state;
+        pushHistory(current);
+        const d = distribution(current, state);
+        const book = state.bookTemplates.find((b) => b.id === current.bookTemplateId);
+        const templateId = on ? DEFAULT_COVER_SPREAD_TEMPLATE : (book?.coverTemplateId ?? 'title-page');
+        const cover = current.cover;
+        const to = d.templatesById.get(templateId);
+        // photos and texts move into the new layout like on a layout change
+        const content = to
+          ? relayoutPage(cover, d.templatesById.get(cover.templateId), to, d.candidatesFor(COVER_PAGE_INDEX), d.imagesById, d.size).content
+          : cover.content;
+        const { coverSpread: _old, ...rest } = current;
+        const next: BookProject = { ...rest, ...(on && { coverSpread: true }), cover: { ...cover, templateId, content } };
+        const project = withTemplates(next, state);
+        return {
+          project: { ...withImageState(current, project, state), updatedAt: new Date() },
+          // the back cover is part of the surface
+          selectedPageIndex: on && state.selectedPageIndex < 0 ? 0 : state.selectedPageIndex,
+          activeSlotId: null,
+          extraSlotIds: [],
         };
       }),
 
@@ -1246,8 +1364,8 @@ export const useAppStore = create<AppState>()(
         if (history.past.length === 0 || !state.project) return state;
         history.future.push(structuredClone(state.project));
         const previous = history.past.pop()!;
-        // export settings are not part of the undo history
-        return { project: { ...previous, exportSettings: state.project.exportSettings } };
+        // export settings and ignored issues are not part of the undo history
+        return { project: keepUnversioned(previous, state.project) };
       }),
 
     redo: () =>
@@ -1255,7 +1373,7 @@ export const useAppStore = create<AppState>()(
         if (history.future.length === 0 || !state.project) return state;
         history.past.push(structuredClone(state.project));
         const next = history.future.pop()!;
-        return { project: { ...next, exportSettings: state.project.exportSettings } };
+        return { project: keepUnversioned(next, state.project) };
       }),
 
     canUndo: () => history.past.length > 0,
@@ -1271,6 +1389,20 @@ export const useAppStore = create<AppState>()(
           exportSettings,
           project: state.project ? { ...state.project, exportSettings, updatedAt: new Date() } : state.project,
         };
+      }),
+
+    ignoreIssues: (keys) =>
+      set((state) => {
+        if (!state.project || keys.length === 0) return state;
+        const ignoredIssues = [...new Set([...(state.project.ignoredIssues ?? []), ...keys])];
+        return { project: { ...state.project, ignoredIssues, updatedAt: new Date() } };
+      }),
+
+    restoreIgnoredIssues: () =>
+      set((state) => {
+        if (!state.project?.ignoredIssues) return state;
+        const { ignoredIssues: _ignored, ...project } = state.project;
+        return { project: { ...project, updatedAt: new Date() } };
       }),
   })),
 );

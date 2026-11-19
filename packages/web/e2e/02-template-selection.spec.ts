@@ -38,7 +38,8 @@ test.describe('Template auswählen', () => {
   test('"Zurück" navigiert zurück zum Import', async ({ page }) => {
     await goToTemplateStep(page, tmpDir);
     await page.getByRole('button', { name: /Zurück/i }).click();
-    await expect(page.getByText('Neues Fotobuch erstellen')).toBeVisible({ timeout: 3000 });
+    // the import step of the open book (a new one starts from the title)
+    await expect(page.getByRole('heading', { name: /^Bilder für „/ })).toBeVisible({ timeout: 3000 });
   });
 
   test('"Layout generieren" öffnet den Editor', async ({ page }) => {

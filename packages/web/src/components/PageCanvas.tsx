@@ -58,9 +58,13 @@ export function PageCanvas({ selection, selected, inSpread = false, side, fill =
   const isCover = pageIndex === COVER_PAGE_INDEX || pageIndex === BACK_COVER_PAGE_INDEX;
   const coverGeo = isCover ? coverGeometryFor(project, exportSettings) : null;
   const coverSpec = isCover ? coverSpecFor(exportSettings, presetFor(exportSettings)) : null;
-  const pageMm = coverGeo
-    ? { width: coverGeo.frontPanel.width, height: coverGeo.frontPanel.height }
-    : sizeToMm(project.size);
+  // cover as one surface: back panel | spine | front panel on one canvas
+  const surface = pageIndex === COVER_PAGE_INDEX && project.coverSpread === true && coverGeo ? coverGeo : null;
+  const pageMm = surface
+    ? { width: surface.trimWidth, height: surface.trimHeight }
+    : coverGeo
+      ? { width: coverGeo.frontPanel.width, height: coverGeo.frontPanel.height }
+      : sizeToMm(project.size);
   const bleedMm = coverGeo ? coverGeo.wrap : project.bleed;
   const coverGuides = coverGeo && coverSpec ? coverGuideInfo(coverGeo, coverSpec, exportSettings.coverWrapMm, margins.edge) : null;
   // content pages: page 1 is a right-hand page, bound on the left
@@ -104,7 +108,7 @@ export function PageCanvas({ selection, selected, inSpread = false, side, fill =
 
   return (
     <div
-      className={`page-preview${inSpread ? ' page-preview-in-spread' : ''}${inSpread && selected ? ' page-preview-selected' : ''}`}
+      className={`page-preview${inSpread ? ' page-preview-in-spread' : ''}${inSpread && selected ? ' page-preview-selected' : ''}${surface ? ' page-preview-cover-surface' : ''}`}
       data-testid={selected ? 'page-preview' : 'page-preview-facing'}
       data-selection={selection}
       style={{
@@ -124,6 +128,18 @@ export function PageCanvas({ selection, selected, inSpread = false, side, fill =
         setActiveSlotId(null);
       }}
     >
+      {surface && !showGuides && (
+        // where the spine runs (always shown: the photo continues over it)
+        <div
+          className="cover-surface-spine"
+          data-testid="cover-surface-spine"
+          aria-hidden="true"
+          style={{
+            left: `${((surface.spine.x - surface.trimBox.x) / surface.trimWidth) * 100}%`,
+            width: `${(surface.spine.width / surface.trimWidth) * 100}%`,
+          }}
+        />
+      )}
       {template.slots.map((slot) => {
         const image = slot.type === 'image' ? getSlotImage(slot.id) : null;
         const content = page.content.find((c) => c.slotId === slot.id);
@@ -175,6 +191,9 @@ export function PageCanvas({ selection, selected, inSpread = false, side, fill =
           gutter={inner ? { side: inner, mm: margins.gutter } : undefined}
           outerLabel={coverGuides?.outerLabel}
           spineSafeMm={coverGuides?.spineSafeMm}
+          surfaceSpine={
+            surface ? { x: surface.spine.x - surface.trimBox.x, width: surface.spine.width } : undefined
+          }
         />
       )}
     </div>

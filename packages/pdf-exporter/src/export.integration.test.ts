@@ -6,7 +6,7 @@ import sharp from 'sharp';
 import puppeteer from 'puppeteer';
 import type { BookProject, PageTemplate, ProjectImage } from '@memoryink/core';
 import { GS_BINARY } from './ghostscript.js';
-import { exportToPdf, closeBrowser, readPageBoxes, readInfo, readFontNames, readFonts, ghostscriptVersion, PreflightError, supportsPdfXLevels } from './index.js';
+import { exportToPdf, ExportAbortedError, closeBrowser, readPageBoxes, readInfo, readFontNames, readFonts, ghostscriptVersion, PreflightError, supportsPdfXLevels } from './index.js';
 
 // ============================================
 // Real end-to-end export: Chromium + sharp (+ Ghostscript for CMYK)
@@ -98,7 +98,7 @@ describe.skipIf(!chromeAvailable)('exportToPdf (integration)', () => {
 
   it('writes cover, content and report with correct boxes', async () => {
     const out = path.join(dir, 'rgb');
-    const r = await exportToPdf(project, templates, out, { spineWidthMm: 10 });
+    const r = await exportToPdf(project, templates, out, { spineWidthMm: 10, includeCropMarks: true });
 
     expect(path.basename(r.contentPath!)).toBe('Test- Buch-1-content.pdf');
     expect(r.pageCount).toBe(4);
@@ -147,6 +147,67 @@ describe.skipIf(!chromeAvailable)('exportToPdf (integration)', () => {
     expect(codes).toContain('TEMPLATE_MISSING');
     expect(report.ok).toBe(false);
   }, 120_000);
+
+  it('Standard: PDF-Seite = Endformat + eingestellter Beschnitt, ohne Rand für Schnittmarken', async () => {
+    const out = path.join(dir, 'exact-bleed');
+    const r = await exportToPdf({ ...project, bleed: 3 }, templates, out, { target: 'content' });
+    const boxes = await readPageBoxes(await fs.readFile(r.contentPath!));
+    for (const b of boxes) {
+      // 200 mm trim + 2 × 3 mm bleed — nothing more
+      expect(b.media.width).toBeCloseTo(206, 1);
+      expect(b.media.height).toBeCloseTo(206, 1);
+      expect(b.bleed!.width).toBeCloseTo(206, 1);
+      expect(b.trim!.x - b.media.x).toBeCloseTo(3, 1);
+    }
+    const r5 = await exportToPdf({ ...project, bleed: 5 }, templates, path.join(dir, 'exact-bleed-5'), { target: 'content' });
+    const [b5] = await readPageBoxes(await fs.readFile(r5.contentPath!));
+    expect(b5!.media.width).toBeCloseTo(210, 0);
+  }, 120_000);
+
+  it('Umschlag als eine Fläche: ein Foto über Rückseite, Rücken und Vorderseite', async () => {
+    const surfaceTemplates = new Map(templates);
+    surfaceTemplates.set('surface', {
+      id: 'surface',
+      name: 'Panorama',
+      category: 'cover-spread',
+      slots: [{ id: 'image', type: 'image', x: 0, y: 0, width: 100, height: 100 }],
+    });
+    const surface: BookProject = {
+      ...project,
+      coverSpread: true,
+      cover: { id: 'cover', templateId: 'surface', content: [{ slotId: 'image', type: 'image', imageId: 'red' }] },
+      // kept in the project, but not part of the surface
+      backCover: { id: 'back', templateId: 'full', content: [{ slotId: 'main', type: 'image', imageId: 'small' }] },
+    };
+    const r = await exportToPdf(surface, surfaceTemplates, path.join(dir, 'surface'), { target: 'cover', spineWidthMm: 10 });
+    const [box] = await readPageBoxes(await fs.readFile(r.coverPath!));
+    expect(box!.trim!.width).toBeCloseTo(410, 1);
+    expect(box!.media.width).toBeCloseTo(416, 1);
+    if (gsAvailable) {
+      const { execFileSync } = await import('node:child_process');
+      const png = path.join(dir, 'surface.png');
+      execFileSync(GS_BINARY, ['-q', '-dNOPAUSE', '-dBATCH', '-sDEVICE=png16m', '-r10', `-sOutputFile=${png}`, r.coverPath!]);
+      const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+      const red = (fx: number, fy: number) => {
+        const i = (Math.floor(fy * info.height) * info.width + Math.floor(fx * info.width)) * info.channels;
+        return data[i]! > 150 && data[i + 2]! < 120;
+      };
+      // back panel (no blue back cover photo), spine and front panel: all the one red photo
+      expect(red(0.25, 0.5)).toBe(true);
+      expect(red(0.5, 0.5)).toBe(true);
+      expect(red(0.75, 0.5)).toBe(true);
+      // the photo bleeds on the outer edges, too
+      expect(red(0.002, 0.5)).toBe(true);
+    }
+  }, 120_000);
+
+  it('Abbrechen: ein abgebrochenes Signal stoppt den Export ohne PDF', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const out = path.join(dir, 'aborted');
+    await expect(exportToPdf(project, templates, out, {}, { signal: controller.signal })).rejects.toBeInstanceOf(ExportAbortedError);
+    await expect(fs.readdir(out)).rejects.toThrow();
+  });
 
   it('Standard-Vorgabe A4 Hardcover: Umschlag 470 × 332 mm mit 15 mm Einschlag, Rücken nach Seitenzahl', async () => {
     const a4: BookProject = {

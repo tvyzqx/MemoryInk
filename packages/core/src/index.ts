@@ -291,8 +291,15 @@ export interface BookProject {
   bleed: number;
   /** Cover page (front panel of the cover spread) */
   cover: Page;
-  /** Optional back panel of the cover spread */
+  /** Optional back panel of the cover spread (not used while `coverSpread` is set) */
   backCover?: Page;
+  /**
+   * The cover is designed as one surface: `cover` spans back panel, spine and front panel
+   * (slot percentages refer to the whole cover); `backCover` is kept but not shown or exported.
+   */
+  coverSpread?: boolean;
+  /** Preflight issues the user chose to ignore (`issueKey`); hidden in the export step */
+  ignoredIssues?: string[];
   /** Content pages */
   pages: Page[];
   /** Project images */
@@ -354,7 +361,10 @@ export interface ExportSettings {
   colorProfile: ColorProfile;
   /** Include bleed marks */
   includeBleedMarks: boolean;
-  /** Include crop marks */
+  /**
+   * Include crop marks — they need a 10 mm margin around the bleed, so the PDF is larger than
+   * trim + bleed. Off by default: photo book services expect exactly trim + bleed.
+   */
   includeCropMarks: boolean;
   /** Quality (0-100 for JPEG compression) */
   quality: number;
@@ -414,7 +424,8 @@ export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   dpi: 300,
   colorProfile: 'sRGB',
   includeBleedMarks: true,
-  includeCropMarks: true,
+  // the file is exactly trim + bleed (data sheets of the print services)
+  includeCropMarks: false,
   quality: 95,
   pdfXConformance: 'none',
   paperStock: '115gsm',
@@ -771,6 +782,8 @@ export function exportSettingsForPreset(p: PrintServicePreset): Partial<ExportSe
     pdfXConformance: p.pdfXConformance,
     outputConditionIdentifier: p.outputConditionIdentifier,
     format: p.pdfXConformance.startsWith('PDF/X-1a') ? 'pdf-x1a' : p.pdfXConformance === 'none' ? 'pdf' : 'pdf-x4',
+    // data format = trim + bleed, no room for crop marks
+    includeCropMarks: false,
     // the service's margins, or the defaults / calculation
     safeMarginMm: p.safeMarginMm,
     gutterMarginMm: p.gutterMarginMm,

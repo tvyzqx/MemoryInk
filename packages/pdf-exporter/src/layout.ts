@@ -307,7 +307,8 @@ export const MIN_SPINE_FOR_TEXT_MM = 6;
 
 /**
  * Layout the cover as a single spread: back | spine | front.
- * The cover page template is placed on the front panel.
+ * The cover page template is placed on the front panel — or, with `project.coverSpread`, on
+ * the whole cover (one surface, the back cover page is not used).
  */
 export async function layoutCover(
   ctx: LayoutContext,
@@ -333,8 +334,14 @@ export async function layoutCover(
   const elements: RenderElement[] = [];
   const background = pageBackground(cover, template);
 
+  const spread = ctx.project.coverSpread === true;
   if (!template) {
     missingTemplate(ctx, cover.templateId, 'cover');
+  } else if (spread) {
+    // one surface over back panel, spine and front panel, bleeding on all outer edges
+    elements.push(
+      ...(await layoutSlots(cover, template, geometry.trimBox, geometry.wrap, { left: true, top: true, right: true, bottom: true }, ctx, 'cover')),
+    );
   } else {
     elements.push(
       ...(await layoutSlots(
@@ -351,7 +358,7 @@ export async function layoutCover(
   }
 
   // Back cover on the left panel — its spine side must not bleed onto the spine
-  const back = ctx.project.backCover;
+  const back = spread ? undefined : ctx.project.backCover;
   if (back) {
     const backTemplate = ctx.templates.get(back.templateId);
     if (!backTemplate) {

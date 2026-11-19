@@ -8,11 +8,12 @@ import { SavedProjects } from './SavedProjects';
 import { DropboxImport } from './DropboxImport';
 import { ICloudImport } from './ICloudImport';
 import { DEFAULT_PROJECT_NAME } from '@memoryink/core';
+import { VirtualImageGrid } from './VirtualImageGrid';
 
 type ImportTab = 'files' | 'immich' | 'google' | 'dropbox' | 'icloud';
 
 export function ImportStep() {
-  const { project, addImagesWithFiles, setStep, bookTemplates, createProject } = useAppStore();
+  const { project, addImagesWithFiles, setStep, bookTemplates, createProject, removeImages } = useAppStore();
   const [projectName, setProjectName] = useState(DEFAULT_PROJECT_NAME);
   const [activeTab, setActiveTab] = useState<ImportTab>('files');
   const goToTemplates = useCallback(() => setStep('template'), [setStep]);
@@ -43,9 +44,11 @@ export function ImportStep() {
 
   return (
     <div className="step-page step-page-centered">
+      {!project && <ContinueCard />}
       <div className="card" style={{ maxWidth: '600px', width: '100%' }}>
-        <h2 style={{ marginBottom: 'var(--spacing-md)' }}>Neues Fotobuch erstellen</h2>
+        <h2 style={{ marginBottom: 'var(--spacing-md)' }}>{project ? `Bilder für „${project.name}“` : 'Neues Fotobuch erstellen'}</h2>
 
+        {!project && (
         <div style={{ marginBottom: 'var(--spacing-lg)' }}>
           <label
             style={{
@@ -69,6 +72,7 @@ export function ImportStep() {
             }}
           />
         </div>
+        )}
 
         {/* Import tabs */}
         <div className="import-tabs">
@@ -170,29 +174,16 @@ export function ImportStep() {
               </button>
             </div>
 
-            <div className="image-grid">
-              {project.images.slice(0, 9).map((img) => (
-                <div
-                  key={img.id}
-                  className="image-thumbnail"
-                  style={{
-                    background: `url(${img.metadata.path}) center/cover`,
-                  }}
-                />
-              ))}
-            </div>
-
-            {project.images.length > 9 && (
-              <div
-                style={{
-                  textAlign: 'center',
-                  padding: 'var(--spacing-sm)',
-                  color: 'var(--color-text-muted)',
-                }}
-              >
-                +{project.images.length - 9} weitere Bilder
-              </div>
-            )}
+            <VirtualImageGrid
+              images={project.images}
+              maxVisible={30}
+              onRemove={(id) => {
+                const img = project.images.find((i) => i.id === id);
+                // placed photos also leave their pages
+                if (img?.used && !window.confirm('Das Foto ist im Buch platziert. Aus dem Projekt und von den Seiten entfernen?')) return;
+                removeImages([id]);
+              }}
+            />
           </div>
         )}
       </div>
@@ -202,3 +193,25 @@ export function ImportStep() {
   );
 }
 
+
+/** Start screen: continue the book edited last (after a click on the title) */
+function ContinueCard() {
+  const savedProjects = useAppStore((s) => s.savedProjects);
+  const openProject = useAppStore((s) => s.openProject);
+  const last = [...savedProjects].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
+  if (!last) return null;
+  return (
+    <div className="card" style={{ maxWidth: '600px', width: '100%' }} data-testid="continue-project">
+      <h2 style={{ marginBottom: 'var(--spacing-sm)' }}>Weiterbearbeiten</h2>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)' }}>
+        <span style={{ flex: 1, minWidth: 0, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{last.name}</span>
+        <button className="btn btn-primary" data-testid="continue-project-open" onClick={() => void openProject(last.id)}>
+          Fortsetzen
+        </button>
+      </div>
+      <p style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', margin: 'var(--spacing-xs) 0 0' }}>
+        Oder unten ein neues Fotobuch beginnen.
+      </p>
+    </div>
+  );
+}

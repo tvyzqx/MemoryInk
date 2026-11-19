@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../store';
 import { PageMiniature } from './PageMiniature';
+import { coverGeometryFor } from '@memoryink/core';
 
 /** Pages of the book: desktop sidebar (column) or the page strip of the phone editor */
 export function Sidebar() {
@@ -17,7 +18,7 @@ export function Sidebar() {
 
 /** Miniatures of cover, back cover and pages; reorder by drag & drop */
 export function PageList({ strip = false }: { strip?: boolean }) {
-  const { project, pageTemplates, selectedPageIndex, setSelectedPageIndex, movePage, ensureBackCover } = useAppStore();
+  const { project, pageTemplates, selectedPageIndex, setSelectedPageIndex, movePage, ensureBackCover, exportSettings } = useAppStore();
 
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<number | null>(null);
@@ -36,9 +37,11 @@ export function PageList({ strip = false }: { strip?: boolean }) {
   if (!project) return null;
 
   // Selection values: 0 = cover, -1 = back cover, 1..n = content pages
+  // a cover designed as one surface includes the back cover
+  const surface = project.coverSpread ? coverGeometryFor(project, exportSettings) : null;
   const entries: { selection: number; page: (typeof project.pages)[number] | undefined }[] = [
     { selection: 0, page: project.cover },
-    { selection: -1, page: project.backCover },
+    ...(surface ? [] : [{ selection: -1, page: project.backCover }]),
     ...project.pages.map((page, i) => ({ selection: i + 1, page })),
   ];
 
@@ -114,7 +117,11 @@ export function PageList({ strip = false }: { strip?: boolean }) {
             key={page.id}
             className={`page-thumbnail${isSelected ? ' selected' : ''}${isDropTarget ? ' drop-target' : ''}`}
             data-page={index === 0 ? 'cover' : index < 0 ? 'back' : String(index)}
-            onClick={() => setSelectedPageIndex(index)}
+            onClick={() => {
+              setSelectedPageIndex(index);
+              // export step: a click on a page opens it in the editor
+              if (useAppStore.getState().step === 'export') useAppStore.getState().setStep('edit');
+            }}
             draggable={!isCoverPart}
             onDragStart={!isCoverPart ? handleDragStart(index) : undefined}
             onDragOver={handleDragOver(index)}
@@ -127,7 +134,12 @@ export function PageList({ strip = false }: { strip?: boolean }) {
               cursor: isCoverPart ? 'pointer' : 'grab',
             }}
           >
-            <PageMiniature page={page} template={template} project={project} />
+            <PageMiniature
+              page={page}
+              template={template}
+              project={project}
+              sizeMm={index === 0 && surface ? { width: surface.trimWidth, height: surface.trimHeight } : undefined}
+            />
             {chapterStart && (
               <div className="page-chapter-badge" data-testid="chapter-start" title={chapterTitle ? `Kapitel: ${chapterTitle}` : 'Kapitelanfang'}>
                 Kapitel
@@ -145,7 +157,7 @@ export function PageList({ strip = false }: { strip?: boolean }) {
                 borderRadius: '0.125rem',
               }}
             >
-              {index === 0 ? 'Cover' : index < 0 ? 'Rückseite' : index}
+              {index === 0 ? (surface ? 'Umschlag' : 'Cover') : index < 0 ? 'Rückseite' : index}
             </div>
             <div
               style={{

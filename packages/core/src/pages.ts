@@ -22,6 +22,23 @@ export const COVER_PAGE_INDEX = -1;
 /** Page index used by mutations for the back cover */
 export const BACK_COVER_PAGE_INDEX = -2;
 
+/** Category of the layouts for a cover designed as one surface (back | spine | front) */
+export const COVER_SPREAD_CATEGORY = 'cover-spread';
+
+/** Layout the cover gets when it becomes one surface */
+export const DEFAULT_COVER_SPREAD_TEMPLATE = 'cover-panorama-title';
+
+/** Layouts for the cover as one surface — only offered there, never for pages */
+export function isCoverSpreadTemplate(template: Pick<PageTemplate, 'category'> | undefined): boolean {
+  return template?.category === COVER_SPREAD_CATEGORY;
+}
+
+/** Layouts to offer for a page: cover surface layouts only for the cover in that mode */
+export function layoutsFor<T extends Pick<PageTemplate, 'category'>>(templates: T[], project: Pick<BookProject, 'coverSpread'>, pageIndex: number): T[] {
+  const surface = pageIndex === COVER_PAGE_INDEX && project.coverSpread === true;
+  return templates.filter((t) => isCoverSpreadTemplate(t) === surface);
+}
+
 /** Template used when the back cover is created */
 export const DEFAULT_BACK_COVER_TEMPLATE = 'back-cover';
 
@@ -53,7 +70,8 @@ export function setPageAt(project: BookProject, pageIndex: number, page: Page): 
 
 /** Order in which the editor lists / navigates pages: cover, back cover, content */
 export function selectionOrder(project: BookProject): number[] {
-  return [0, -1, ...project.pages.map((_, i) => i + 1)];
+  // a cover designed as one surface has no separate back cover
+  return [0, ...(project.coverSpread ? [] : [-1]), ...project.pages.map((_, i) => i + 1)];
 }
 
 export function selectionLabel(selection: number, contentPageCount: number, short = false): string {
@@ -63,8 +81,9 @@ export function selectionLabel(selection: number, contentPageCount: number, shor
 }
 
 /** All pages that can hold images (for "used" bookkeeping) */
-export function allPages(project: Pick<BookProject, 'cover' | 'backCover' | 'pages'>): Page[] {
-  return [project.cover, ...(project.backCover ? [project.backCover] : []), ...project.pages];
+export function allPages(project: Pick<BookProject, 'cover' | 'backCover' | 'pages' | 'coverSpread'>): Page[] {
+  // the back cover is not part of a cover designed as one surface
+  return [project.cover, ...(project.backCover && !project.coverSpread ? [project.backCover] : []), ...project.pages];
 }
 
 // ============================================

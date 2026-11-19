@@ -5,6 +5,10 @@ import {
   coverSpecFor,
   exportSettingsForPreset,
   effectiveMargins,
+  CROP_MARK_SLUG_MM,
+  issueKey,
+  sizeToMm,
+  partitionIgnored,
   preflightProject,
   PAPER_STOCKS,
   PRINT_SERVICE_PRESETS,
@@ -19,6 +23,7 @@ import {
   fetchExportCapabilities,
   getDownloadUrl,
   type ExportCapabilities,
+  ExportCancelledError,
   ExportError,
   type ExportProgress,
   type ExportResult,
@@ -26,6 +31,7 @@ import {
 import { AuthRequiredError, getSession, logout, type AuthMode, type SessionInfo } from '../api/client';
 import { LoginDialog } from './LoginDialog';
 import { useSyncStore, syncNow, ensureOriginals } from '../sync/runtime';
+import { estimateExportMs, formatDuration, recordExportDuration, type ExportKind } from '../utils/export-timing';
 
 const selectStyle = {
   width: '100%',
@@ -130,7 +136,15 @@ export function ExportStep() {
   const setProjectBleed = useAppStore((s) => s.setProjectBleed);
   const setSelectedPageIndex = useAppStore((s) => s.setSelectedPageIndex);
   const setActiveSlotId = useAppStore((s) => s.setActiveSlotId);
+  const ignoreIssues = useAppStore((s) => s.ignoreIssues);
+  const restoreIgnoredIssues = useAppStore((s) => s.restoreIgnoredIssues);
+  const [showIgnored, setShowIgnored] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  /** Running export: start time, expected duration, kind, cancel */
+  const [running, setRunning] = useState<{ startedAt: number; estimateMs: number | null; kind: ExportKind } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [cancelled, setCancelled] = useState(false);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [result, setResult] = useState<ExportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -175,14 +189,35 @@ export function ExportStep() {
     [project, pageTemplates, exportSettings],
   );
 
+  // elapsed time while exporting
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [running]);
+
+  // cancel a running export when the step is left
+  useEffect(() => () => abortRef.current?.abort(), []);
+
   if (!project || !cover) return null;
 
+  const live = partitionIgnored(liveIssues, project.ignoredIssues);
+  const ignoreGroup = (issues: PreflightIssue[]) => ignoreIssues(issues.map(issueKey));
+  const pdfPagesForEstimate = (proof: boolean) => (proof ? Math.ceil(project.pages.length / 2) + 1 : project.pages.length + 1);
+
   const margins = effectiveMargins(project, exportSettings);
+  // size of one content page in the PDF: trim (spreads: two pages) + bleed (+ crop mark margin)
+  const trimMm = sizeToMm(project.size);
+  const around = 2 * (project.bleed + (exportSettings.includeCropMarks ? CROP_MARK_SLUG_MM : 0));
+  const contentFile = {
+    width: (exportSettings.pageLayout === 'spreads' ? 2 : 1) * trimMm.width + around,
+    height: trimMm.height + around,
+  };
 
   /** Open the page (and slot) an issue refers to in the editor */
   const gotoIssue = (issue: PreflightIssue) => {
     let selection: number | null = null;
-    if (issue.pageId === project.cover.id) selection = 0;
+    if (issue.pageId === project.cover.id || (project.coverSpread && issue.page === 'cover')) selection = 0;
     else if (issue.pageId && issue.pageId === project.backCover?.id) selection = -1;
     else if (issue.pageId) {
       const i = project.pages.findIndex((p) => p.id === issue.pageId);
@@ -214,28 +249,45 @@ export function ExportStep() {
    * the current state. Otherwise (offline, uploads pending) the browser sends the originals,
    * downloading those that are only previews on this device.
    */
-  const exportAnyProject = async (proof: boolean): Promise<ExportResult> => {
+  const exportAnyProject = async (proof: boolean, signal: AbortSignal): Promise<ExportResult> => {
     // the proof flag is a one-off request option, not stored with the project
     const settings = proof ? { ...exportSettings, proof: true } : exportSettings;
     if (useSyncStore.getState().syncedIds.includes(project.id)) {
       setProgress({ phase: 'sync' });
       const info = await syncNow(project.id);
-      if (info.phase === 'idle') return exportProjectOnServer(project, settings, pageTemplates, setProgress);
+      if (signal.aborted) throw new ExportCancelledError();
+      if (info.phase === 'idle') return exportProjectOnServer(project, settings, pageTemplates, setProgress, signal);
       if (info.needsLogin) throw new AuthRequiredError(session?.authMode ?? 'token');
       await ensureOriginals(project.id, usedImageIds(project));
     }
-    return exportProject(project, settings, pageTemplates, setProgress);
+    return exportProject(project, settings, pageTemplates, setProgress, signal);
   };
+
+  const cancelExport = () => abortRef.current?.abort();
 
   const runExport = async (proof = pendingProof.current) => {
     pendingProof.current = proof;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const kind: ExportKind = proof ? 'proof' : 'print';
+    const pages = pdfPagesForEstimate(proof);
+    const startedAt = Date.now();
+    setNow(startedAt);
+    setRunning({ startedAt, estimateMs: estimateExportMs(kind, pages), kind });
     setIsExporting(true);
+    setCancelled(false);
     setResult(null);
     setError(null);
     setErrorIssues([]);
     try {
-      setResult(await exportAnyProject(proof));
+      const exported = await exportAnyProject(proof, controller.signal);
+      recordExportDuration(kind, Date.now() - startedAt, pages);
+      setResult(exported);
     } catch (err) {
+      if (err instanceof ExportCancelledError || controller.signal.aborted) {
+        setCancelled(true);
+        return;
+      }
       if (err instanceof AuthRequiredError) {
         // Session expired or revoked meanwhile
         setSession((s) => (s ? { ...s, authMode: err.authMode, authenticated: false } : s));
@@ -245,7 +297,9 @@ export function ExportStep() {
       setError(err instanceof Error ? err.message : String(err));
       if (err instanceof ExportError && err.report) setErrorIssues(err.report.issues);
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       setIsExporting(false);
+      setRunning(null);
       setProgress(null);
     }
   };
@@ -365,7 +419,11 @@ export function ExportStep() {
             />
             Schnittmarken (außerhalb des Beschnitts)
           </label>
-          <p style={hintStyle}>Viele Fotobuch-Dienste möchten PDFs ohne Schnittmarken — im Zweifel deaktivieren.</p>
+          <p style={hintStyle}>
+            Schnittmarken brauchen {CROP_MARK_SLUG_MM} mm zusätzlichen weißen Rand um den Beschnitt — das PDF ist dann größer
+            als Endformat + Beschnitt. Fotobuch-Dienste möchten PDFs ohne Schnittmarken; nur einschalten, wenn die Druckerei
+            sie verlangt.
+          </p>
         </div>
 
         {/* Seitenanordnung */}
@@ -619,6 +677,11 @@ export function ExportStep() {
               Endformat: {project.size.width}×{project.size.height} {project.size.unit}, Beschnitt {project.bleed} mm
             </div>
             <div>Innenseiten: {project.pages.length}</div>
+            <div data-testid="export-content-file-size">
+              PDF-Seite Innenteil: {formatMm(contentFile.width)} × {formatMm(contentFile.height)} mm (Endformat + 2 ×{' '}
+              {formatMm(project.bleed)} mm Beschnitt{exportSettings.includeCropMarks ? ` + 2 × ${CROP_MARK_SLUG_MM} mm Rand für Schnittmarken` : ''})
+            </div>
+            {project.coverSpread && <div data-testid="export-cover-surface">Umschlag: als eine Fläche gestaltet</div>}
             <div>
               Farbe: {exportSettings.pdfXConformance === 'none' && exportSettings.colorProfile !== 'CMYK' ? 'sRGB' : 'CMYK'}
               {exportSettings.pdfXConformance !== 'none' ? ` · ${exportSettings.pdfXConformance}` : ''}
@@ -629,10 +692,30 @@ export function ExportStep() {
         {/* Prüfung vor dem Export */}
         <div style={{ marginBottom: 'var(--spacing-lg)' }} data-testid="live-preflight">
           <div className="section-title">Prüfung</div>
-          {liveIssues.length === 0 ? (
-            <p style={{ fontSize: '0.875rem', color: '#2e7d32', margin: 0 }}>✓ Keine Auffälligkeiten gefunden.</p>
+          {live.shown.length === 0 ? (
+            <p style={{ fontSize: '0.875rem', color: '#2e7d32', margin: 0 }}>
+              ✓ {live.ignored.length > 0 ? 'Keine weiteren Auffälligkeiten.' : 'Keine Auffälligkeiten gefunden.'}
+            </p>
           ) : (
-            <IssueList issues={liveIssues} onGoto={gotoIssue} />
+            <IssueList issues={live.shown} onGoto={gotoIssue} onIgnore={ignoreGroup} />
+          )}
+          {live.ignored.length > 0 && (
+            <div style={{ ...hintStyle, marginTop: 'var(--spacing-sm)' }} data-testid="ignored-issues">
+              {live.ignored.length === 1 ? '1 Hinweis ignoriert' : `${live.ignored.length} Hinweise ignoriert`}
+              {' · '}
+              <button type="button" style={inlineLinkStyle} onClick={() => setShowIgnored((v) => !v)} data-testid="ignored-issues-toggle">
+                {showIgnored ? 'Ausblenden' : 'Anzeigen'}
+              </button>
+              {' · '}
+              <button type="button" style={inlineLinkStyle} onClick={() => restoreIgnoredIssues()} data-testid="ignored-issues-restore">
+                Alle wieder prüfen
+              </button>
+              {showIgnored && (
+                <div style={{ opacity: 0.7 }}>
+                  <IssueList issues={live.ignored} onGoto={gotoIssue} />
+                </div>
+              )}
+            </div>
           )}
           <p style={hintStyle}>
             Geprüft ohne PDF: Ränder und Bund, leere Plätze, Schriftgröße, doppelte Bilder, Seitenzahl, Auflösung. Ob Text
@@ -703,7 +786,9 @@ export function ExportStep() {
               {result.report.iccProfile ? ` · ${result.report.iccProfile}` : ''} · {result.report.dpi} dpi · Downloads
               bleiben ca. 30 Minuten verfügbar.
             </div>
-            {result.report.issues.length > 0 && <IssueList issues={result.report.issues} />}
+            {partitionIgnored(result.report.issues, project.ignoredIssues).shown.length > 0 && (
+              <IssueList issues={partitionIgnored(result.report.issues, project.ignoredIssues).shown} onIgnore={ignoreGroup} />
+            )}
           </div>
         )}
 
@@ -732,6 +817,48 @@ export function ExportStep() {
             ) : (
               'Der Export-Server verlangt eine Anmeldung.'
             )}
+          </div>
+        )}
+
+        {cancelled && !isExporting && (
+          <div role="status" data-testid="export-cancelled" style={{ ...hintStyle, marginBottom: 'var(--spacing-sm)' }}>
+            Export abgebrochen.
+          </div>
+        )}
+
+        {running && (
+          <div className="export-progress" role="status" aria-live="polite" data-testid="export-progress">
+            <div className="export-progress-head">
+              <span>{progressLabel(progress)}</span>
+              <span data-testid="export-elapsed">
+                {formatDuration(now - running.startedAt)}
+                {running.estimateMs !== null && ` von ca. ${formatDuration(running.estimateMs)}`}
+              </span>
+            </div>
+            <div
+              className={`export-progress-bar${running.estimateMs === null ? ' indeterminate' : ''}`}
+              role="progressbar"
+              aria-label="Exportfortschritt"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={running.estimateMs !== null ? Math.round(exportShare(now - running.startedAt, running.estimateMs) * 100) : undefined}
+            >
+              <div
+                style={running.estimateMs !== null ? { width: `${exportShare(now - running.startedAt, running.estimateMs) * 100}%` } : undefined}
+              />
+            </div>
+            <div className="export-progress-foot">
+              <span style={hintStyle}>
+                {running.estimateMs !== null
+                  ? now - running.startedAt > running.estimateMs
+                    ? 'Dauert länger als beim letzten Mal — der Server arbeitet noch.'
+                    : 'Schätzung nach dem letzten Export auf diesem Gerät.'
+                  : 'Der Server arbeitet noch — beim ersten Export gibt es noch keine Schätzung.'}
+              </span>
+              <button type="button" className="btn btn-secondary" onClick={cancelExport} data-testid="export-cancel">
+                Abbrechen
+              </button>
+            </div>
           </div>
         )}
 
@@ -769,7 +896,23 @@ export function ExportStep() {
   );
 }
 
-function IssueList({ issues, onGoto }: { issues: PreflightIssue[]; onGoto?: (issue: PreflightIssue) => void }) {
+const inlineLinkStyle = { background: 'none', border: 'none', padding: 0, color: 'inherit', textDecoration: 'underline', cursor: 'pointer', font: 'inherit' } as const;
+
+/** Share of the expected duration (0–0.95: never full while the server still works) */
+function exportShare(elapsedMs: number, estimateMs: number): number {
+  return Math.min(0.95, Math.max(0.02, elapsedMs / Math.max(1, estimateMs)));
+}
+
+function IssueList({
+  issues,
+  onGoto,
+  onIgnore,
+}: {
+  issues: PreflightIssue[];
+  onGoto?: (issue: PreflightIssue) => void;
+  /** „Ignorieren“: hide all issues of a group */
+  onIgnore?: (issues: PreflightIssue[]) => void;
+}) {
   const linkStyle = { background: 'none', border: 'none', padding: 0, color: 'inherit', textDecoration: 'underline', cursor: 'pointer', font: 'inherit' } as const;
   return (
     <ul style={{ listStyle: 'none', padding: 0, margin: 'var(--spacing-sm) 0 0', display: 'grid', gap: '0.35rem' }}>
@@ -797,6 +940,20 @@ function IssueList({ issues, onGoto }: { issues: PreflightIssue[]; onGoto?: (iss
           ) : (
             count > 1 &&
             pages.length > 0 && <span style={{ color: 'var(--color-text-muted)' }}> ({formatPages(pages)})</span>
+          )}
+          {onIgnore && (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="issue-ignore"
+                data-testid="issue-ignore"
+                onClick={() => onIgnore(all)}
+                title={count > 1 ? `Diese ${count} Hinweise ignorieren (bleibt im Projekt gespeichert)` : 'Diesen Hinweis ignorieren (bleibt im Projekt gespeichert)'}
+              >
+                Ignorieren
+              </button>
+            </>
           )}
         </li>
       ))}

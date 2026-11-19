@@ -16,6 +16,9 @@ import * as blobs from './blob-service.js';
 export const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const MAX_PAGES = 2000;
 export const MAX_IMAGES = 10000;
+/** Preflight issues a project may ignore (`ignoredIssues`) */
+const MAX_IGNORED_ISSUES = 2000;
+
 /** Own page templates a project may carry (`templates`) */
 export const MAX_TEMPLATES = 500;
 const MAX_NAME = 200;
@@ -100,6 +103,16 @@ export function validateDocument(doc: unknown, projectId: string): string[] {
   }
   if (typeof doc.bleed !== 'number' || !(doc.bleed >= 0)) errors.push('bleed ungültig');
   if (!Array.isArray(doc.fonts) || !doc.fonts.every((f) => typeof f === 'string')) errors.push('fonts ungültig');
+
+  if (doc.coverSpread !== undefined && typeof doc.coverSpread !== 'boolean') errors.push('coverSpread ungültig');
+  if (
+    doc.ignoredIssues !== undefined &&
+    (!Array.isArray(doc.ignoredIssues) ||
+      doc.ignoredIssues.length > MAX_IGNORED_ISSUES ||
+      !doc.ignoredIssues.every((k) => typeof k === 'string' && k.length <= 300))
+  ) {
+    errors.push(`ignoredIssues: Liste mit höchstens ${MAX_IGNORED_ISSUES} Einträgen`);
+  }
 
   const pageIds = new Set<string>();
   checkPage(doc.cover, 'cover', errors, pageIds);

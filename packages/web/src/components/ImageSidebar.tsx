@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { getPageAt, placedImageIds, selectionToPageIndex } from '@memoryink/core';
+import { COVER_PAGE_INDEX, getPageAt, layoutsFor, placedImageIds, selectionToPageIndex } from '@memoryink/core';
 import { freeImageSlotCount } from '@memoryink/layout-engine';
 import { useAppStore } from '../store';
 import { VirtualImageGrid } from './VirtualImageGrid';
@@ -44,8 +44,15 @@ export function ImagePanel({ onPicked }: { onPicked?: (placed: boolean) => void 
   const pickImage = useAppStore((s) => s.pickImage);
   const placing = useAppStore((s) => s.placing);
   const setPlacing = useAppStore((s) => s.setPlacing);
+  const removeImages = useAppStore((s) => s.removeImages);
 
   if (!project) return null;
+
+  const remove = (imageId: string) => removeImages([imageId]);
+  // placed photos also leave their pages: ask first (undo also works)
+  const removePlaced = (imageId: string) => {
+    if (window.confirm('Das Foto ist im Buch platziert. Aus dem Projekt und von den Seiten entfernen?')) remove(imageId);
+  };
 
   const pickedId = placing?.kind === 'image' ? placing.imageId : null;
   const pick = (imageId: string) => {
@@ -87,7 +94,7 @@ export function ImagePanel({ onPicked }: { onPicked?: (placed: boolean) => void 
             </button>
           </div>
           <p className="sidebar-hint">Aus dem Buch genommen — auf einen Bildplatz ziehen oder antippen.</p>
-          <VirtualImageGrid images={pendingImages} maxVisible={30} draggable onPick={pick} pickedId={pickedId} />
+          <VirtualImageGrid images={pendingImages} maxVisible={30} draggable onPick={pick} pickedId={pickedId} onRemove={remove} />
         </section>
       )}
 
@@ -96,7 +103,7 @@ export function ImagePanel({ onPicked }: { onPicked?: (placed: boolean) => void 
       {/* Photos first: placing them on the page is the main editing action */}
       <div className="section-title">Verfügbare Bilder ({unusedImages.length})</div>
       <p className="sidebar-hint">{hint}</p>
-      <VirtualImageGrid images={unusedImages} maxVisible={30} draggable onPick={pick} pickedId={pickedId} />
+      <VirtualImageGrid images={unusedImages} maxVisible={30} draggable onPick={pick} pickedId={pickedId} onRemove={remove} />
 
       {usedImages.length > 0 && (
         <>
@@ -110,6 +117,7 @@ export function ImagePanel({ onPicked }: { onPicked?: (placed: boolean) => void 
             draggable
             onPick={pick}
             pickedId={pickedId}
+            onRemove={removePlaced}
           />
         </>
       )}
@@ -263,7 +271,7 @@ export function DistributePanel() {
 
 /** Layout of the selected page: switch the page template, edit it or design a new one */
 export function LayoutPanel() {
-  const { project, pageTemplates, builtInPageTemplates, selectedPageIndex, changePageTemplate, openTemplateEditor } = useAppStore();
+  const { project, pageTemplates, builtInPageTemplates, selectedPageIndex, changePageTemplate, openTemplateEditor, setCoverSpread } = useAppStore();
   if (!project) return null;
 
   const pageIndex = selectionToPageIndex(selectedPageIndex);
@@ -280,19 +288,35 @@ export function LayoutPanel() {
       ).size
     : 0;
 
-  // Template previews in the book's proportions
+  const isCover = pageIndex === COVER_PAGE_INDEX;
+  const surface = isCover && project.coverSpread === true;
+  // surface layouts only for the cover in that mode, never for pages
+  const layouts = layoutsFor(pageTemplates, project, pageIndex);
+
+  // Template previews in the book's proportions (the cover surface: about 2 pages + spine)
   const previewW = 60;
-  const previewH = Math.round((previewW * project.size.height) / project.size.width);
+  const previewH = Math.round((previewW * project.size.height) / (surface ? 2.05 * project.size.width : project.size.width));
 
   return (
     <div className="layout-panel">
-      <div className="section-title">Seiten-Layout</div>
+      <div className="section-title">{surface ? 'Umschlag-Layout' : 'Seiten-Layout'}</div>
+      {isCover && (
+        <label className="cover-surface-toggle" data-testid="cover-spread-toggle">
+          <input type="checkbox" checked={surface} onChange={(e) => setCoverSpread(e.target.checked)} />
+          <span>
+            Umschlag als eine Fläche
+            <span className="sidebar-hint" style={{ display: 'block' }}>
+              Rückseite, Buchrücken und Vorderseite gemeinsam gestalten, z. B. mit einem Panoramafoto.
+            </span>
+          </span>
+        </label>
+      )}
       <p className="sidebar-hint">
         Zahl = Bildplätze{pagePhotos > 0 ? `; grün umrandet passt genau zu den ${pagePhotos === 1 ? 'einem Foto' : `${pagePhotos} Fotos`} dieser Seite` : ''}.
         Beim Wechsel werden freie Plätze automatisch gefüllt, überzählige Fotos kommen nach „Zum Einsetzen“.
       </p>
       <div className="template-grid template-grid-compact">
-        {pageTemplates.map((template) => {
+        {layouts.map((template) => {
           const own = !builtInPageTemplates.some((t) => t.id === template.id);
           const selected = currentPage?.templateId === template.id;
           const slots = template.slots.filter((sl) => sl.type === 'image').length;

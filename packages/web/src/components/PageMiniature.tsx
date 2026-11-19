@@ -9,18 +9,21 @@ export function PageMiniature({
   page,
   template,
   project,
+  sizeMm,
 }: {
   page: Page;
   template: PageTemplate | undefined;
   project: BookProject;
+  /** Size the slots refer to (cover as one surface); default: the book page */
+  sizeMm?: { width: number; height: number };
 }) {
-  const pageMm = sizeToMm(project.size);
+  const pageMm = sizeMm ?? sizeToMm(project.size);
   return (
     <div
       className="page-miniature"
       style={{
-        aspectRatio: `${project.size.width} / ${project.size.height}`,
-        ...(project.size.width >= project.size.height ? { width: '100%' } : { height: '100%' }),
+        aspectRatio: `${pageMm.width} / ${pageMm.height}`,
+        ...(pageMm.width >= pageMm.height ? { width: '100%' } : { height: '100%' }),
         background: pageBackground(page, template),
       }}
       aria-hidden

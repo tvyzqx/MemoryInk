@@ -75,6 +75,15 @@
 - [x] Externe PDF/X-Prüfung vorbereiten: Testdateien und Checkliste für Acrobat/pdfToolbox bzw. Druckerei ([docs/pdfx-pruefung.md](./docs/pdfx-pruefung.md), Skript `pdfx-samples.mjs`; dabei gefunden und behoben: schwarzer Text war Vierfarbschwarz)
 - [ ] Externe Prüfung tatsächlich durchführen (Acrobat/pdfToolbox oder Datencheck einer Druckerei) und Ergebnis eintragen
 
+### 1.6 Bedienung und Export-Komfort (Auswahl vom 19. November 2026)
+- [x] Klick auf den Titel „MemoryInk“ (Handy: ⌂ bzw. „Zur Startseite“ im Bereich Ansicht) schließt das Projekt: sofort gespeichert, Startseite mit „Weiterbearbeiten“ oder neues Fotobuch
+- [x] Importierte Fotos wieder entfernen (× auf dem Vorschaubild im Import und in der Bildleiste; platzierte Fotos nach Rückfrage auch von den Seiten; rückgängig machbar, Dateien werden beim Schließen/Öffnen gelöscht)
+- [x] Prüfhinweise im Export ignorieren (`project.ignoredIssues`, synchronisiert, kein Rückgängig-Schritt), „Anzeigen“ und „Alle wieder prüfen“
+- [x] Export: Laufzeit, Schätzung nach dem letzten Export auf dem Gerät, Fortschrittsbalken und „Abbrechen“ (der Server bricht ab, wenn die Verbindung geschlossen wird)
+- [x] Umschlag als eine Fläche (`project.coverSpread`): Rückseite, Rücken und Vorderseite als ein Bogen gestalten, drei Umschlag-Layouts (Panorama, Panorama mit Titel, Foto vorne und hinten); Editor, Blättervorschau, Prüfung und PDF
+- [x] Beschnitt: Schnittmarken standardmäßig aus (auch beim Wählen einer Druckerei), die PDF-Seite ist damit genau Endformat + eingestellter Beschnitt; Export-Zusammenfassung nennt die Größe. Vorher kamen 10 mm Rand für Schnittmarken dazu, beim Hardcover-Umschlag zusätzlich 15 mm Einschlag (≈ 2,5 cm)
+- [x] Klick auf eine Seite in der Seitenleiste des Exports öffnet sie im Editor
+
 ---
 
 ## Phase 2: Erweiterte Features

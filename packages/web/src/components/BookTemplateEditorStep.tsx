@@ -7,6 +7,7 @@ import {
   convertUnit,
   exportBookTemplateBundle,
   importBookTemplateBundle,
+  isCoverSpreadTemplate,
   newCustomBookTemplateId,
   sanitizeBookTemplate,
 } from '@memoryink/core';
@@ -127,7 +128,7 @@ export function BookTemplateEditorStep() {
   }, [builtInBookTemplates]);
   const currentFormat = fmt(draft.defaultSize.width, draft.defaultSize.height);
 
-  const palette = pageTemplates.filter((t) => paletteFilter === 'all' || ownIds.has(t.id));
+  const palette = pageTemplates.filter((t) => !isCoverSpreadTemplate(t) && (paletteFilter === 'all' || ownIds.has(t.id)));
   const autoCount = draft.pageSequence.filter((s) => s.repeat === 'auto').length;
   const fixedPages = draft.pageSequence.reduce((n, s) => n + (s.repeat === 'once' ? 1 : s.repeat === 'auto' ? 0 : s.repeat), 0);
 
