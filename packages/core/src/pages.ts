@@ -74,8 +74,9 @@ export function selectionOrder(project: BookProject): number[] {
   return [0, ...(project.coverSpread ? [] : [-1]), ...project.pages.map((_, i) => i + 1)];
 }
 
-export function selectionLabel(selection: number, contentPageCount: number, short = false): string {
-  if (selection === 0) return 'Cover';
+/** `coverSpread`: the cover is designed as one surface (back, spine, front) → „Umschlag" */
+export function selectionLabel(selection: number, contentPageCount: number, short = false, coverSpread = false): string {
+  if (selection === 0) return coverSpread ? 'Umschlag' : 'Cover';
   if (selection < 0) return 'Rückseite';
   return short ? `Seite ${selection}/${contentPageCount}` : `Seite ${selection} von ${contentPageCount}`;
 }

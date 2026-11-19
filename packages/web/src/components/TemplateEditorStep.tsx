@@ -23,6 +23,11 @@ import {
   sanitizeTemplateBackground,
   sanitizeTemplateMargin,
   MAX_TEMPLATE_MARGIN,
+  COVER_SPREAD_CATEGORY,
+  computeCoverGeometry,
+  coverGeometryFor,
+  isCoverSpreadTemplate,
+  COVER_PAGE_INDEX,
 } from '@memoryink/core';
 import { TemplateShare } from './TemplateShare';
 import { PageTemplatePreview } from './PageTemplatePreview';
@@ -139,6 +144,9 @@ function canvasToPct(px: number, dimension: number): number {
   return (px / dimension) * 100;
 }
 
+/** mm with one decimal and a decimal comma */
+const mmLabel = (mm: number) => (Math.round(mm * 10) / 10).toString().replace('.', ',');
+
 /** Canvas size for a page of the given aspect ratio in the available area */
 function fitCanvas(aspect: number, area: { width: number; height: number }): { width: number; height: number } {
   // `area` is the client size of the canvas area including its padding
@@ -196,6 +204,7 @@ export function TemplateEditorStep() {
     closeTemplateEditor,
     project,
     selectedPageIndex,
+    exportSettings,
   } = useAppStore();
 
   const builtInIds = useMemo(() => new Set(builtInPageTemplates.map((t) => t.id)), [builtInPageTemplates]);
@@ -222,9 +231,12 @@ export function TemplateEditorStep() {
     [builtInIds],
   );
 
-  const [state, setState] = useState<EditorState>(() =>
-    stateFor(templateEditor?.templateId ? pageTemplates.find((t) => t.id === templateEditor.templateId) : undefined),
-  );
+  const [state, setState] = useState<EditorState>(() => {
+    if (templateEditor?.templateId) return stateFor(pageTemplates.find((t) => t.id === templateEditor.templateId));
+    // a new layout for the cover designed as one surface is a cover surface layout
+    const forSurface = templateEditor?.returnStep === 'edit' && selectedPageIndex === 0 && project?.coverSpread === true;
+    return { ...stateFor(undefined), ...(forSurface && { category: COVER_SPREAD_CATEGORY }) };
+  });
   const stateRef = useRef(state);
   stateRef.current = state;
   /** Content as last saved / loaded — leaving or loading another template asks if it differs */
@@ -249,9 +261,27 @@ export function TemplateEditorStep() {
 
   const [formatId, setFormatId] = useState<string>(FORMATS[0].id);
   const format = FORMATS.find((f) => f.id === formatId) ?? FORMATS[0];
-  const aspect = project ? project.size.width / project.size.height : format.width / format.height;
+  const pageAspect = project ? project.size.width / project.size.height : format.width / format.height;
+  /** Cover of the project (or of the chosen format, with an example spine) */
+  const coverGeo = useMemo(
+    () =>
+      project
+        ? coverGeometryFor(project, exportSettings)
+        : computeCoverGeometry({ pageWidth: format.width, pageHeight: format.height, bleed: 3, contentPageCount: 24, withCropMarks: false }),
+    [project, exportSettings, format.width, format.height],
+  );
+  /** Cover surface layout: designed on the whole cover (back | spine | front) */
+  const surface = isCoverSpreadTemplate(state) ? coverGeo : null;
+  const coverAspect = coverGeo.trimWidth / coverGeo.trimHeight;
+  const aspect = surface ? coverAspect : pageAspect;
   /** Page width in mm — font sizes (pt) of the text preview are relative to it */
-  const pageWidthMm = project ? convertUnit(project.size.width, project.size.unit, 'mm') : format.width;
+  const pageWidthMm = surface ? surface.trimWidth : project ? convertUnit(project.size.width, project.size.unit, 'mm') : format.width;
+  /** Spine of a cover surface layout in % of the surface width */
+  const spinePct = surface
+    ? { x: ((surface.spine.x - surface.trimBox.x) / surface.trimWidth) * 100, width: (surface.spine.width / surface.trimWidth) * 100 }
+    : null;
+  /** Thumbnail aspect of a template in the library: cover surface layouts are wide */
+  const thumbAspect = (t: PageTemplate) => (isCoverSpreadTemplate(t) ? coverAspect : pageAspect);
   const areaRef = useRef<HTMLElement>(null);
   const [area, setArea] = useState({ width: 700, height: 560 });
   // measured before the first paint, so the canvas does not jump after it appeared
@@ -646,6 +676,9 @@ export function TemplateEditorStep() {
   // ── Save, load, leave ────────────────────────────────────────────────────
 
   const editPageIndex = project && templateEditor?.returnStep === 'edit' ? selectionToPageIndex(selectedPageIndex) : null;
+  /** Only a layout of the right kind can be applied: surface layouts to the cover surface, others to pages */
+  const pageIsSurface = editPageIndex === COVER_PAGE_INDEX && project?.coverSpread === true;
+  const canApply = editPageIndex !== null && pageIsSurface === (surface !== null);
 
   const save = useCallback(
     (applyToPage: boolean) => {
@@ -855,8 +888,18 @@ export function TemplateEditorStep() {
               type="text"
               value={state.category}
               onChange={(e) => setState((s) => ({ ...s, category: e.target.value }))}
+              disabled={surface !== null}
               style={{ width: '100%', padding: '6px 8px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)' }}
             />
+            <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-xs)', fontSize: '0.875rem', marginTop: '6px' }}>
+              <input
+                type="checkbox"
+                data-testid="template-cover-spread"
+                checked={surface !== null}
+                onChange={(e) => setState((s) => ({ ...s, category: e.target.checked ? COVER_SPREAD_CATEGORY : CUSTOM_TEMPLATE_CATEGORY }))}
+              />
+              Umschlag-Layout (Rückseite | Rücken | Vorderseite)
+            </label>
           </div>
 
           {/* Page: colour and margin of the template */}
@@ -962,8 +1005,16 @@ export function TemplateEditorStep() {
                 ))}
               </select>
             )}
+            {surface && (
+              <div data-testid="template-surface-size" style={{ fontSize: '0.875rem', marginTop: '4px' }}>
+                Umschlag: {mmLabel(surface.trimWidth)} × {mmLabel(surface.trimHeight)} mm, Rücken {mmLabel(surface.spineWidth)} mm
+                {!project && ' (Beispiel)'}
+              </div>
+            )}
             <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', margin: '4px 0 0' }}>
-              Plätze werden in Prozent der Seite gespeichert und passen zu jedem Format.
+              {surface
+                ? 'Plätze werden in Prozent des ganzen Umschlags gespeichert; die Rückenbreite hängt von der Seitenzahl ab.'
+                : 'Plätze werden in Prozent der Seite gespeichert und passen zu jedem Format.'}
             </p>
           </div>
 
@@ -1025,7 +1076,7 @@ export function TemplateEditorStep() {
             >
               {libraryHasCurrent ? 'Vorlage speichern' : 'In meinen Vorlagen speichern'}
             </button>
-            {editPageIndex !== null && (
+            {canApply && (
               <button
                 className="btn btn-primary"
                 data-testid="template-save-apply"
@@ -1090,7 +1141,7 @@ export function TemplateEditorStep() {
                   >
                     <button className="template-library-open" onClick={() => t.id !== state.id && load(t)} title="Bearbeiten">
                       <span style={{ width: 36, flexShrink: 0 }}>
-                        <PageTemplatePreview template={t} width={36} height={Math.round(36 / aspect)} />
+                        <PageTemplatePreview template={t} width={36} height={Math.round(36 / thumbAspect(t))} />
                       </span>
                       <span className="template-library-name">{t.name}</span>
                     </button>
@@ -1159,6 +1210,33 @@ export function TemplateEditorStep() {
                     dash={[6, 4]}
                     listening={false}
                   />
+                )}
+
+                {/* Spine of a cover surface layout (guide only) */}
+                {spinePct && (
+                  <>
+                    <Rect
+                      name="spine-guide"
+                      x={pctToCanvas(spinePct.x, CANVAS_W)}
+                      y={0}
+                      width={Math.max(1, pctToCanvas(spinePct.width, CANVAS_W))}
+                      height={CANVAS_H}
+                      fill="rgba(14,165,233,0.12)"
+                      stroke="#0ea5e9"
+                      strokeWidth={1}
+                      dash={[4, 4]}
+                      listening={false}
+                    />
+                    <KonvaText text="Rückseite" x={8} y={CANVAS_H - 20} fontSize={12} fill="#0ea5e9" listening={false} />
+                    <KonvaText
+                      text="Vorderseite"
+                      x={pctToCanvas(spinePct.x + spinePct.width, CANVAS_W) + 8}
+                      y={CANVAS_H - 20}
+                      fontSize={12}
+                      fill="#0ea5e9"
+                      listening={false}
+                    />
+                  </>
                 )}
 
                 {/* Grid lines */}

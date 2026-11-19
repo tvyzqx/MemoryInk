@@ -253,6 +253,8 @@ describe('page addressing', () => {
 
   it('names the selection, also in a short form for narrow screens', () => {
     expect(selectionLabel(0, 8)).toBe('Cover');
+    expect(selectionLabel(0, 8, false, true)).toBe('Umschlag');
+    expect(selectionLabel(0, 8, true, true)).toBe('Umschlag');
     expect(selectionLabel(-1, 8, true)).toBe('Rückseite');
     expect(selectionLabel(3, 8)).toBe('Seite 3 von 8');
     expect(selectionLabel(3, 8, true)).toBe('Seite 3/8');

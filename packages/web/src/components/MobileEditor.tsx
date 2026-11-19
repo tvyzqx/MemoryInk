@@ -97,9 +97,9 @@ export function MobileEditor() {
             className="m-pagenav-label"
             onClick={() => toggleSheet('pages')}
             data-testid="editor-page-title"
-            aria-label={`${selectionLabel(selectedPageIndex, project.pages.length)} – Seitenübersicht`}
+            aria-label={`${selectionLabel(selectedPageIndex, project.pages.length, false, project.coverSpread === true)} – Seitenübersicht`}
           >
-            {selectionLabel(selectedPageIndex, project.pages.length, true)}
+            {selectionLabel(selectedPageIndex, project.pages.length, true, project.coverSpread === true)}
           </button>
           <button
             type="button"

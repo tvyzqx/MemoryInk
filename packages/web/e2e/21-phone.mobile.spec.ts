@@ -156,6 +156,20 @@ test.describe('Smartphone', () => {
     await touchMove(page, [{ x: st.x + st.width * 0.8, y: st.y + st.height / 2 }], [{ x: st.x + st.width * 0.2, y: st.y + st.height / 2 }]);
     await expect(label).toContainText('Seite 1');
   });
+
+  test('⌂ Zur Startseite: Projekt verlassen und fortsetzen', async ({ page }) => {
+    await goToEditStep(page, tmpDir, 2);
+    await page.getByTestId('m-tab-view').click();
+    await page.getByTestId('m-home').click();
+    await expect(page.getByRole('heading', { name: 'Neues Fotobuch erstellen' })).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+
+    const cont = page.getByTestId('continue-project-open');
+    await expect(cont).toBeVisible();
+    await cont.click();
+    await expect(page.getByTestId('m-stage')).toBeVisible();
+    await expect(page.getByTestId('editor-page-title')).toHaveText('Cover');
+  });
 });
 
 test.describe('Smartphone quer', () => {

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import path from 'node:path';
-import { goToEditStep, goToExportStep, importImages, writeTestImages } from './helpers.js';
+import { goToEditStep, goToExportStep, importImages, isolateTemplateLibrary, writeTestImages } from './helpers.js';
 
 test.describe('Projekt wechseln, Bilder entfernen, Export-Komfort, Umschlag als Fläche', () => {
   let tmpDir: string;
@@ -158,6 +158,7 @@ test.describe('Projekt wechseln, Bilder entfernen, Export-Komfort, Umschlag als 
     await expect(page.locator('.layout-panel [data-template-id="grid-2x2"]')).toHaveCount(0);
     await page.locator('.layout-panel [data-template-id="cover-panorama"]').click();
     await expect(page.getByTestId('editor-page-title')).toContainText('Umschlag: Panorama');
+    await expect(page.getByTestId('editor-page-title')).toHaveText(/^Umschlag\s*·/);
 
     // guides show the spine inside the surface
     await page.getByRole('button', { name: 'Hilfslinien' }).click();
@@ -174,5 +175,41 @@ test.describe('Projekt wechseln, Bilder entfernen, Export-Komfort, Umschlag als 
     await page.locator('.sidebar [data-page="cover"]').click();
     await page.getByTestId('cover-spread-toggle').getByRole('checkbox').uncheck();
     await expect(page.locator('.sidebar [data-page="back"]')).toHaveCount(1);
+    await expect(page.getByTestId('editor-page-title')).toHaveText(/^Cover\s*·/);
+  });
+
+  test('Umschlag-Layout im Vorlagen-Editor: breite Fläche mit Rücken, nur auf den Umschlag anwendbar', async ({ page }) => {
+    await isolateTemplateLibrary(page);
+    await goToEditStep(page, tmpDir, 2);
+    await page.locator('.sidebar [data-page="cover"]').click();
+    await page.getByTestId('cover-spread-toggle').getByRole('checkbox').check();
+
+    // adapting the surface layout: a wide canvas, marked as cover surface layout
+    await page.getByTestId('edit-page-template').click();
+    await expect(page.getByRole('heading', { name: 'Template-Editor' })).toBeVisible();
+    await expect(page.getByTestId('template-cover-spread')).toBeChecked();
+    await expect(page.getByTestId('template-surface-size')).toContainText('Rücken');
+    const canvas = page.locator('.konvajs-content canvas').first();
+    let box = (await canvas.boundingBox())!;
+    expect(box.width).toBeGreaterThan(box.height * 1.3); // A4 portrait: two pages + spine
+    await expect(page.getByTestId('template-save-apply')).toBeVisible();
+
+    // as a page layout it has the page's proportions and cannot be applied to the cover surface
+    await page.getByTestId('template-cover-spread').uncheck();
+    await expect(page.getByTestId('template-surface-size')).toHaveCount(0);
+    await expect(page.getByTestId('template-save-apply')).toHaveCount(0);
+    box = (await canvas.boundingBox())!;
+    expect(box.width).toBeLessThan(box.height * 0.9);
+
+    // back to a surface layout: save and apply → the cover uses the own layout
+    await page.getByTestId('template-cover-spread').check();
+    await page.getByTestId('template-save-apply').click();
+    await expect(page.getByTestId('page-preview')).toHaveClass(/page-preview-cover-surface/);
+    await expect(page.getByTestId('editor-page-title')).toContainText('(Kopie)');
+    await expect(page.locator('.layout-panel [data-testid="own-template-card"]')).toHaveCount(1);
+
+    // content pages do not offer it
+    await page.locator('.sidebar [data-page="1"]').click();
+    await expect(page.locator('.layout-panel [data-testid="own-template-card"]')).toHaveCount(0);
   });
 });

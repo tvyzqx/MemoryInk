@@ -40,7 +40,7 @@ export function EditStep() {
       {/* Page title on its own single line: its length must never change the height of the
           bar (a shifting page makes the second click of a double-click miss the slot) */}
       <div className="editor-page-title" data-testid="editor-page-title">
-        <span style={{ color: 'var(--color-text-muted)' }}>{selectionLabel(selectedPageIndex, project.pages.length)}</span>
+        <span style={{ color: 'var(--color-text-muted)' }}>{selectionLabel(selectedPageIndex, project.pages.length, false, project.coverSpread === true)}</span>
         <span style={{ margin: '0 0.5rem', color: 'var(--color-text-muted)' }}>·</span>
         <span style={{ fontWeight: 500 }}>{template.name}</span>
       </div>
