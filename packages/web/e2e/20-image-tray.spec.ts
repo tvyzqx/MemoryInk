@@ -24,7 +24,7 @@ test.describe('Ablage „Zum Einsetzen“', () => {
     await goToEditStep(page, tmpDir, 24);
     await page.locator('[data-page="10"]').click();
     await expect(page.getByTestId('page-preview').getByTestId('slot-image')).toHaveCount(4);
-    await page.locator('.sidebar-right .template-card[title="Zwei Querformat"]').click();
+    await page.locator('.sidebar-right .template-card[data-template-id="two-landscape"]').click();
     const slots = page.getByTestId('page-preview').locator('.slot-container');
     await expect(slots).toHaveCount(2);
     const tray = page.getByTestId('image-tray');
@@ -48,7 +48,7 @@ test.describe('Ablage „Zum Einsetzen“', () => {
     await expect(tray).toHaveCount(0);
 
     // a layout with one slot keeps the first photo, the second goes to the tray
-    await page.locator('.sidebar-right .template-card[title="Vollbild"]').click();
+    await page.locator('.sidebar-right .template-card[data-template-id="full-bleed"]').click();
     await expect(slots).toHaveCount(1);
     await expect(slots.nth(0).getByTestId('slot-image')).toHaveCount(1);
     await expect(tray).toContainText('Zum Einsetzen (1)');
@@ -64,5 +64,55 @@ test.describe('Ablage „Zum Einsetzen“', () => {
     await page.getByTestId('image-tray-clear').click();
     await expect(page.getByTestId('image-tray')).toHaveCount(0);
     await expect(page.locator('.sidebar-right')).toContainText(/Verfügbare Bilder \([1-9]/);
+  });
+
+  test('Fotos verteilen sich beim Layoutwechsel und per Knopf automatisch', async ({ page }) => {
+    await goToEditStep(page, tmpDir, 24);
+    await page.locator('[data-page="10"]').click();
+    const preview = page.getByTestId('page-preview');
+    const tray = page.getByTestId('image-tray');
+    const card = (id: string) => page.locator(`.sidebar-right .template-card[data-template-id="${id}"]`);
+    await expect(preview.getByTestId('slot-image')).toHaveCount(4);
+    // the layouts with four image slots match the photos of the page
+    await expect(card('grid-2x2')).toHaveClass(/selected/);
+    await expect(card('one-top-three-bottom')).toHaveAttribute('data-fits', 'true');
+    await expect(card('two-landscape')).not.toHaveAttribute('data-fits', 'true');
+
+    // fewer slots: two photos to the tray; back to four slots: they come back from the tray
+    await card('two-landscape').click();
+    await expect(tray).toContainText('Zum Einsetzen (2)');
+    await card('grid-2x2').click();
+    await expect(preview.getByTestId('slot-image')).toHaveCount(4);
+    await expect(tray).toHaveCount(0);
+
+    // photos no longer in the book fill free slots on request
+    await card('two-landscape').click();
+    await page.getByTestId('image-tray-clear').click();
+    await expect(page.getByTestId('append-unused')).toContainText('(2)');
+    await preview.locator('.slot-container').nth(0).click();
+    await page.keyboard.press('Delete');
+    await expect(tray).toContainText('Zum Einsetzen (1)');
+    await expect(page.getByTestId('fill-page')).toContainText('(1)');
+    await page.getByTestId('fill-page').click();
+    await expect(preview.getByTestId('slot-image')).toHaveCount(2);
+    await expect(tray).toHaveCount(0);
+    await expect(page.getByTestId('distribute-panel')).toContainText('1 Foto eingesetzt.');
+    await expect(page.getByTestId('fill-page')).toBeDisabled();
+
+    // the two photos left over get new pages at the end
+    const pages = await page.locator('[data-page]').count();
+    await page.getByTestId('append-unused').click();
+    // the template choice is the book layout's (one or two pages for two photos)
+    await expect(page.getByTestId('distribute-panel')).toContainText(/[12] neue Seiten? angehängt\./);
+    expect(await page.locator('[data-page]').count()).toBeGreaterThan(pages);
+    await expect(preview.getByTestId('slot-image').first()).toBeVisible();
+    await expect(page.getByTestId('append-unused')).toBeDisabled();
+
+    // reflow from page 10 on: every photo stays in the book
+    await page.locator('[data-page="10"]').click();
+    await page.getByTestId('reflow-from-page').click();
+    await expect(page.getByTestId('distribute-panel')).toContainText('neu verteilt');
+    await expect(page.getByTestId('append-unused')).toBeDisabled();
+    await expect(tray).toHaveCount(0);
   });
 });

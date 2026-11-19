@@ -1,4 +1,6 @@
-import { getPageAt, selectionToPageIndex } from '@memoryink/core';
+import { useEffect, useMemo, useState } from 'react';
+import { getPageAt, placedImageIds, selectionToPageIndex } from '@memoryink/core';
+import { freeImageSlotCount } from '@memoryink/layout-engine';
 import { useAppStore } from '../store';
 import { VirtualImageGrid } from './VirtualImageGrid';
 import { PageTemplatePreview } from './PageTemplatePreview';
@@ -89,6 +91,8 @@ export function ImagePanel({ onPicked }: { onPicked?: (placed: boolean) => void 
         </section>
       )}
 
+      <DistributePanel />
+
       {/* Photos first: placing them on the page is the main editing action */}
       <div className="section-title">Verfügbare Bilder ({unusedImages.length})</div>
       <p className="sidebar-hint">{hint}</p>
@@ -113,6 +117,105 @@ export function ImagePanel({ onPicked }: { onPicked?: (placed: boolean) => void 
   );
 }
 
+/**
+ * Automatic placement: fill free slots (page / book) with photos not in the book, reflow the
+ * photos from the selected page on, append pages for the photos not in the book.
+ */
+export function DistributePanel() {
+  const project = useAppStore((s) => s.project);
+  const pageTemplates = useAppStore((s) => s.pageTemplates);
+  const selectedPageIndex = useAppStore((s) => s.selectedPageIndex);
+  const fillEmptySlots = useAppStore((s) => s.fillEmptySlots);
+  const reflowFromPage = useAppStore((s) => s.reflowFromPage);
+  const appendUnusedImages = useAppStore((s) => s.appendUnusedImages);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(() => setMessage(null), 4000);
+    return () => clearTimeout(timer);
+  }, [message]);
+
+  const counts = useMemo(() => {
+    if (!project) return null;
+    const byId = new Map(pageTemplates.map((t) => [t.id, t]));
+    const imagesById = new Map(project.images.map((img) => [img.id, img]));
+    const placed = placedImageIds(project, pageTemplates);
+    const free = (page: typeof project.cover | undefined) => {
+      const template = page && byId.get(page.templateId);
+      return page && template ? Math.max(0, freeImageSlotCount(page, template, imagesById)) : 0;
+    };
+    return {
+      notInBook: project.images.filter((img) => !placed.has(img.id)).length,
+      freeOnPage: free(getPageAt(project, selectionToPageIndex(selectedPageIndex))),
+      freeInBook: project.pages.reduce((sum, page) => sum + free(page), 0),
+    };
+  }, [project, pageTemplates, selectedPageIndex]);
+
+  if (!project || !counts) return null;
+  const pageIndex = selectionToPageIndex(selectedPageIndex);
+  const isContentPage = pageIndex >= 0;
+  const placedMessage = (n: number) =>
+    n === 0 ? 'Keine passenden Fotos gefunden.' : n === 1 ? '1 Foto eingesetzt.' : `${n} Fotos eingesetzt.`;
+
+  return (
+    <section className="distribute-panel" data-testid="distribute-panel" aria-label="Fotos verteilen">
+      <div className="section-title">Automatisch verteilen</div>
+      <div className="distribute-actions">
+        <button
+          type="button"
+          className="btn btn-secondary"
+          data-testid="fill-page"
+          disabled={counts.freeOnPage === 0 || counts.notInBook === 0}
+          onClick={() => setMessage(placedMessage(fillEmptySlots({ pageIndex })))}
+          title="Freie Bildplätze dieser Seite mit Fotos füllen, die noch nicht im Buch sind – zuerst „Zum Einsetzen“, zeitlich passend zur Seite"
+        >
+          Leere Plätze füllen{counts.freeOnPage > 0 ? ` (${counts.freeOnPage})` : ''}
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          data-testid="fill-book"
+          disabled={counts.freeInBook === 0 || counts.notInBook === 0}
+          onClick={() => setMessage(placedMessage(fillEmptySlots('book')))}
+          title="Alle freien Bildplätze im Buch mit Fotos füllen, die noch nicht im Buch sind"
+        >
+          … im ganzen Buch{counts.freeInBook > 0 ? ` (${counts.freeInBook})` : ''}
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          data-testid="reflow-from-page"
+          disabled={!isContentPage}
+          onClick={() => {
+            reflowFromPage(pageIndex);
+            setMessage('Ab dieser Seite neu verteilt – Rückgängig stellt den alten Stand wieder her.');
+          }}
+          title="Die Fotos ab dieser Seite (und „Zum Einsetzen“) chronologisch neu auf die Layouts verteilen; übrige Fotos bekommen neue Seiten"
+        >
+          Ab hier neu verteilen
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          data-testid="append-unused"
+          disabled={counts.notInBook === 0}
+          onClick={() => {
+            const n = appendUnusedImages();
+            setMessage(n === 1 ? '1 neue Seite angehängt.' : `${n} neue Seiten angehängt.`);
+          }}
+          title="Für alle Fotos, die noch nicht im Buch sind, neue Seiten mit passenden Layouts anhängen"
+        >
+          Unbenutzte anhängen{counts.notInBook > 0 ? ` (${counts.notInBook})` : ''}
+        </button>
+      </div>
+      <p className="sidebar-hint distribute-message" role="status" aria-live="polite">
+        {message}
+      </p>
+    </section>
+  );
+}
+
 /** Layout of the selected page: switch the page template, edit it or design a new one */
 export function LayoutPanel() {
   const { project, pageTemplates, builtInPageTemplates, selectedPageIndex, changePageTemplate, openTemplateEditor } = useAppStore();
@@ -121,6 +224,17 @@ export function LayoutPanel() {
   const pageIndex = selectionToPageIndex(selectedPageIndex);
   const currentPage = getPageAt(project, pageIndex);
 
+  // layouts with exactly as many image slots as the page has photos are marked
+  const pagePhotos = currentPage
+    ? new Set(
+        currentPage.content.flatMap((c) =>
+          c.type === 'image' && c.imageId && pageTemplates.find((t) => t.id === currentPage.templateId)?.slots.some((sl) => sl.id === c.slotId && sl.type === 'image')
+            ? [c.imageId]
+            : [],
+        ),
+      ).size
+    : 0;
+
   // Template previews in the book's proportions
   const previewW = 60;
   const previewH = Math.round((previewW * project.size.height) / project.size.width);
@@ -128,19 +242,30 @@ export function LayoutPanel() {
   return (
     <div className="layout-panel">
       <div className="section-title">Seiten-Layout</div>
+      <p className="sidebar-hint">
+        Zahl = Bildplätze{pagePhotos > 0 ? `; grün umrandet passt genau zu den ${pagePhotos === 1 ? 'einem Foto' : `${pagePhotos} Fotos`} dieser Seite` : ''}.
+        Beim Wechsel werden freie Plätze automatisch gefüllt, überzählige Fotos kommen nach „Zum Einsetzen“.
+      </p>
       <div className="template-grid template-grid-compact">
         {pageTemplates.map((template) => {
           const own = !builtInPageTemplates.some((t) => t.id === template.id);
           const selected = currentPage?.templateId === template.id;
+          const slots = template.slots.filter((sl) => sl.type === 'image').length;
+          const fits = !selected && pagePhotos > 0 && slots === pagePhotos;
           return (
             <div
               key={template.id}
-              className={`template-card ${selected ? 'selected' : ''} ${own ? 'template-card-own' : ''}`}
+              className={`template-card ${selected ? 'selected' : ''} ${own ? 'template-card-own' : ''} ${fits ? 'template-card-fits' : ''}`}
               data-testid={own ? 'own-template-card' : undefined}
+              data-template-id={template.id}
+              data-fits={fits || undefined}
               onClick={() => changePageTemplate(pageIndex, template.id)}
               title={own ? `${template.name} (eigene Vorlage)` : template.name}
             >
               <PageTemplatePreview template={template} width={previewW} height={previewH} fluid />
+              <span className="template-slot-count" title={slots === 1 ? '1 Bildplatz' : `${slots} Bildplätze`} aria-hidden="true">
+                {slots}
+              </span>
             </div>
           );
         })}

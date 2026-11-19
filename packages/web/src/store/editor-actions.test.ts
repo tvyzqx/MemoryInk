@@ -324,9 +324,33 @@ describe('tray „Zum Einsetzen“', () => {
     // text without a slot stays hidden on the page
     expect(content.find((c) => c.slotId === 'text')).toMatchObject({ text: 'Hallo' });
     expect(pending()).toEqual(['i2']);
+    // back to more slots: the free slot takes the photo from the tray again
     state().changePageTemplate(0, 't');
     expect(state().project!.pages[0]!.content.find((c) => c.slotId === 'a')).toMatchObject({ imageId: 'i1' });
-    expect(pending()).toEqual(['i2']);
+    expect(state().project!.pages[0]!.content.find((c) => c.slotId === 'b')).toMatchObject({ imageId: 'i2' });
+    expect(pending()).toEqual([]);
+  });
+
+  it('a layout with more slots takes photos not in the book, the tray first', () => {
+    useAppStore.setState({
+      builtInPageTemplates: [
+        ...state().builtInPageTemplates,
+        tpl('three', ['x', 'image'], ['y', 'image'], ['z', 'image']),
+        tpl('four', ['w', 'image'], ['x', 'image'], ['y', 'image'], ['z', 'image']),
+      ],
+    });
+    const extra = (id: string) => ({ ...state().project!.images[0]!, id, used: false, metadata: { ...state().project!.images[0]!.metadata, filename: `${id}.jpg` } });
+    useAppStore.setState({ project: { ...state().project!, images: [...state().project!.images, extra('i4'), { ...extra('i5'), pending: true }] } });
+    state().changePageTemplate(0, 'three');
+    const onPage = () => state().project!.pages[0]!.content.flatMap((c) => (c.type === 'image' ? [c.imageId] : [])).sort();
+    expect(onPage()).toEqual(['i1', 'i2', 'i5']);
+    expect(pending()).toEqual([]);
+    state().changePageTemplate(0, 'four');
+    expect(onPage()).toEqual(['i1', 'i2', 'i4', 'i5']);
+    state().undo();
+    state().undo();
+    expect(onPage()).toEqual(['i1', 'i2']);
+    expect(pending()).toEqual(['i5']);
   });
 
   it('„Zurücklegen“ empties the tray, undoable', () => {
@@ -338,6 +362,71 @@ describe('tray „Zum Einsetzen“', () => {
     expect(used()).toEqual(['i3']);
     state().undo();
     expect(pending()).toEqual(['i1']);
+  });
+});
+
+describe('distributing photos', () => {
+  const tpl = (id: string, n: number) => ({
+    id,
+    name: id,
+    category: 'test',
+    slots: Array.from({ length: n }, (_, i) => ({ id: `s${i}`, type: 'image' as const, x: i * 10, y: 0, width: 10, height: 10 })),
+  });
+  const img = (id: string, date: string) => ({
+    id,
+    used: false,
+    metadata: { filename: `${id}.jpg`, path: `blob:${id}`, width: 100, height: 100, fileSize: 1, mimeType: 'image/jpeg', exif: { dateTaken: new Date(date) } },
+  });
+  const onPage = (i: number) => state().project!.pages[i]!.content.flatMap((c) => (c.type === 'image' ? [c.imageId] : []));
+
+  beforeEach(() => {
+    useAppStore.setState({
+      builtInPageTemplates: [tpl('one', 1), tpl('two', 2)],
+      bookTemplates: [{ id: 'b', name: 'b', category: 'x', defaultSize: { width: 200, height: 200, unit: 'mm' }, bleed: 3, coverTemplateId: 'one', pageSequence: [{ templateId: 'two', repeat: 'auto' }] }],
+    });
+    useAppStore.setState({
+      project: {
+        ...state().project!,
+        cover: { id: 'cover', templateId: 'one', content: [] },
+        images: [img('jan', '2024-01-01'), img('feb', '2024-02-01'), img('jun', '2024-06-01'), img('jul', '2024-07-01'), img('dec', '2024-12-01')],
+        pages: [
+          { id: 'p1', templateId: 'two', content: [{ slotId: 's0', type: 'image', imageId: 'jan' }] },
+          { id: 'p2', templateId: 'two', content: [{ slotId: 's0', type: 'image', imageId: 'jun' }] },
+        ],
+      },
+    });
+  });
+
+  it('fills the free slots of a page with the photo closest in time', () => {
+    expect(state().fillEmptySlots({ pageIndex: 1 })).toBe(1);
+    expect(onPage(1)).toEqual(['jun', 'jul']);
+    expect(onPage(0)).toEqual(['jan']);
+    expect(state().project!.images.find((i) => i.id === 'jul')!.used).toBe(true);
+  });
+
+  it('fills the free slots of the whole book', () => {
+    expect(state().fillEmptySlots('book')).toBe(2);
+    expect(onPage(0)).toEqual(['jan', 'feb']);
+    expect(onPage(1)).toEqual(['jun', 'jul']);
+    state().undo();
+    expect(onPage(0)).toEqual(['jan']);
+  });
+
+  it('reflows the photos from a page on over the existing layouts', () => {
+    state().setSlotImage(0, 's1', 'jun');
+    state().reflowFromPage(0);
+    expect(onPage(0)).toEqual(['jan', 'jun']);
+    // the second page had photos and gets none any more
+    expect(state().project!.pages).toHaveLength(1);
+  });
+
+  it('appends pages for the photos not in the book', () => {
+    expect(state().appendUnusedImages()).toBe(2);
+    expect(state().project!.pages.map((p) => p.templateId)).toEqual(['two', 'two', 'two', 'two']);
+    expect(onPage(2)).toEqual(['feb', 'jul']);
+    expect(onPage(3)).toEqual(['dec']);
+    expect(state().selectedPageIndex).toBe(3);
+    expect(state().appendUnusedImages()).toBe(0);
   });
 });
 

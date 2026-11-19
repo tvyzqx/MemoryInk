@@ -35,7 +35,7 @@ import {
   syncProjectTemplates,
   updateImageState,
   clearPending,
-  remapPageContent,
+  placedImageIds,
   selectionOrder,
   selectionToPageIndex,
 } from '@memoryink/core';
@@ -50,6 +50,14 @@ import {
   type StoredImage,
 } from './local-db.js';
 import { sha256Hex } from '../utils/hash.js';
+import {
+  appendPagesFor,
+  fillPageSlots,
+  orderByTime,
+  pageReferenceTime,
+  reflowPages,
+  relayoutPage,
+} from '@memoryink/layout-engine';
 
 // ============================================
 // History (Undo/Redo)
@@ -219,6 +227,16 @@ export interface AppState {
   setSelectedPageIndex: (index: number) => void;
   /** pageIndex: -1 = cover, -2 = back cover, 0..n-1 = content page */
   changePageTemplate: (pageIndex: number, templateId: string) => void;
+  /**
+   * Fill free image slots of the page (`page`) or of all pages (`book`) with photos not in the
+   * book: the tray „Zum Einsetzen“ first, then the other ones, each closest in time to the page.
+   * Returns the number of photos placed.
+   */
+  fillEmptySlots: (scope: { pageIndex: number } | 'book') => number;
+  /** Redistribute the photos from this content page on chronologically over the existing layouts (tray included) */
+  reflowFromPage: (pageIndex: number) => void;
+  /** New pages at the end for all photos not in the book; returns the number of new pages */
+  appendUnusedImages: () => number;
   /** Create the back cover page if it does not exist yet */
   ensureBackCover: () => void;
   /** Remove the designed back cover (it then only gets the cover colour); undoable */
@@ -401,6 +419,36 @@ function withImageState(
   state: Pick<AppState, 'customTemplates' | 'builtInPageTemplates'>,
 ): BookProject {
   return updateImageState(before, after, availablePageTemplates(state.builtInPageTemplates, after, state.customTemplates));
+}
+
+/** Everything the distribution functions need for the current project */
+function distribution(project: BookProject, state: Pick<AppState, 'customTemplates' | 'builtInPageTemplates' | 'bookTemplates'>) {
+  const templates = availablePageTemplates(state.builtInPageTemplates, project, state.customTemplates);
+  const templatesById = new Map(templates.map((t) => [t.id, t]));
+  const imagesById = new Map(project.images.map((img) => [img.id, img]));
+  const placed = placedImageIds(project, templates);
+  const size = { pageWidth: project.size.width, pageHeight: project.size.height };
+
+  /** Photos not in the book for a page: the tray first, each part closest in time to the page */
+  const candidatesFor = (pageIndex: number, exclude: ReadonlySet<string> = new Set()): ProjectImage[] => {
+    const ref = pageIndex >= 0 ? pageReferenceTime(project.pages, pageIndex, imagesById) : undefined;
+    const pool = project.images.filter((img) => !placed.has(img.id) && !exclude.has(img.id));
+    return [...orderByTime(pool.filter((img) => img.pending), ref), ...orderByTime(pool.filter((img) => !img.pending), ref)];
+  };
+
+  /** Templates for new pages: the book template's automatic ones, else those the book uses */
+  const autoTemplates = (): PageTemplate[] => {
+    const hasImages = (t: PageTemplate | undefined): t is PageTemplate => !!t && t.slots.some((sl) => sl.type === 'image');
+    const book = state.bookTemplates.find((b) => b.id === project.bookTemplateId);
+    const fromBook = (book?.pageSequence ?? []).filter((item) => item.repeat === 'auto').map((item) => templatesById.get(item.templateId));
+    const own = (project.templates ?? []).map((t) => templatesById.get(t.id));
+    const list = [...new Set([...fromBook, ...own].filter(hasImages))];
+    if (list.length > 0) return list;
+    const used = [...new Set(project.pages.map((p) => templatesById.get(p.templateId)).filter(hasImages))];
+    return used.length > 0 ? used : templates.filter((t) => t.category !== 'special' && hasImages(t));
+  };
+
+  return { templates, templatesById, imagesById, placed, size, candidatesFor, autoTemplates };
 }
 
 // ============================================
@@ -737,14 +785,83 @@ export const useAppStore = create<AppState>()(
         const page = getPageAt(state.project, pageIndex);
         if (!page || page.templateId === templateId) return state;
         pushHistory(state.project);
-        // the photos move into the new layout's slots in order; those without room go to the tray
-        const templates = availablePageTemplates(state.builtInPageTemplates, state.project, state.customTemplates);
-        const to = templates.find((t) => t.id === templateId);
-        const from = templates.find((t) => t.id === page.templateId);
-        const content = to ? remapPageContent(page, from, to) : page.content;
+        // the photos move into the new layout by orientation; free slots take photos not in the
+        // book (tray first, close in time), those without room go to the tray
+        const d = distribution(state.project, state);
+        const to = d.templatesById.get(templateId);
+        const from = d.templatesById.get(page.templateId);
+        const content = to
+          ? relayoutPage(page, from, to, d.candidatesFor(pageIndex), d.imagesById, d.size).content
+          : page.content;
         const project = withTemplates(setPageAt(state.project, pageIndex, { ...page, templateId, content }), state);
         return { project: { ...withImageState(state.project, project, state), updatedAt: new Date() } };
       }),
+
+    fillEmptySlots: (scope) => {
+      const state = get();
+      if (!state.project) return 0;
+      const d = distribution(state.project, state);
+      const indices = scope === 'book' ? state.project.pages.map((_, i) => i) : [scope.pageIndex];
+      let project = state.project;
+      const taken = new Set<string>();
+      for (const pageIndex of indices) {
+        const page = getPageAt(project, pageIndex);
+        const template = page && d.templatesById.get(page.templateId);
+        if (!page || !template) continue;
+        const { content, usedCandidateIds } = fillPageSlots(page, template, d.candidatesFor(pageIndex, taken), d.imagesById, d.size);
+        if (usedCandidateIds.length === 0) continue;
+        usedCandidateIds.forEach((id) => taken.add(id));
+        project = setPageAt(project, pageIndex, { ...page, content });
+      }
+      if (taken.size === 0) return 0;
+      pushHistory(state.project);
+      set({ project: { ...withImageState(state.project, project, state), updatedAt: new Date() } });
+      return taken.size;
+    },
+
+    reflowFromPage: (pageIndex) =>
+      set((state) => {
+        if (!state.project || pageIndex < 0 || pageIndex >= state.project.pages.length) return state;
+        const d = distribution(state.project, state);
+        const pages = reflowPages({
+          pages: state.project.pages,
+          start: pageIndex,
+          templates: d.templatesById,
+          imagesById: d.imagesById,
+          extraImages: state.project.images.filter((img) => img.pending && !d.placed.has(img.id)),
+          autoTemplates: d.autoTemplates(),
+          ...d.size,
+        });
+        pushHistory(state.project);
+        const project = withTemplates({ ...state.project, pages }, state);
+        return {
+          project: { ...withImageState(state.project, project, state), updatedAt: new Date() },
+          selectedPageIndex: Math.min(state.selectedPageIndex, pages.length),
+          activeSlotId: null,
+          extraSlotIds: [],
+        };
+      }),
+
+    appendUnusedImages: () => {
+      const state = get();
+      if (!state.project) return 0;
+      const d = distribution(state.project, state);
+      const images = state.project.images.filter((img) => !d.placed.has(img.id));
+      const previous = state.project.pages[state.project.pages.length - 1]?.templateId;
+      const added = appendPagesFor(images, d.autoTemplates(), d.size, previous);
+      if (added.length === 0) return 0;
+      pushHistory(state.project);
+      const first = state.project.pages.length;
+      const project = withTemplates({ ...state.project, pages: [...state.project.pages, ...added] }, state);
+      set({
+        project: { ...withImageState(state.project, project, state), updatedAt: new Date() },
+        // selection values are 1-based for content pages
+        selectedPageIndex: first + 1,
+        activeSlotId: null,
+        extraSlotIds: [],
+      });
+      return added.length;
+    },
 
     ensureBackCover: () =>
       set((state) => {

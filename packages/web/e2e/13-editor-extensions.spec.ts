@@ -8,7 +8,7 @@ import { goToEditStep, isolateTemplateLibrary } from './helpers.js';
 async function pageWithTwoImages(page: Page, dir: string) {
   await goToEditStep(page, dir, 2);
   await page.locator('[data-page="1"]').click();
-  await page.locator('.sidebar-right .template-card[title="Zwei Querformat"]').click();
+  await page.locator('.sidebar-right .template-card[data-template-id="two-landscape"]').click();
   const preview = page.getByTestId('page-preview');
   const slots = preview.locator('.slot-container');
   await expect(slots).toHaveCount(2);

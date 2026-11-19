@@ -44,7 +44,7 @@ export function slotOrientation(slot: SlotDefinition, pageWidth: number, pageHei
   return getImageOrientation(slot.width * pageWidth, slot.height * pageHeight);
 }
 
-function imageOrientation(img: ProjectImage): ImageOrientation {
+export function imageOrientation(img: ProjectImage): ImageOrientation {
   return getImageOrientation(img.metadata.width || 1, img.metadata.height || 1);
 }
 
@@ -61,14 +61,14 @@ export function sortChronologically(images: ProjectImage[]): ProjectImage[] {
   );
 }
 
-function orientationScore(img: ImageOrientation, slot: ImageOrientation): number {
+export function orientationScore(img: ImageOrientation, slot: ImageOrientation): number {
   if (img === slot) return 2;
   if (img === 'square' || slot === 'square') return 1;
   return 0;
 }
 
 /** How many images beyond the slot count may be considered (small reordering) */
-const LOOKAHEAD = 2;
+export const LOOKAHEAD = 2;
 
 /**
  * Assign images to the image slots of a template.
@@ -120,6 +120,45 @@ function withTitle(template: PageTemplate, content: AnySlotContent[], title?: st
   const textSlot = template.slots.find((s) => s.type === 'text');
   if (!title || !textSlot) return content;
   return [...content, { slotId: textSlot.id, type: 'text', text: title }];
+}
+
+/**
+ * Pages for the images of `queue` (taken from the front, the queue is emptied as far as the
+ * templates allow): for each page the template that fits the next images best is chosen,
+ * avoiding a repeat of the previous template (`previousTemplateId` for the first page).
+ */
+export function layoutAutoPages(
+  queue: ProjectImage[],
+  autoTemplates: readonly PageTemplate[],
+  pageWidth: number,
+  pageHeight: number,
+  previousTemplateId?: string,
+): Page[] {
+  const templates = autoTemplates.filter((t) => imageSlotCount(t) > 0);
+  const pages: Page[] = [];
+  let previous = previousTemplateId;
+  let rotation = 0;
+  while (queue.length > 0 && templates.length > 0) {
+    const candidates = templates
+      .map((t, i) => {
+        const slots = imageSlotCount(t);
+        const { score } = fillTemplate(t, queue, pageWidth, pageHeight);
+        // normalised fit (0..1), prefer filling all slots, avoid repeating the previous layout
+        const fit = score / (2 * slots);
+        const fills = Math.min(slots, queue.length) / slots;
+        const repeatPenalty = t.id === previous ? 0.5 : 0;
+        const rotationBonus = (i - rotation + templates.length) % templates.length === 0 ? 0.15 : 0;
+        return { t, value: fit + fills - repeatPenalty + rotationBonus };
+      })
+      .sort((a, b) => b.value - a.value);
+    const chosen = candidates[0]!.t;
+    const { content, taken } = fillTemplate(chosen, queue, pageWidth, pageHeight);
+    for (const img of taken) queue.splice(queue.indexOf(img), 1);
+    pages.push({ id: generateId(), templateId: chosen.id, content });
+    previous = chosen.id;
+    rotation = (rotation + 1) % templates.length;
+  }
+  return pages;
 }
 
 /**
@@ -194,25 +233,16 @@ export function generateBookLayout(input: BookLayoutInput): BookLayoutOutput {
   }
 
   // Auto templates: choose the best fit for the next images, rotate for variety
-  let previous: string | undefined = pages[pages.length - 1]?.templateId;
-  let rotation = 0;
-  while (queue.length > 0 && autoTemplates.length > 0) {
-    const candidates = autoTemplates
-      .map((t, i) => {
-        const slots = imageSlotCount(t);
-        const { score } = fillTemplate(t, queue, pageWidth, pageHeight);
-        // normalised fit (0..1), prefer filling all slots, avoid repeating the previous layout
-        const fit = slots > 0 ? score / (2 * slots) : 0;
-        const fills = Math.min(slots, queue.length) / slots;
-        const repeatPenalty = t.id === previous ? 0.5 : 0;
-        const rotationBonus = ((i - rotation + autoTemplates.length) % autoTemplates.length === 0) ? 0.15 : 0;
-        return { t, value: fit + fills - repeatPenalty + rotationBonus };
-      })
-      .sort((a, b) => b.value - a.value);
-    const chosen = candidates[0]!.t;
-    pushPage(chosen);
-    previous = chosen.id;
-    rotation = (rotation + 1) % autoTemplates.length;
+  const firstAuto = pages.length;
+  for (const page of layoutAutoPages(queue, autoTemplates, pageWidth, pageHeight, pages[pages.length - 1]?.templateId)) {
+    for (const c of page.content) if (c.type === 'image') used.add(c.imageId);
+    pages.push(page);
+  }
+  // the title goes onto the first page if the sequence had no page before the auto part
+  const firstAutoPage = pages[firstAuto];
+  const firstAutoTemplate = firstAutoPage && pageTemplates.get(firstAutoPage.templateId);
+  if (!titleUsed && title && firstAuto === 0 && firstAutoPage && firstAutoTemplate?.slots.some((s) => s.type === 'text')) {
+    firstAutoPage.content = withTitle(firstAutoTemplate, firstAutoPage.content, title);
   }
 
   // ---- Back cover: the largest image slot gets a photo no page uses (best orientation),

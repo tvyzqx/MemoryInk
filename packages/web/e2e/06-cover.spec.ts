@@ -21,7 +21,7 @@ test.describe('Umschlag (Cover & Rückseite)', () => {
     await expect(page.getByText('Cover', { exact: true }).last()).toBeVisible();
 
     // switch the cover to the "Titelseite" template (image + title + subtitle)
-    await page.locator('.sidebar-right .template-card[title="Titelseite"]').click();
+    await page.locator('.sidebar-right .template-card[data-template-id="title-page"]').click();
     const preview = page.getByTestId('page-preview');
     await expect(preview.locator('.slot-container')).toHaveCount(3);
 
@@ -100,7 +100,7 @@ test.describe('Umschlag (Cover & Rückseite)', () => {
 
     // only offered on the back cover
     await page.locator('[data-page="cover"]').click();
-    await page.locator('.sidebar-right .template-card[title="Titelseite"]').click();
+    await page.locator('.sidebar-right .template-card[data-template-id="title-page"]').click();
     await preview.locator('.slot-container').nth(1).click();
     await expect(page.locator('.text-toolbar')).toBeVisible();
     await expect(page.getByTestId('suggest-text')).toHaveCount(0);

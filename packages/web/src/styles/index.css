@@ -1565,6 +1565,60 @@ button.album-card {
   color: var(--color-text);
 }
 
+/* Automatic placement of photos */
+.distribute-panel {
+  margin-bottom: var(--spacing-md);
+}
+
+.distribute-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--spacing-xs);
+}
+
+.distribute-actions .btn {
+  font-size: 0.75rem;
+  padding: 0.3rem 0.4rem;
+  white-space: normal;
+  line-height: 1.2;
+}
+
+.distribute-message:empty {
+  display: none;
+}
+
+.distribute-message {
+  margin-top: var(--spacing-xs);
+}
+
+/* Layout cards: number of image slots, marked when it matches the photos of the page */
+.template-grid-compact .template-card {
+  position: relative;
+}
+
+.template-slot-count {
+  position: absolute;
+  left: 3px;
+  bottom: 2px;
+  min-width: 1rem;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.65);
+  color: white;
+  font-size: 0.6rem;
+  line-height: 1rem;
+  text-align: center;
+  pointer-events: none;
+}
+
+.template-card.template-card-fits {
+  border-color: #16a34a;
+}
+
+.template-card-fits .template-slot-count {
+  background: #16a34a;
+}
+
 /* Tray „Zum Einsetzen“: photos taken out of the book */
 .image-tray {
   margin-bottom: var(--spacing-lg);
