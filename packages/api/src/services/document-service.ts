@@ -69,6 +69,9 @@ function checkPage(page: unknown, where: string, errors: string[], pageIds: Set<
   if (!isValidTemplateId(page.templateId)) errors.push(`${where}.templateId ungültig`);
   if (!parsePageContent(page.content)) errors.push(`${where}.content ungültig`);
   if (page.background !== undefined && !isPageColor(page.background)) errors.push(`${where}.background ungültig`);
+  if (page.chapterId !== undefined && (typeof page.chapterId !== 'string' || !CLIENT_ID.test(page.chapterId))) {
+    errors.push(`${where}.chapterId ungültig`);
+  }
 }
 
 /**

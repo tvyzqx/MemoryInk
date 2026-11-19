@@ -103,6 +103,11 @@ export function PageList({ strip = false }: { strip?: boolean }) {
         const template = pageTemplates.find((t) => t.id === page.templateId);
         const isDragging = dragIndex === index;
         const isDropTarget = dropTarget === index && dropTarget !== dragIndex;
+        // first page of a chapter (selection values are 1-based for content pages)
+        const chapterStart = index > 0 && !!page.chapterId && project.pages[index - 2]?.chapterId !== page.chapterId;
+        const chapterTitle = chapterStart
+          ? page.content.flatMap((c) => (c.type === 'text' && c.text.trim() ? [c.text.trim()] : []))[0]
+          : undefined;
 
         return (
           <div
@@ -123,6 +128,11 @@ export function PageList({ strip = false }: { strip?: boolean }) {
             }}
           >
             <PageMiniature page={page} template={template} project={project} />
+            {chapterStart && (
+              <div className="page-chapter-badge" data-testid="chapter-start" title={chapterTitle ? `Kapitel: ${chapterTitle}` : 'Kapitelanfang'}>
+                Kapitel
+              </div>
+            )}
             <div
               style={{
                 position: 'absolute',

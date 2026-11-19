@@ -345,3 +345,4 @@ export function suggestTemplates(
 }
 export * from './book-layout.js';
 export * from './distribute.js';
+export * from './chapters.js';

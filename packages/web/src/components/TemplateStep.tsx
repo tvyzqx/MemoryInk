@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { generateBookLayout } from '@memoryink/layout-engine';
+import { generateBookLayout, groupIntoChapters, type ChapterMode } from '@memoryink/layout-engine';
 import { useAppStore, syncOwnTemplates } from '../store';
 import { PageTemplatePreview } from './PageTemplatePreview';
 import { autoLayoutCandidates, readExcludedAutoTemplates, writeExcludedAutoTemplates } from '../utils/auto-templates';
@@ -40,6 +40,11 @@ export function TemplateStep() {
   const ownCandidates = useMemo(() => autoLayoutCandidates(customTemplates), [customTemplates]);
   const [excluded, setExcluded] = useState<Set<string>>(readExcludedAutoTemplates);
   const ownSelected = ownCandidates.filter((t) => !excluded.has(t.id));
+  const [chapterMode, setChapterMode] = useState<ChapterMode | null>(null);
+  const chapterCounts = useMemo(() => {
+    const images = project?.images ?? [];
+    return { day: groupIntoChapters(images, 'day').length, place: groupIntoChapters(images, 'place').length };
+  }, [project?.images]);
 
   const toggleOwn = (id: string) => {
     setExcluded((prev) => {
@@ -80,6 +85,7 @@ export function TemplateStep() {
       pageHeight: selectedTemplate.defaultSize.height,
       title: project.name,
       extraAutoTemplates: ownSelected,
+      ...(chapterMode && { chapters: chapterMode }),
     });
     const used = new Set(usedImageIds);
 
@@ -279,6 +285,32 @@ export function TemplateStep() {
           </div>
         </section>
       )}
+
+      <section className="chapter-choice" data-testid="chapter-choice">
+        <h3>Kapitel</h3>
+        <p>Jedes Kapitel beginnt mit einer Seite aus Foto und Titel; Fotos verschiedener Kapitel teilen sich keine Seite.</p>
+        <div className="chapter-options" role="radiogroup" aria-label="Kapitel">
+          {(
+            [
+              [null, 'Keine', 'Alle Fotos fortlaufend'],
+              ['day', 'Nach Tag', `${chapterCounts.day} Kapitel – eins pro Aufnahmetag`],
+              ['place', 'Nach Ort', `${chapterCounts.place} Kapitel – neu ab ~25 km Entfernung (GPS)`],
+            ] as const
+          ).map(([mode, label, hint]) => (
+            <label key={label} className={`chapter-option ${chapterMode === mode ? 'selected' : ''}`}>
+              <input
+                type="radio"
+                name="chapter-mode"
+                checked={chapterMode === mode}
+                onChange={() => setChapterMode(mode)}
+                data-testid={`chapter-mode-${mode ?? 'none'}`}
+              />
+              <span className="chapter-option-label">{label}</span>
+              <span className="chapter-option-hint">{hint}</span>
+            </label>
+          ))}
+        </div>
+      </section>
 
       <p style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem' }}>
         {project?.images.length ?? 0} Bilder werden automatisch auf Seiten verteilt

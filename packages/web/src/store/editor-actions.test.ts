@@ -428,6 +428,54 @@ describe('distributing photos', () => {
     expect(state().selectedPageIndex).toBe(3);
     expect(state().appendUnusedImages()).toBe(0);
   });
+
+  it('arranges the book in chapters, keeps photo edits, dissolves them again', () => {
+    const caption = {
+      id: 'image-with-caption',
+      name: 'Bild + Beschriftung',
+      category: 'mixed',
+      slots: [
+        { id: 'main', type: 'image' as const, x: 0, y: 0, width: 100, height: 80 },
+        { id: 'title', type: 'text' as const, x: 0, y: 85, width: 100, height: 10 },
+      ],
+    };
+    useAppStore.setState({ builtInPageTemplates: [tpl('one', 1), tpl('two', 2), caption] });
+    state().setSlotImageEdits(0, 's0', { filter: 'sepia' });
+    useAppStore.setState({
+      project: {
+        ...state().project!,
+        images: state().project!.images.map((i) => (i.id === 'feb' ? { ...i, pending: true } : i)),
+        // a photo on the cover still gets its chapter
+        cover: { id: 'cover', templateId: 'one', content: [{ slotId: 's0', type: 'image', imageId: 'jun' }] },
+      },
+    });
+    // jan + jun on pages, feb in the tray; jul and dec stay out of the book
+    expect(state().applyChapters('day')).toBe(3);
+    const pages = state().project!.pages;
+    expect(pages.map((p) => p.templateId)).toEqual(['image-with-caption', 'image-with-caption', 'image-with-caption']);
+    expect(pages.map((_, i) => onPage(i))).toEqual([['jan'], ['feb'], ['jun']]);
+    expect(new Set(pages.map((p) => p.chapterId)).size).toBe(3);
+    expect(pages[0]!.content.find((c) => c.type === 'text')).toMatchObject({ text: 'Montag, 1. Januar 2024' });
+    expect(slot(0, 'main')!.filter).toBe('sepia');
+    expect(state().project!.images.find((i) => i.id === 'jul')!.used).toBe(false);
+
+    // unused photos go to the end of the chapter nearest in time
+    expect(state().appendUnusedImages()).toBe(1);
+    expect(state().project!.pages.map((_, i) => onPage(i))).toEqual([['jan'], ['feb'], ['jun'], ['jul', 'dec']]);
+    expect(state().project!.pages[3]!.chapterId).toBe(pages[2]!.chapterId);
+
+    // a page added after a chapter page belongs to that chapter
+    state().addPage(1, 'two');
+    expect(state().project!.pages[1]!.chapterId).toBe(pages[0]!.chapterId);
+
+    state().applyChapters(null);
+    expect(state().project!.pages.some((p) => p.chapterId)).toBe(false);
+    state().undo();
+    state().undo();
+    state().undo();
+    state().undo();
+    expect(state().project!.pages.map((p) => p.id)).toEqual(['p1', 'p2']);
+  });
 });
 
 describe('tap to place (touch instead of drag & drop)', () => {

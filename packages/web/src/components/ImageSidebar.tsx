@@ -128,6 +128,7 @@ export function DistributePanel() {
   const fillEmptySlots = useAppStore((s) => s.fillEmptySlots);
   const reflowFromPage = useAppStore((s) => s.reflowFromPage);
   const appendUnusedImages = useAppStore((s) => s.appendUnusedImages);
+  const applyChapters = useAppStore((s) => s.applyChapters);
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -149,6 +150,7 @@ export function DistributePanel() {
       notInBook: project.images.filter((img) => !placed.has(img.id)).length,
       freeOnPage: free(getPageAt(project, selectionToPageIndex(selectedPageIndex))),
       freeInBook: project.pages.reduce((sum, page) => sum + free(page), 0),
+      chapters: new Set(project.pages.flatMap((p) => (p.chapterId ? [p.chapterId] : []))).size,
     };
   }, [project, pageTemplates, selectedPageIndex]);
 
@@ -204,10 +206,53 @@ export function DistributePanel() {
             const n = appendUnusedImages();
             setMessage(n === 1 ? '1 neue Seite angehängt.' : `${n} neue Seiten angehängt.`);
           }}
-          title="Für alle Fotos, die noch nicht im Buch sind, neue Seiten mit passenden Layouts anhängen"
+          title={
+            counts.chapters > 0
+              ? 'Für alle Fotos, die noch nicht im Buch sind, neue Seiten am Ende des zeitlich passenden Kapitels einfügen'
+              : 'Für alle Fotos, die noch nicht im Buch sind, neue Seiten mit passenden Layouts anhängen'
+          }
         >
           Unbenutzte anhängen{counts.notInBook > 0 ? ` (${counts.notInBook})` : ''}
         </button>
+      </div>
+      <div className="section-title distribute-subtitle">
+        Kapitel{counts.chapters > 0 ? ` (${counts.chapters})` : ''}
+      </div>
+      <div className="distribute-actions">
+        {(
+          [
+            ['day', 'Nach Tag', 'ein Kapitel pro Aufnahmetag'],
+            ['place', 'Nach Ort', 'neues Kapitel ab ~25 km Entfernung (GPS)'],
+          ] as const
+        ).map(([mode, label, hint]) => (
+          <button
+            key={mode}
+            type="button"
+            className="btn btn-secondary"
+            data-testid={`chapters-${mode}`}
+            onClick={() => {
+              const n = applyChapters(mode);
+              setMessage(`${n === 1 ? '1 Kapitel' : `${n} Kapitel`} angelegt – Rückgängig stellt den alten Stand wieder her.`);
+            }}
+            title={`Buch in Kapitel gliedern (${hint}): die Seiten nach der Titelseite werden mit Kapitel-Auftaktseiten neu aufgebaut`}
+          >
+            {label}
+          </button>
+        ))}
+        {counts.chapters > 0 && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            data-testid="chapters-dissolve"
+            onClick={() => {
+              applyChapters(null);
+              setMessage('Kapitel aufgelöst – die Seiten bleiben, Fotos werden wieder über Kapitelgrenzen verteilt.');
+            }}
+            title="Die Kapitel-Zuordnung der Seiten entfernen; Seiten und Titel bleiben"
+          >
+            Kapitel auflösen
+          </button>
+        )}
       </div>
       <p className="sidebar-hint distribute-message" role="status" aria-live="polite">
         {message}

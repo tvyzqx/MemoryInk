@@ -1929,6 +1929,74 @@ button.album-card {
   gap: var(--spacing-sm);
 }
 
+.distribute-subtitle {
+  margin-top: var(--spacing-sm);
+}
+
+/* Page list: start of a chapter */
+.page-chapter-badge {
+  position: absolute;
+  top: 0.25rem;
+  left: 0.25rem;
+  font-size: 0.5625rem;
+  font-weight: 600;
+  background: var(--color-primary);
+  color: white;
+  padding: 0.0625rem 0.25rem;
+  border-radius: 0.125rem;
+  pointer-events: none;
+}
+
+/* Book template step: chapters by day / place */
+.chapter-choice {
+  max-width: 1000px;
+  width: 100%;
+}
+
+.chapter-choice h3 {
+  margin: 0 0 var(--spacing-xs);
+  font-size: 1rem;
+}
+
+.chapter-choice p {
+  margin: 0 0 var(--spacing-sm);
+  font-size: 0.875rem;
+  color: var(--color-text-muted);
+}
+
+.chapter-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+}
+
+.chapter-option {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: var(--spacing-xs);
+  align-items: center;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  min-width: 12rem;
+}
+
+.chapter-option.selected {
+  border-color: var(--color-primary);
+}
+
+.chapter-option-label {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.chapter-option-hint {
+  grid-column: 2;
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+}
+
 /* Book template step: own templates in the automatic layout */
 .own-auto-templates {
   max-width: 1000px;

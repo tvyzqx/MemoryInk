@@ -260,13 +260,77 @@ export interface ReflowInput extends PageSize {
   autoTemplates: readonly PageTemplate[];
 }
 
+/** Consecutive pages with the same `chapterId` (pages without chapter form runs as well) */
+export function chapterRuns(pages: readonly Page[]): Page[][] {
+  const runs: Page[][] = [];
+  for (const page of pages) {
+    const last = runs[runs.length - 1];
+    if (last && last[0]!.chapterId === page.chapterId) last.push(page);
+    else runs.push([page]);
+  }
+  return runs;
+}
+
+/**
+ * For each run the index of the run a photo belongs to by time: the run whose photos' time
+ * range contains it or is nearest; undated photos go to the last run.
+ */
+function assignToRuns(
+  runs: readonly (readonly Page[])[],
+  images: readonly ProjectImage[],
+  templates: ReadonlyMap<string, PageTemplate>,
+  imagesById: ReadonlyMap<string, ProjectImage>,
+): ProjectImage[][] {
+  const ranges = runs.map((run) => {
+    const times = run.flatMap((page) => {
+      const t = templates.get(page.templateId);
+      return t ? visibleImages(page, t, imagesById).flatMap((i) => takenAt(i.img) ?? []) : [];
+    });
+    return times.length > 0 ? { min: Math.min(...times), max: Math.max(...times) } : undefined;
+  });
+  const out = runs.map((): ProjectImage[] => []);
+  for (const img of images) {
+    const t = takenAt(img);
+    let best = runs.length - 1;
+    if (t !== undefined) {
+      let bestDistance = Number.POSITIVE_INFINITY;
+      ranges.forEach((r, i) => {
+        if (!r) return;
+        const d = t < r.min ? r.min - t : t > r.max ? t - r.max : 0;
+        if (d < bestDistance) {
+          bestDistance = d;
+          best = i;
+        }
+      });
+    }
+    out[best]?.push(img);
+  }
+  return out;
+}
+
 /**
  * Redistribute the photos of the pages from `start` on (plus `extraImages`, each photo once) chronologically over
  * these pages, keeping each page's template and its text. Photos left over get new pages at the
  * end; pages that had photos and get none any more (at the end) are removed unless they hold text.
+ * Chapters (`Page.chapterId`) are kept apart: each chapter is redistributed on its own, new
+ * pages go to the end of their chapter and the extra photos to the chapter nearest in time.
  */
 export function reflowPages(input: ReflowInput): Page[] {
   const { pages, start, templates, imagesById } = input;
+  const result: Page[] = pages.slice(0, start);
+  const runs = chapterRuns(pages.slice(start));
+  const extraImages = input.extraImages ?? [];
+  if (runs.length === 0) {
+    const previous = result[result.length - 1]?.templateId;
+    return [...result, ...appendPagesFor(extraImages, input.autoTemplates, input, previous)];
+  }
+  const extra = assignToRuns(runs, extraImages, templates, imagesById);
+  runs.forEach((run, i) => result.push(...reflowRun(run, extra[i]!, input, result[result.length - 1]?.templateId)));
+  return result;
+}
+
+function reflowRun(run: readonly Page[], extraImages: readonly ProjectImage[], input: ReflowInput, previousTemplateId: string | undefined): Page[] {
+  const { templates, imagesById } = input;
   const size: PageSize = { pageWidth: input.pageWidth, pageHeight: input.pageHeight };
   // a photo shown twice in this part of the book is placed once
   const items: Item[] = [];
@@ -276,15 +340,15 @@ export function reflowPages(input: ReflowInput): Page[] {
     seen.add(item.img.id);
     items.push(item);
   };
-  for (const page of pages.slice(start)) {
+  for (const page of run) {
     const template = templates.get(page.templateId);
     if (template) visibleImages(page, template, imagesById).forEach(add);
   }
-  for (const img of input.extraImages ?? []) add({ img });
+  for (const img of extraImages) add({ img });
   const queue = items.sort((a, b) => chronoCompare(a.img, b.img));
 
-  const result: Page[] = pages.slice(0, start);
-  for (const page of pages.slice(start)) {
+  const result: Page[] = [];
+  for (const page of run) {
     const template = templates.get(page.templateId);
     if (!template) {
       result.push(page);
@@ -304,10 +368,47 @@ export function reflowPages(input: ReflowInput): Page[] {
     result.push({ ...page, content });
   }
   if (queue.length > 0) {
-    const previous = result[result.length - 1]?.templateId;
-    result.push(...appendPagesFor(queue.map((i) => i.img), input.autoTemplates, size, previous));
+    const previous = result[result.length - 1]?.templateId ?? previousTemplateId;
+    const chapterId = run[0]?.chapterId;
+    const added = appendPagesFor(queue.map((i) => i.img), input.autoTemplates, size, previous);
+    result.push(...added.map((p) => (chapterId ? { ...p, chapterId } : p)));
   }
   return result;
+}
+
+/**
+ * Insert new pages for photos not in the book: in a book with chapters each photo goes to the
+ * chapter nearest in time (new pages at the chapter's end), otherwise all pages are appended.
+ * Returns the new list of pages and the index of the first new page (-1: none).
+ */
+export function insertPagesFor(
+  pages: readonly Page[],
+  images: readonly ProjectImage[],
+  templates: ReadonlyMap<string, PageTemplate>,
+  imagesById: ReadonlyMap<string, ProjectImage>,
+  autoTemplates: readonly PageTemplate[],
+  size: PageSize,
+): { pages: Page[]; firstNew: number } {
+  if (!pages.some((p) => p.chapterId)) {
+    const added = appendPagesFor(images, autoTemplates, size, pages[pages.length - 1]?.templateId);
+    return { pages: [...pages, ...added], firstNew: added.length > 0 ? pages.length : -1 };
+  }
+  const runs = chapterRuns(pages);
+  // photos only go into chapters, not into pages without one (e.g. the title page)
+  const chapterRunIndexes = runs.flatMap((run, i) => (run[0]!.chapterId ? [i] : []));
+  const byChapter = assignToRuns(chapterRunIndexes.map((i) => runs[i]!), images, templates, imagesById);
+  const result: Page[] = [];
+  let firstNew = -1;
+  runs.forEach((run, i) => {
+    result.push(...run);
+    const k = chapterRunIndexes.indexOf(i);
+    const imgs = k >= 0 ? byChapter[k]! : [];
+    if (imgs.length === 0) return;
+    const added = appendPagesFor(imgs, autoTemplates, size, run[run.length - 1]!.templateId);
+    if (added.length > 0 && firstNew < 0) firstNew = result.length;
+    result.push(...added.map((p) => ({ ...p, chapterId: run[0]!.chapterId })));
+  });
+  return { pages: result, firstNew };
 }
 
 /** New pages for photos (in chronological order) with fitting templates from `autoTemplates` */

@@ -9,7 +9,11 @@ export async function readExif(file: File): Promise<ExifData> {
   const fallback: ExifData = { dateTaken: new Date(file.lastModified) };
   try {
     const tags = await exifr.parse(file, {
-      pick: ['DateTimeOriginal', 'CreateDate', 'Make', 'Model', 'Orientation', 'ISO', 'FNumber', 'ExposureTime', 'FocalLength'],
+      // the GPS tags must be picked as well, otherwise exifr computes no latitude/longitude
+      pick: [
+        'DateTimeOriginal', 'CreateDate', 'Make', 'Model', 'Orientation', 'ISO', 'FNumber', 'ExposureTime', 'FocalLength',
+        'GPSLatitude', 'GPSLatitudeRef', 'GPSLongitude', 'GPSLongitudeRef',
+      ],
       gps: true,
       translateValues: false,
     });

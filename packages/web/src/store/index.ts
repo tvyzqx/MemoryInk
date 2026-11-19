@@ -51,12 +51,16 @@ import {
 } from './local-db.js';
 import { sha256Hex } from '../utils/hash.js';
 import {
-  appendPagesFor,
+  CHAPTER_TEMPLATE_ID,
   fillPageSlots,
+  groupIntoChapters,
+  insertPagesFor,
+  layoutChapterPages,
   orderByTime,
   pageReferenceTime,
   reflowPages,
   relayoutPage,
+  type ChapterMode,
 } from '@memoryink/layout-engine';
 
 // ============================================
@@ -235,8 +239,18 @@ export interface AppState {
   fillEmptySlots: (scope: { pageIndex: number } | 'book') => number;
   /** Redistribute the photos from this content page on chronologically over the existing layouts (tray included) */
   reflowFromPage: (pageIndex: number) => void;
-  /** New pages at the end for all photos not in the book; returns the number of new pages */
+  /**
+   * New pages for all photos not in the book (at the end, or in a book with chapters at the end
+   * of the chapter nearest in time); returns the number of new pages
+   */
   appendUnusedImages: () => number;
+  /**
+   * Arrange the book in chapters by day or by place: the leading pages of the book template's
+   * fixed sequence (title page …) stay, all other pages are rebuilt from their photos and the
+   * tray, each chapter with an opening page. `null` dissolves the chapters (pages stay).
+   * Undoable; returns the number of chapters.
+   */
+  applyChapters: (mode: ChapterMode | null) => number;
   /** Create the back cover page if it does not exist yet */
   ensureBackCover: () => void;
   /** Remove the designed back cover (it then only gets the cover colour); undoable */
@@ -847,20 +861,85 @@ export const useAppStore = create<AppState>()(
       if (!state.project) return 0;
       const d = distribution(state.project, state);
       const images = state.project.images.filter((img) => !d.placed.has(img.id));
-      const previous = state.project.pages[state.project.pages.length - 1]?.templateId;
-      const added = appendPagesFor(images, d.autoTemplates(), d.size, previous);
-      if (added.length === 0) return 0;
+      const { pages, firstNew } = insertPagesFor(state.project.pages, images, d.templatesById, d.imagesById, d.autoTemplates(), d.size);
+      const added = pages.length - state.project.pages.length;
+      if (added === 0) return 0;
       pushHistory(state.project);
-      const first = state.project.pages.length;
-      const project = withTemplates({ ...state.project, pages: [...state.project.pages, ...added] }, state);
+      const project = withTemplates({ ...state.project, pages }, state);
       set({
         project: { ...withImageState(state.project, project, state), updatedAt: new Date() },
         // selection values are 1-based for content pages
-        selectedPageIndex: first + 1,
+        selectedPageIndex: firstNew + 1,
         activeSlotId: null,
         extraSlotIds: [],
       });
-      return added.length;
+      return added;
+    },
+
+    applyChapters: (mode) => {
+      const state = get();
+      const current = state.project;
+      if (!current) return 0;
+      if (mode === null) {
+        if (!current.pages.some((p) => p.chapterId)) return 0;
+        pushHistory(current);
+        const pages = current.pages.map(({ chapterId: _chapterId, ...page }) => page);
+        set({ project: { ...current, pages, updatedAt: new Date() } });
+        return 0;
+      }
+      const d = distribution(current, state);
+      // leading pages of the book template's fixed sequence (title page …) stay
+      const book = state.bookTemplates.find((b) => b.id === current.bookTemplateId);
+      const fixed = (book?.pageSequence ?? []).flatMap((item) =>
+        item.repeat === 'auto' ? [] : Array<string>(item.repeat === 'once' ? 1 : Math.max(0, item.repeat)).fill(item.templateId),
+      );
+      let keep = 0;
+      while (keep < fixed.length && keep < current.pages.length) {
+        const page = current.pages[keep]!;
+        if (page.chapterId || page.templateId !== fixed[keep]) break;
+        keep++;
+      }
+      const kept = current.pages.slice(0, keep);
+      // photos on content pages only: the cover photos may appear inside the book again
+      const onPages = (pages: Page[]) => placedImageIds({ cover: { id: '', templateId: '', content: [] }, pages }, d.templates);
+      const keptPlaced = onPages(kept);
+      const rebuilt = onPages(current.pages.slice(keep));
+      const images = current.images.filter(
+        (img) => !keptPlaced.has(img.id) && (rebuilt.has(img.id) || (img.pending && !d.placed.has(img.id))),
+      );
+      const chapters = groupIntoChapters(images, mode);
+      if (chapters.length === 0) return 0;
+      const newPages = layoutChapterPages(
+        chapters,
+        d.templatesById.get(CHAPTER_TEMPLATE_ID),
+        d.autoTemplates(),
+        d.size.pageWidth,
+        d.size.pageHeight,
+        kept[kept.length - 1]?.templateId,
+      );
+      // photo edits (rotation, mirroring, filter, fit) move with the photo
+      const edits = new Map<string, ImageSlotContent>();
+      for (const page of current.pages.slice(keep)) {
+        for (const c of page.content) if (c.type === 'image' && c.imageId && !edits.has(c.imageId)) edits.set(c.imageId, c);
+      }
+      const withEdits = newPages.map((page) => ({
+        ...page,
+        content: page.content.map((c) => {
+          const old = c.type === 'image' ? edits.get(c.imageId) : undefined;
+          if (!old || c.type !== 'image') return c;
+          const { rotation, flipX, filter, fit } = old;
+          return { ...c, ...(rotation && { rotation }), ...(flipX && { flipX }), ...(filter && { filter }), ...(fit && { fit }) };
+        }),
+      }));
+      pushHistory(current);
+      const project = withTemplates({ ...current, pages: [...kept, ...withEdits] }, state);
+      set({
+        project: { ...withImageState(current, project, state), updatedAt: new Date() },
+        selectedPageIndex: keep + 1,
+        activeSlotId: null,
+        extraSlotIds: [],
+      });
+      return chapters.length;
     },
 
     ensureBackCover: () =>
@@ -891,10 +970,13 @@ export const useAppStore = create<AppState>()(
       set((state) => {
         if (!state.project) return state;
         pushHistory(state.project);
+        // a page inserted after a chapter page belongs to that chapter
+        const chapterId = state.project.pages[position - 1]?.chapterId;
         const newPage: Page = {
           id: generateId(),
           templateId,
           content: [],
+          ...(chapterId && { chapterId }),
         };
         const pages = [...state.project.pages];
         pages.splice(position, 0, newPage);

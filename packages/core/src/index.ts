@@ -267,6 +267,11 @@ export interface Page {
   content: AnySlotContent[];
   /** Page colour (`#rrggbb`) — overrides the template background; absent: template colour */
   background?: string;
+  /**
+   * Chapter the page belongs to (consecutive pages with the same id form the chapter; the first
+   * one is its opening page). Distributing photos never mixes chapters. Absent: no chapter.
+   */
+  chapterId?: string;
 }
 
 export interface BookProject {

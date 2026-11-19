@@ -9,6 +9,7 @@ import {
   type SlotDefinition,
   type AnySlotContent,
 } from '@memoryink/core';
+import { CHAPTER_TEMPLATE_ID, groupIntoChapters, layoutChapterPages, type ChapterMode } from './chapters.js';
 
 // ============================================
 // Book layout v2 — works with ProjectImage IDs
@@ -29,6 +30,12 @@ export interface BookLayoutInput {
    * ids already in the pool are skipped.
    */
   extraAutoTemplates?: readonly PageTemplate[];
+  /**
+   * Group the photos of the 'auto' part into chapters (by day or by place); each chapter starts
+   * with an opening page from `chapterTemplateId` (default: CHAPTER_TEMPLATE_ID) if available.
+   */
+  chapters?: ChapterMode;
+  chapterTemplateId?: string;
 }
 
 export interface BookLayoutOutput {
@@ -234,14 +241,31 @@ export function generateBookLayout(input: BookLayoutInput): BookLayoutOutput {
 
   // Auto templates: choose the best fit for the next images, rotate for variety
   const firstAuto = pages.length;
-  for (const page of layoutAutoPages(queue, autoTemplates, pageWidth, pageHeight, pages[pages.length - 1]?.templateId)) {
+  const previousTemplateId = pages[pages.length - 1]?.templateId;
+  const chapterImages = input.chapters ? queue.splice(0) : [];
+  const autoPages = input.chapters
+    ? layoutChapterPages(
+        groupIntoChapters(chapterImages, input.chapters),
+        pageTemplates.get(input.chapterTemplateId ?? CHAPTER_TEMPLATE_ID),
+        autoTemplates,
+        pageWidth,
+        pageHeight,
+        previousTemplateId,
+      )
+    : layoutAutoPages(queue, autoTemplates, pageWidth, pageHeight, previousTemplateId);
+  for (const page of autoPages) {
     for (const c of page.content) if (c.type === 'image') used.add(c.imageId);
     pages.push(page);
+  }
+  // photos the chapters could not place (no auto templates) stay available for the back cover
+  if (input.chapters) {
+    const onPages = new Set(autoPages.flatMap((p) => p.content.flatMap((c) => (c.type === 'image' ? [c.imageId] : []))));
+    queue.push(...chapterImages.filter((img) => !onPages.has(img.id)));
   }
   // the title goes onto the first page if the sequence had no page before the auto part
   const firstAutoPage = pages[firstAuto];
   const firstAutoTemplate = firstAutoPage && pageTemplates.get(firstAutoPage.templateId);
-  if (!titleUsed && title && firstAuto === 0 && firstAutoPage && firstAutoTemplate?.slots.some((s) => s.type === 'text')) {
+  if (!titleUsed && title && firstAuto === 0 && !input.chapters && firstAutoPage && firstAutoTemplate?.slots.some((s) => s.type === 'text')) {
     firstAutoPage.content = withTitle(firstAutoTemplate, firstAutoPage.content, title);
   }
 
