@@ -83,7 +83,7 @@ export function SyncStatus() {
   }
 
   return (
-    <div style={{ marginLeft: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', position: 'relative' }}>
+    <div className="sync-status-wrap">
       <button
         type="button"
         data-testid="sync-status"
@@ -93,15 +93,18 @@ export function SyncStatus() {
           setShowDetails((v) => !v);
           setShowOverwritten(false);
         }}
-        style={{ background: 'none', border: 'none', color: tone, cursor: 'pointer', fontSize: '0.875rem' }}
+        className="sync-status-button"
+        style={{ color: tone }}
         title={info?.message ?? label}
+        aria-label={label}
       >
-        {phase === 'off' ? '○' : '☁'} {label}
+        <span aria-hidden="true">{phase === 'off' ? '○' : '☁'}</span> <span className="sync-status-label">{label}</span>
       </button>
 
       {phase === 'off' && (
-        <button className="btn btn-secondary" data-testid="sync-enable" onClick={() => void start()} disabled={busy}>
-          In der Cloud sichern
+        <button className="btn btn-secondary" data-testid="sync-enable" onClick={() => void start()} disabled={busy} aria-label="In der Cloud sichern">
+          <span className="label-long">In der Cloud sichern</span>
+          <span className="label-short" aria-hidden="true">Sichern</span>
         </button>
       )}
       {phase === 'error' && (
@@ -179,7 +182,7 @@ export function SyncStatus() {
 
       {showDetails && phase !== 'off' && (
         <div
-          className="card"
+          className="card sync-popover"
           data-testid="sync-details"
           style={{ position: 'absolute', top: '100%', right: 0, zIndex: 50, minWidth: '280px', fontSize: '0.875rem' }}
         >
@@ -283,7 +286,7 @@ function OverwrittenPanel({ projectId, count, onClose }: { projectId: string; co
 
   return (
     <div
-      className="card"
+      className="card sync-popover"
       role="dialog"
       aria-label="Überschriebene Änderungen"
       data-testid="sync-overwritten-panel"

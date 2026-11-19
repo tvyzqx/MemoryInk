@@ -9,17 +9,6 @@ import {
 import { useAppStore } from '../store';
 import { PageTemplatePreview } from './PageTemplatePreview';
 
-const backdropStyle = {
-  position: 'fixed',
-  inset: 0,
-  background: 'rgba(0, 0, 0, 0.45)',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  zIndex: 1000,
-  padding: 'var(--spacing-md)',
-} as const;
-
 const rowStyle = {
   display: 'flex',
   alignItems: 'center',
@@ -89,13 +78,13 @@ export function TemplateLibraryDialog({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div style={backdropStyle} onClick={onClose}>
+    <div className="modal-backdrop" onClick={onClose}>
       <div
-        className="card"
+        className="card modal-card"
         role="dialog"
         aria-modal="true"
         aria-labelledby="template-library-title"
-        style={{ maxWidth: '640px', width: '100%', maxHeight: '90vh', overflowY: 'auto' }}
+        style={{ maxWidth: '640px', width: '100%' }}
         onClick={(e) => e.stopPropagation()}
         data-testid="template-library"
       >

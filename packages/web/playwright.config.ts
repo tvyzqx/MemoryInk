@@ -18,10 +18,18 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
+      testIgnore: /\.mobile\.spec\.ts$/,
     },
     {
       name: 'firefox',
       use: { ...devices['Desktop Firefox'] },
+      testIgnore: /\.mobile\.spec\.ts$/,
+    },
+    {
+      // phones and tablets (touch, Chromium): only the *.mobile.spec.ts files — keeps CI short
+      name: 'mobile',
+      use: { ...devices['Pixel 7'] },
+      testMatch: /\.mobile\.spec\.ts$/,
     },
   ],
 

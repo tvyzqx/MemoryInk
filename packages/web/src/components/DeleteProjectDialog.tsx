@@ -3,17 +3,6 @@ import { deleteEverywhere } from '../sync/runtime';
 import { useAppStore } from '../store';
 import { AuthRequiredError } from '../api/client';
 
-const backdropStyle = {
-  position: 'fixed',
-  inset: 0,
-  background: 'rgba(0, 0, 0, 0.45)',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  zIndex: 1000,
-  padding: 'var(--spacing-md)',
-} as const;
-
 /**
  * Deleting a synced project (stage 5): only on this device (the cloud copy stays and shows up
  * under „In der Cloud“) or everywhere (tombstone; other devices remove their copy).
@@ -57,9 +46,9 @@ export function DeleteProjectDialog({
   };
 
   return (
-    <div style={backdropStyle} onClick={() => !busy && onDone(null)}>
+    <div className="modal-backdrop" onClick={() => !busy && onDone(null)}>
       <div
-        className="card"
+        className="card modal-card"
         role="dialog"
         aria-modal="true"
         aria-labelledby="delete-project-title"

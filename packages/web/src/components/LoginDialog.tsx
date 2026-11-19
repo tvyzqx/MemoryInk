@@ -9,17 +9,6 @@ interface LoginDialogProps {
   purpose?: 'export' | 'sync';
 }
 
-const backdropStyle = {
-  position: 'fixed',
-  inset: 0,
-  background: 'rgba(0, 0, 0, 0.45)',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  zIndex: 1000,
-  padding: 'var(--spacing-md)',
-} as const;
-
 /**
  * Login before the export (and later the sync).
  * token: enter the access token from `memoryink user add <name>`.
@@ -55,9 +44,9 @@ export function LoginDialog({ authMode, onLoggedIn, onCancel, purpose = 'export'
   };
 
   return (
-    <div style={backdropStyle} onClick={onCancel}>
+    <div className="modal-backdrop" onClick={onCancel}>
       <div
-        className="card"
+        className="card modal-card"
         role="dialog"
         aria-modal="true"
         aria-labelledby="login-title"

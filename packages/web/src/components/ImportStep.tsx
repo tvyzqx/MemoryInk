@@ -42,17 +42,7 @@ export function ImportStep() {
   });
 
   return (
-    <div
-      style={{
-        gridColumn: '1 / -1',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 'var(--spacing-xl)',
-        gap: 'var(--spacing-lg)',
-      }}
-    >
+    <div className="step-page step-page-centered">
       <div className="card" style={{ maxWidth: '600px', width: '100%' }}>
         <h2 style={{ marginBottom: 'var(--spacing-md)' }}>Neues Fotobuch erstellen</h2>
 

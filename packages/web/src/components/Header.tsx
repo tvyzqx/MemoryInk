@@ -5,17 +5,17 @@ export function Header() {
   const { step, setStep, project } = useAppStore();
 
   const steps = [
-    { id: 'import', label: 'Bilder importieren' },
-    { id: 'template', label: 'Template wählen' },
-    { id: 'edit', label: 'Bearbeiten' },
-    { id: 'export', label: 'Exportieren' },
+    { id: 'import', label: 'Bilder importieren', short: 'Bilder' },
+    { id: 'template', label: 'Template wählen', short: 'Template' },
+    { id: 'edit', label: 'Bearbeiten', short: 'Bearbeiten' },
+    { id: 'export', label: 'Exportieren', short: 'Export' },
   ] as const;
 
   return (
     <header className="header">
-      <h1 style={{ fontSize: '1.25rem', fontWeight: 600 }}>MemoryInk</h1>
+      <h1 className="header-logo">MemoryInk</h1>
 
-      <nav style={{ display: 'flex', gap: '0.5rem', marginLeft: 'auto' }}>
+      <nav className="header-steps" aria-label="Schritte">
         {steps.map((s, index) => {
           const isActive = s.id === step;
           const isCompleted = steps.findIndex((st) => st.id === step) > index;
@@ -27,40 +27,25 @@ export function Header() {
           return (
             <button
               key={s.id}
-              className={`btn ${isActive ? 'btn-primary' : 'btn-secondary'}`}
+              className={`btn header-step ${isActive ? 'btn-primary active' : 'btn-secondary'}`}
               onClick={() => !isDisabled && setStep(s.id)}
               disabled={isDisabled}
-              style={{
-                opacity: isDisabled ? 0.5 : 1,
-                cursor: isDisabled ? 'not-allowed' : 'pointer',
-              }}
+              aria-current={isActive ? 'step' : undefined}
+              aria-label={s.label}
+              title={s.label}
             >
-              <span
-                style={{
-                  width: '1.5rem',
-                  height: '1.5rem',
-                  borderRadius: '50%',
-                  background: isCompleted ? 'var(--color-success)' : 'transparent',
-                  border: isCompleted ? 'none' : '2px solid currentColor',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: '0.75rem',
-                }}
-              >
+              <span className={`header-step-badge${isCompleted ? ' done' : ''}`} aria-hidden="true">
                 {isCompleted ? '✓' : index + 1}
               </span>
-              {s.label}
+              {/* phones: only the active step shows its (short) name */}
+              <span className="header-step-label">{s.label}</span>
+              <span className="header-step-short">{s.short}</span>
             </button>
           );
         })}
       </nav>
 
-      {project && (
-        <div style={{ marginLeft: '1rem', color: 'var(--color-text-muted)' }}>
-          {project.name}
-        </div>
-      )}
+      {project && <div className="header-project">{project.name}</div>}
       {project && <SyncStatus />}
     </header>
   );

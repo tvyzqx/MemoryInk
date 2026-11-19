@@ -19,17 +19,6 @@ import {
 } from '../sync/runtime';
 import { TemplateLibraryDialog, useTemplateLibraryCounts } from './TemplateLibraryDialog';
 
-const backdropStyle = {
-  position: 'fixed',
-  inset: 0,
-  background: 'rgba(0, 0, 0, 0.45)',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  zIndex: 1000,
-  padding: 'var(--spacing-md)',
-} as const;
-
 /**
  * Cloud account on the start screen (stage 6): storage and quota, download of all data (ZIP)
  * and „Cloud-Daten löschen“. Shown when logged in (token/proxy) or, without login, once the
@@ -217,9 +206,9 @@ function DeleteAccountDataDialog({ name, onDone }: { name: string; onDone: () =>
   };
 
   return (
-    <div style={backdropStyle} onClick={() => !busy && onDone()}>
+    <div className="modal-backdrop" onClick={() => !busy && onDone()}>
       <div
-        className="card"
+        className="card modal-card"
         role="dialog"
         aria-modal="true"
         aria-labelledby="delete-account-title"
@@ -348,9 +337,9 @@ function ImportAccountDialog({ file, onDone }: { file: File; onDone: () => void 
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
   return (
-    <div style={backdropStyle} onClick={() => !busy && onDone()}>
+    <div className="modal-backdrop" onClick={() => !busy && onDone()}>
       <div
-        className="card"
+        className="card modal-card"
         role="dialog"
         aria-modal="true"
         aria-labelledby="import-account-title"

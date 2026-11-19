@@ -10,11 +10,23 @@ import { EditStep } from './components/EditStep';
 import { ExportStep } from './components/ExportStep';
 import { TemplateEditorStep } from './components/TemplateEditorStep';
 import { BookTemplateEditorStep } from './components/BookTemplateEditorStep';
+import { MobileEditor } from './components/MobileEditor';
+import { useIsPhone } from './hooks/useMediaQuery';
 
 export default function App() {
   useTemplates();
   useKeyboardShortcuts();
   const step = useAppStore((state) => state.step);
+  const isPhone = useIsPhone();
+
+  // phones: the editor fills the screen (own top bar, tools in bottom sheets)
+  if (isPhone && step === 'edit') {
+    return (
+      <div className="app app-phone-editor">
+        <MobileEditor />
+      </div>
+    );
+  }
 
   return (
     <div className="app">
@@ -30,12 +42,12 @@ export default function App() {
 
       {(step === 'edit' || step === 'export') && (
         <>
-          <Sidebar />
+          {!isPhone && <Sidebar />}
           <main className="main-content">
             {step === 'edit' && <EditStep />}
             {step === 'export' && <ExportStep />}
           </main>
-          <ImageSidebar />
+          {!isPhone && <ImageSidebar />}
         </>
       )}
     </div>

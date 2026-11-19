@@ -108,16 +108,7 @@ export function TemplateStep() {
   };
 
   return (
-    <div
-      style={{
-        gridColumn: '1 / -1',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        padding: 'var(--spacing-xl)',
-        gap: 'var(--spacing-lg)',
-      }}
-    >
+    <div className="step-page">
       <h2>Buch-Template auswählen</h2>
 
       {/* Category filter */}
@@ -289,10 +280,11 @@ export function TemplateStep() {
         </section>
       )}
 
-      <div style={{ display: 'flex', gap: 'var(--spacing-md)' }}>
-        <button className="btn btn-secondary" onClick={() => setStep('import')}>
-          ← Zurück
-        </button>
+      <p style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem' }}>
+        {project?.images.length ?? 0} Bilder werden automatisch auf Seiten verteilt
+      </p>
+
+      <div className="step-actions-extra">
         <button
           className="btn btn-secondary"
           onClick={() => openTemplateEditor()}
@@ -307,6 +299,13 @@ export function TemplateStep() {
         >
           + Eigenes Buch-Template
         </button>
+      </div>
+
+      {/* last child of the scrolling page: stays visible at the bottom on phones */}
+      <div className="step-actions">
+        <button className="btn btn-secondary" onClick={() => setStep('import')}>
+          ← Zurück
+        </button>
         <button
           className="btn btn-primary"
           onClick={handleGenerateLayout}
@@ -318,10 +317,6 @@ export function TemplateStep() {
             : 'Layout generieren →'}
         </button>
       </div>
-
-      <p style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem' }}>
-        {project?.images.length ?? 0} Bilder werden automatisch auf Seiten verteilt
-      </p>
     </div>
   );
 }

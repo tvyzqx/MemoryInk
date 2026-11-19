@@ -735,7 +735,7 @@ export function ExportStep() {
           </div>
         )}
 
-        <div style={{ display: 'flex', gap: 'var(--spacing-md)' }}>
+        <div className="step-actions export-actions">
           <button className="btn btn-secondary" onClick={() => setStep('edit')} disabled={isExporting}>
             ← Zurück
           </button>

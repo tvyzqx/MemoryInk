@@ -28,13 +28,15 @@ interface PageCanvasProps {
   inSpread?: boolean;
   /** Spread view: which side of the spread this page is on */
   side?: 'left' | 'right';
+  /** Size set by the container (phone editor), no desktop maximum width */
+  fill?: boolean;
 }
 
 /**
  * One page of the book, true to print scale: its slots, drag & drop target and
  * the optional print guides. Used alone or twice side by side (spread view).
  */
-export function PageCanvas({ selection, selected, inSpread = false, side }: PageCanvasProps) {
+export function PageCanvas({ selection, selected, inSpread = false, side, fill = false }: PageCanvasProps) {
   const project = useAppStore((s) => s.project);
   const pageTemplates = useAppStore((s) => s.pageTemplates);
   const showGuides = useAppStore((s) => s.showGuides);
@@ -111,8 +113,11 @@ export function PageCanvas({ selection, selected, inSpread = false, side }: Page
         // true page proportions; container queries scale text to print size
         aspectRatio: `${pageMm.width} / ${pageMm.height}`,
         containerType: 'inline-size',
-        maxWidth:
-          !inSpread && pageMm.height > pageMm.width ? `calc(600px * ${pageMm.width / pageMm.height})` : undefined,
+        maxWidth: fill
+          ? 'none'
+          : !inSpread && pageMm.height > pageMm.width
+            ? `calc(600px * ${pageMm.width / pageMm.height})`
+            : undefined,
       }}
       onClick={() => {
         selectThisPage();
