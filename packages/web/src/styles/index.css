@@ -211,6 +211,12 @@ body {
   padding: var(--spacing-xl);
 }
 
+/* the column scrolls; its parts (page title, bars, page) keep their size */
+.main-content > *,
+.step-page > * {
+  flex-shrink: 0;
+}
+
 /* Components */
 .btn {
   display: inline-flex;
