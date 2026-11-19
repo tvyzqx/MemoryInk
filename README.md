@@ -170,7 +170,7 @@ Ohne Docker läuft die API als systemd-Dienst hinter einem vorhandenen nginx; di
 ```bash
 useradd --system --home-dir /var/lib/memoryink --no-create-home --shell /usr/sbin/nologin memoryink
 mkdir -p /var/lib/memoryink/{exports,tmp} && chown -R memoryink:memoryink /var/lib/memoryink && chmod 750 /var/lib/memoryink
-pnpm install && pnpm --filter '!@memoryink/web' build   # Web-App erst in Schritt 5
+pnpm install && pnpm --filter '!@memoryink/web' build   # Web-App in Schritt 5
 ```
 
 Ghostscript (ab 10.05 für PDF/X-4), das CMYK-Profil (z. B. `ISOcoated_v2_eci.icc` für Fogra39) und ein Chromium gehören in ein festes Verzeichnis außerhalb von `/tmp`, etwa `/opt/memoryink-runtime/{gs,icc,chrome}`, lesbar für den Nutzer `memoryink` (Bezug ohne Paketmanager: [docs/pdfx-pruefung.md](./docs/pdfx-pruefung.md), Abschnitt 1).
@@ -268,12 +268,16 @@ location ~ ^/(sw\.js|registerSW\.js|manifest\.webmanifest|index\.html)$ {
 **5. Web-Build** mit der API-Adresse (wenn nginx direkt `packages/web/dist` ausliefert, ist jeder Build sofort live — Test-Builds daher mit `--outDir` woandershin):
 
 ```bash
-VITE_API_URL=https://fotobuch.example.org/api pnpm --filter @memoryink/web build
+# einmalig auf dem Server (nicht im Repo, per .gitignore ausgeschlossen):
+echo 'VITE_API_URL=https://fotobuch.example.org/api' > packages/web/.env.production.local
+pnpm --filter @memoryink/web build
 ```
+
+Mit dieser Datei baut auch ein einfaches `pnpm build` die Web-App für die eigene API; ohne sie zeigt der Build auf `http://localhost:3001`, und Export, Anmeldung und Cloud-Sync scheitern. Test-Builds überschreiben die Adresse über die Umgebung (`VITE_API_URL=http://localhost:3901 pnpm --filter @memoryink/web build --outDir /tmp/…`), denn gesetzte Umgebungsvariablen gehen den `.env`-Dateien vor.
 
 **Cloudflare davor:** Uploads sind je Request auf 100 MB begrenzt (Free/Pro); einzelne Originale und Export-Uploads bleiben meist darunter, große ZIP-Importe nicht (dann per `user import` auf dem Server). Die Browser-Cache-TTL von Cloudflare überschreibt sonst `no-cache` für `sw.js` — eine Cache-Regel „Bypass cache“ für `/sw.js`, `/registerSW.js`, `/manifest.webmanifest` und `/index.html` anlegen (bzw. „Respect existing headers“) und nach jedem Build den Cache für diese Dateien leeren. `/api/*` cacht Cloudflare nicht (dynamische Antworten).
 
-Update: `git pull && pnpm install && pnpm --filter '!@memoryink/web' build`, dann `systemctl restart memoryink-api` und den Web-Build aus Schritt 5 wiederholen (ein einfaches `pnpm build` baut die Web-App ohne `VITE_API_URL`).
+Update: `git pull && pnpm install && pnpm build && systemctl restart memoryink-api`.
 
 ---
 
