@@ -1,18 +1,15 @@
 /**
- * Creates a minimal valid JPEG as a Buffer for use in file upload tests.
- * The image is a 100×100 white square.
+ * Creates a valid 100×100 white baseline JPEG (decodes cleanly in browsers and sharp)
+ * as a Buffer for use in file upload tests.
  */
-export function createTestJpeg(width = 100, height = 100): Buffer {
-  // Minimal 1×1 white JPEG (base64)
-  const minimal1x1 =
-    '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U' +
-    'HRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgN' +
-    'DRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIy' +
-    'MjL/wAARCAABAAEDASIAAhEBAxEB/8QAFgABAQEAAAAAAAAAAAAAAAAABgUE/8QAIhAAAQQC' +
-    'AgMAAAAAAAAAAAAAAQIDBBEFEiExQf/EABQBAQAAAAAAAAAAAAAAAAAAAAD/xAAUEQEAAAAA' +
-    'AAAAAAAAAAAAAP/aAAwDAQACEQMRAD8Amk2la2pVyhuPSdRbVTiUJSVFSj7JJ96PqNJRRQB' +
-    '/9k=';
-  return Buffer.from(minimal1x1, 'base64');
+export function createTestJpeg(): Buffer {
+  const jpeg100x100 =
+    '/9j/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYV' +
+    'FSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCABkAGQDASIAAhEBAxEB/8QAFQABAQAA' +
+    'AAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAM' +
+    'AwEAAhEDEQA/AKcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' +
+    'D//Z';
+  return Buffer.from(jpeg100x100, 'base64');
 }
 
 export const TEST_IMAGE_NAME = 'test-photo.jpg';

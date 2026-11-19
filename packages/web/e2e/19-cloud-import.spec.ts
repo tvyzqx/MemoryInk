@@ -4,7 +4,7 @@ import { createTestJpeg } from './fixtures/create-test-image.js';
 // Album/folder import from photo services, against mocked servers: the originals are
 // downloaded into the project (IndexedDB), and a new project is named after the album/folder.
 
-const jpeg = createTestJpeg(120, 80);
+const jpeg = createTestJpeg();
 
 test.describe('Album- und Ordner-Import', () => {
   test('immich: Album wählen, einzelne Bilder abwählen, Originale importieren', async ({ page }) => {
