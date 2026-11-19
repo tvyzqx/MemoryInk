@@ -65,7 +65,9 @@ test.describe('Bildauflösung im Editor', () => {
     }
     await expect(slot.locator('.slot-zoom-level')).toHaveText('200%');
     const after = Number(await badge.getAttribute('data-dpi'));
-    expect(after).toBeCloseTo(before / 2, -1);
+    // about half: the visible window halves, the part in the bleed/hardcover wrap (15 mm on the cover) does not
+    expect(after).toBeGreaterThan(before * 0.45);
+    expect(after).toBeLessThan(before * 0.6);
     await expect(badge).toHaveAttribute('data-level', 'warning');
     await expect(badge).toBeVisible();
   });

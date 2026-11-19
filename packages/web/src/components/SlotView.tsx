@@ -49,15 +49,20 @@ interface SlotViewProps {
   pageSelected?: boolean;
   /** Make this slot's page the selected page (spread view) */
   onSelectPage?: () => void;
+  /** Print size of the page when it differs from the book format (hardcover boards of the cover) */
+  pageMmOverride?: { width: number; height: number };
+  /** Bleed of the page when it differs from the project bleed (cover: wrap) */
+  bleedOverride?: number;
 }
 
-export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, unsafe, margins, pageSelected = true, onSelectPage }: SlotViewProps) {
+export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, unsafe, margins, pageSelected = true, onSelectPage, pageMmOverride, bleedOverride }: SlotViewProps) {
   const { activeSlotId, setActiveSlotId, setSlotZoomPan, setSlotText } = useAppStore();
   const toggleSlotSelection = useAppStore((s) => s.toggleSlotSelection);
   const inMultiSelection = useAppStore((s) => pageSelected && s.extraSlotIds.includes(slot.id));
   const pageSize = useAppStore((s) => s.project?.size);
-  const bleed = useAppStore((s) => s.project?.bleed ?? 0);
-  const pageMm = pageSize ? sizeToMm(pageSize) : { width: 210, height: 297 };
+  const projectBleed = useAppStore((s) => s.project?.bleed ?? 0);
+  const bleed = bleedOverride ?? projectBleed;
+  const pageMm = pageMmOverride ?? (pageSize ? sizeToMm(pageSize) : { width: 210, height: 297 });
   const pageWidthMm = pageMm.width;
   const isActive = pageSelected && activeSlotId === slot.id;
   const containerRef = useRef<HTMLDivElement>(null);

@@ -9,6 +9,7 @@ import {
   selectionLabel,
   selectionToPageIndex,
   spreadFor,
+  coverGeometryFor,
   type ImageSlotContent,
   type TextSlotContent,
 } from '@memoryink/core';
@@ -31,6 +32,7 @@ export function EditStep() {
   const bookPreviewOpen = useAppStore((s) => s.bookPreviewOpen);
   const extraSlotIds = useAppStore((s) => s.extraSlotIds);
   const setBookPreviewOpen = useAppStore((s) => s.setBookPreviewOpen);
+  const exportSettings = useAppStore((s) => s.exportSettings);
 
   if (!project) return null;
 
@@ -58,17 +60,22 @@ export function EditStep() {
 
   const spread = showSpreads ? spreadFor(selectedPageIndex, project.pages.length) : null;
   const portrait = project.size.height > project.size.width;
+  // cover spread true to scale: panels as printed (hardcover boards) and the spine width
+  const coverGeo = spread?.kind === 'cover' ? coverGeometryFor(project, exportSettings) : null;
+  const sideAspect = coverGeo
+    ? `${coverGeo.frontPanel.width} / ${coverGeo.frontPanel.height}`
+    : `${project.size.width} / ${project.size.height}`;
 
   /** One side of the spread: a page, the "design back cover" button or an empty placeholder */
   const renderSide = (selection: number | null, side: 'left' | 'right') => {
     if (selection === null) {
-      return <div className="page-spread-empty" data-testid={`spread-empty-${side}`} style={{ aspectRatio: `${project.size.width} / ${project.size.height}` }} />;
+      return <div className="page-spread-empty" data-testid={`spread-empty-${side}`} style={{ aspectRatio: sideAspect }} />;
     }
     if (selection < 0 && !project.backCover) {
       return (
         <button
           className="page-spread-empty page-spread-add-back"
-          style={{ aspectRatio: `${project.size.width} / ${project.size.height}` }}
+          style={{ aspectRatio: sideAspect }}
           onClick={() => {
             ensureBackCover();
             setSelectedPageIndex(-1);
@@ -194,8 +201,16 @@ export function EditStep() {
         >
           {renderSide(spread.left, 'left')}
           {spread.kind === 'cover' ? (
-            <div className="page-spread-spine" title="Buchrücken">
-              <span>Rücken</span>
+            <div
+              className="page-spread-spine"
+              data-testid="spread-spine"
+              title={`Buchrücken ${coverGeo!.spineWidth.toLocaleString('de-DE')} mm`}
+              style={{
+                // share of the cover width; pages are flex: 1 1 0 → spine / (2 × panel + spine)
+                flex: `0 0 ${(coverGeo!.spineWidth / (2 * coverGeo!.frontPanel.width + coverGeo!.spineWidth)) * 100}%`,
+              }}
+            >
+              <span>Rücken {coverGeo!.spineWidth.toLocaleString('de-DE')} mm</span>
             </div>
           ) : (
             <div className="page-spread-gutter" aria-hidden="true" />

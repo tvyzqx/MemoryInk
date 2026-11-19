@@ -84,10 +84,15 @@ test.describe('PDF exportieren', () => {
     await expect(page.getByTestId('export-cover-panel')).toContainText('215 × 302 mm');
     await expect(page.getByText(/Einschlag:/)).toBeVisible();
     await expect(page.getByTestId('export-spine-hint')).toContainText('Fertigungstoleranz bis 10 %');
-    // other paper → generic calculation
+    // other paper → generic spine calculation (the boards depend on the binding only)
     await page.locator('#export-paper').selectOption('115gsm');
     await expect(page.getByText(/\(berechnet\)/)).toBeVisible();
+    await expect(page.getByTestId('export-cover-panel')).toContainText('215 × 302 mm');
+    // softcover: no boards, no wrap fields
+    await page.locator('#export-binding').selectOption('softcover');
     await expect(page.getByTestId('export-cover-panel')).toHaveCount(0);
+    await expect(page.locator('#export-wrap')).toHaveCount(0);
+    await page.locator('#export-binding').selectOption('hardcover');
     await page.locator('#export-spine').fill('12.5');
     await expect(page.getByText('12.5 mm (manuell)')).toBeVisible();
   });

@@ -64,6 +64,7 @@ export function sanitizeSettings(input: unknown): Partial<ExportSettings> {
     coverType: pick(s.coverType, ['softcover', 'hardcover'] as const),
     spineWidthMm: num(s.spineWidthMm, 0, 200),
     coverWrapMm: num(s.coverWrapMm, 0, 50),
+    coverPanelExtraMm: num(s.coverPanelExtraMm, 0, 30),
     printServiceId: pick(s.printServiceId, PRINT_SERVICE_PRESETS.map((p) => p.id)),
     outputConditionIdentifier:
       typeof s.outputConditionIdentifier === 'string' && /^[\w .()-]{1,64}$/.test(s.outputConditionIdentifier)

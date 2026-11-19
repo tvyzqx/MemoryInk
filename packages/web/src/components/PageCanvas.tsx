@@ -1,12 +1,18 @@
 import { useAppStore } from '../store';
 import { SlotView, SLOT_DRAG_TYPE, parseSlotDrag } from './SlotView';
 import { PageGuides } from './PageGuides';
+import { coverGuideInfo } from '../utils/cover-guides';
 import {
   getPageAt,
   pageBackground,
   selectionToPageIndex,
   sizeToMm,
   effectiveMargins,
+  coverGeometryFor,
+  coverSpecFor,
+  presetFor,
+  COVER_PAGE_INDEX,
+  BACK_COVER_PAGE_INDEX,
   gutterSide,
   marginViolation,
   type ImageSlotContent,
@@ -44,8 +50,17 @@ export function PageCanvas({ selection, selected, inSpread = false, side }: Page
   const template = pageTemplates.find((t) => t.id === page?.templateId);
   if (!page || !template) return null;
 
-  const pageMm = sizeToMm(project.size);
   const margins = effectiveMargins(project, exportSettings);
+  // Cover and back cover: the panel as printed (hardcover boards can be larger than the page)
+  // with the wrap/bleed of the cover spread — the same geometry as the export
+  const isCover = pageIndex === COVER_PAGE_INDEX || pageIndex === BACK_COVER_PAGE_INDEX;
+  const coverGeo = isCover ? coverGeometryFor(project, exportSettings) : null;
+  const coverSpec = isCover ? coverSpecFor(exportSettings, presetFor(exportSettings)) : null;
+  const pageMm = coverGeo
+    ? { width: coverGeo.frontPanel.width, height: coverGeo.frontPanel.height }
+    : sizeToMm(project.size);
+  const bleedMm = coverGeo ? coverGeo.wrap : project.bleed;
+  const coverGuides = coverGeo && coverSpec ? coverGuideInfo(coverGeo, coverSpec, exportSettings.coverWrapMm, margins.edge) : null;
   // content pages: page 1 is a right-hand page, bound on the left
   const inner = selection > 0 ? gutterSide(selection) : null;
 
@@ -94,12 +109,10 @@ export function PageCanvas({ selection, selected, inSpread = false, side }: Page
         position: 'relative',
         background: pageBackground(page, template),
         // true page proportions; container queries scale text to print size
-        aspectRatio: `${project.size.width} / ${project.size.height}`,
+        aspectRatio: `${pageMm.width} / ${pageMm.height}`,
         containerType: 'inline-size',
         maxWidth:
-          !inSpread && project.size.height > project.size.width
-            ? `calc(600px * ${project.size.width / project.size.height})`
-            : undefined,
+          !inSpread && pageMm.height > pageMm.width ? `calc(600px * ${pageMm.width / pageMm.height})` : undefined,
       }}
       onClick={() => {
         selectThisPage();
@@ -141,6 +154,8 @@ export function PageCanvas({ selection, selected, inSpread = false, side }: Page
                 : undefined
             }
             margins={margins}
+            pageMmOverride={coverGeo ? pageMm : undefined}
+            bleedOverride={coverGeo ? bleedMm : undefined}
           />
         );
       })}
@@ -149,12 +164,15 @@ export function PageCanvas({ selection, selected, inSpread = false, side }: Page
           pageIndex={pageIndex}
           widthMm={pageMm.width}
           heightMm={pageMm.height}
-          bleed={project.bleed}
+          bleed={bleedMm}
           innerSide={inSpread && side ? (side === 'left' ? 'right' : 'left') : undefined}
           edgeMm={margins.edge}
           gutter={inner ? { side: inner, mm: margins.gutter } : undefined}
+          outerLabel={coverGuides?.outerLabel}
+          spineSafeMm={coverGuides?.spineSafeMm}
         />
       )}
     </div>
   );
 }
+

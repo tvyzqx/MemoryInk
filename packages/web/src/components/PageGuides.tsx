@@ -12,6 +12,10 @@ interface PageGuidesProps {
   edgeMm?: number;
   /** Content pages: bound side and the margin to the binding there */
   gutter?: { side: 'left' | 'right'; mm: number };
+  /** Cover: label of the outer area (hardcover: wrap around the board instead of bleed) */
+  outerLabel?: string;
+  /** Cover: safety margin to the spine (edge margin + spine tolerance) */
+  spineSafeMm?: number;
 }
 
 const pct = (mm: number, total: number) => `${(mm / total) * 100}%`;
@@ -21,10 +25,13 @@ const pct = (mm: number, total: number) => `${(mm / total) * 100}%`;
  * the bleed outside the trim edge and the safety margin inside it.
  * On the cover the spine side has no bleed — it continues into the spine.
  */
-export function PageGuides({ pageIndex, widthMm, heightMm, bleed, innerSide, edgeMm = SAFE_MARGIN_MM, gutter }: PageGuidesProps) {
+export function PageGuides({ pageIndex, widthMm, heightMm, bleed, innerSide, edgeMm = SAFE_MARGIN_MM, gutter, outerLabel, spineSafeMm }: PageGuidesProps) {
   const spineSide =
     pageIndex === COVER_PAGE_INDEX ? 'left' : pageIndex === BACK_COVER_PAGE_INDEX ? 'right' : null;
   const b = (side: 'left' | 'right' | 'top' | 'bottom') => (side === spineSide || side === innerSide ? 0 : bleed);
+  /** Safety margin of a side: binding (content pages), spine (cover) or the trim edge */
+  const safe = (side: 'left' | 'right') =>
+    gutter?.side === side ? gutter.mm : spineSide === side && spineSafeMm !== undefined ? spineSafeMm : edgeMm;
 
   return (
     <div className="page-guides" data-testid="page-guides" aria-hidden="true">
@@ -39,7 +46,7 @@ export function PageGuides({ pageIndex, widthMm, heightMm, bleed, innerSide, edg
             bottom: `-${pct(b('bottom'), heightMm)}`,
           }}
         >
-          <span className="page-guide-label page-guide-label-bleed">Beschnitt {formatMm(bleed)} mm</span>
+          <span className="page-guide-label page-guide-label-bleed">{outerLabel ?? `Beschnitt ${formatMm(bleed)} mm`}</span>
         </div>
       )}
       <div
@@ -47,14 +54,15 @@ export function PageGuides({ pageIndex, widthMm, heightMm, bleed, innerSide, edg
         data-testid="guide-safe"
         data-gutter-side={gutter?.side}
         style={{
-          left: pct(gutter?.side === 'left' ? gutter.mm : edgeMm, widthMm),
-          right: pct(gutter?.side === 'right' ? gutter.mm : edgeMm, widthMm),
+          left: pct(safe('left'), widthMm),
+          right: pct(safe('right'), widthMm),
           top: pct(edgeMm, heightMm),
           bottom: pct(edgeMm, heightMm),
         }}
       >
         <span className="page-guide-label page-guide-label-safe">
           Sicherheitsabstand {formatMm(edgeMm)} mm{gutter ? ` · Bund ${formatMm(gutter.mm)} mm` : ''}
+          {spineSide && spineSafeMm !== undefined && spineSafeMm !== edgeMm ? ` · Rücken ${formatMm(spineSafeMm)} mm` : ''}
         </span>
       </div>
       {gutter && (

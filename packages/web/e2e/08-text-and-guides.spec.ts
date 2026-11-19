@@ -99,4 +99,45 @@ test.describe('Text-Toolbar und Hilfslinien', () => {
     expect(b.x + b.width).toBeGreaterThan(p.x + p.width + 2);
     await expect(preview.locator('.page-guide-spine-left')).toHaveCount(1);
   });
+
+  test('Hardcover-Umschlag: Deckel in Druckgröße, Einschlag der Druckerei, Abstand zum Rücken', async ({ page }) => {
+    await goToEditStep(page, tmpDir);
+    await page.getByRole('button', { name: 'Hilfslinien' }).click();
+    await page.locator('[data-page="cover"]').click();
+    const preview = page.getByTestId('page-preview');
+
+    // default preset: board 215 × 302 mm (page + 5 mm), wrap 15 mm all around except the spine side
+    const p = (await preview.boundingBox())!;
+    expect(p.height / p.width).toBeCloseTo(302 / 215, 2);
+    await expect(preview.getByText('Einschlag 15 mm (Druckerei-Vorgabe)')).toBeAttached();
+    const pxPerMm = p.width / 215;
+    const b = (await preview.getByTestId('guide-bleed').boundingBox())!;
+    expect(b.x + b.width - (p.x + p.width)).toBeCloseTo(15 * pxPerMm, 0);
+    expect(p.y - b.y).toBeCloseTo(15 * pxPerMm, 0);
+    // spine side: edge margin + spine tolerance (10 %, rounded up to 0.5 mm)
+    const label = (await preview.getByTestId('guide-safe').textContent())!;
+    const spineSafe = Number(label.match(/Rücken ([\d,]+) mm/)![1]!.replace(',', '.'));
+    expect(spineSafe).toBeGreaterThan(5);
+    const s = (await preview.getByTestId('guide-safe').boundingBox())!;
+    expect(s.x - p.x).toBeCloseTo(spineSafe * pxPerMm, 0);
+    expect(p.x + p.width - (s.x + s.width)).toBeCloseTo(5 * pxPerMm, 0);
+
+    // another print service: own wrap and board values in the export step → guides follow
+    await page.getByRole('button', { name: 'Exportieren →' }).click();
+    await page.locator('#export-wrap').fill('20');
+    await page.locator('#export-board').fill('0');
+    await expect(page.getByTestId('export-cover-wrap')).toContainText('20 mm (eigener Wert)');
+    await page.getByRole('button', { name: /Zurück/ }).click();
+    await page.locator('[data-page="cover"]').click();
+    await expect(preview.getByText('Einschlag 20 mm (eigener Wert)')).toBeAttached();
+    const p2 = (await preview.boundingBox())!;
+    expect(p2.height / p2.width).toBeCloseTo(297 / 210, 2);
+
+    // spread view: spine true to scale between back and front panel
+    await page.getByRole('button', { name: 'Doppelseite' }).click();
+    const spine = (await page.getByTestId('spread-spine').boundingBox())!;
+    const front = (await page.getByTestId('page-preview').boundingBox())!;
+    const spineMm = Number((await page.getByTestId('spread-spine').getAttribute('title'))!.match(/([\d,]+) mm/)![1]!.replace(',', '.'));
+    expect(spine.width / front.width).toBeCloseTo(spineMm / 210, 1);
+  });
 });

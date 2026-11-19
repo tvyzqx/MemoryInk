@@ -10,6 +10,8 @@ import {
   spineWidthFromModel,
   PRINT_SERVICE_PRESETS,
   type ExportSettings,
+  type BookProject,
+  coverGeometryFor,
   computeCoverCrop,
   coverImageTransform,
   editorCoverWindow,
@@ -375,9 +377,31 @@ describe('Standard-Vorgabe A4 hoch Hardcover (Datenblatt der Druckerei)', () => 
     expect(cover(60, { ...NEW_PROJECT_EXPORT_SETTINGS, spineWidthMm: 12 }).spineWidth).toBe(12);
     const otherPaper = cover(60, { ...NEW_PROJECT_EXPORT_SETTINGS, paperStock: '115gsm' });
     expect(otherPaper.spineWidth).toBe(calculateSpine(60, 210, '115gsm', 'hardcover').spineWidthMm);
-    expect(otherPaper.frontPanel.width).toBe(210);
+    // boards depend on the binding, not on the paper
+    expect(otherPaper.frontPanel.width).toBe(215);
     const soft = cover(60, { ...NEW_PROJECT_EXPORT_SETTINGS, coverType: 'softcover' });
     expect(soft.frontPanel).toMatchObject({ width: 210, height: 297 });
     expect(soft.wrap).toBe(3);
+  });
+
+  it('Einschlag und Deckelzugabe sind Druckerei-Werte und pro Projekt änderbar', () => {
+    const g = cover(60, { ...NEW_PROJECT_EXPORT_SETTINGS, coverWrapMm: 18, coverPanelExtraMm: 6 });
+    expect(g.wrap).toBe(18);
+    expect(g.frontPanel).toMatchObject({ width: 216, height: 303 });
+    expect(g.bleedBox.width).toBeCloseTo(2 * 216 + 10 + 2 * 18);
+  });
+
+  it('coverGeometryFor rechnet wie der Export', () => {
+    const project = {
+      size: { width: 210, height: 297, unit: 'mm' },
+      bleed: 3,
+      pages: Array.from({ length: 60 }, () => ({})),
+    } as unknown as BookProject;
+    const g = coverGeometryFor(project, NEW_PROJECT_EXPORT_SETTINGS);
+    expect(g.bleedBox).toMatchObject({ width: 470, height: 332 });
+    // without preset: no wrap/boards of a service — the hardcover wrap falls back to the bleed
+    const none = coverGeometryFor(project, { ...NEW_PROJECT_EXPORT_SETTINGS, printServiceId: '' });
+    expect(none.wrap).toBe(3);
+    expect(none.frontPanel.width).toBe(210);
   });
 });

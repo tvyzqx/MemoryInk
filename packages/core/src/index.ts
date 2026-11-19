@@ -1,3 +1,4 @@
+import { computeCoverGeometry, sizeToMm } from './print.js';
 // ============================================
 // Core Types for MemoryInk Photo Book Creator
 // ============================================
@@ -368,8 +369,13 @@ export interface ExportSettings {
    * when the print service tells you the exact spine width.
    */
   spineWidthMm?: number;
-  /** Extra material around the cover for hardcover wrapping (mm, default: bleed) */
+  /** Extra material around the cover for hardcover wrapping (mm, default: preset, else bleed) */
   coverWrapMm?: number;
+  /**
+   * Hardcover boards larger than the page (mm, added to width and height of each cover panel).
+   * Default: the preset. Differs between print services, like the wrap.
+   */
+  coverPanelExtraMm?: number;
   /** Text printed on the spine (default: project name, only if spine is wide enough) */
   spineText?: string;
   /** Print service preset ID — enables page count and resolution checks */
@@ -790,14 +796,38 @@ export function coverSpecFor(settings: Partial<ExportSettings>, preset?: PrintSe
   const coverType = settings.coverType ?? preset?.coverType ?? 'softcover';
   // the service's spine and boards only apply to its paper and binding
   const matches = !!preset && preset.paperStock === paperStock && preset.coverType === coverType;
+  // boards depend on the binding only (not on the paper)
+  const panelExtra =
+    settings.coverPanelExtraMm ?? (preset?.coverType === coverType ? preset.coverPanelExtraMm : undefined);
   return {
     paperStock,
     coverType,
     spineWidthMm: settings.spineWidthMm,
     coverWrapMm: settings.coverWrapMm ?? preset?.coverWrapMm,
     spineModel: matches ? preset!.spine : undefined,
-    panelExtraMm: matches && coverType === 'hardcover' ? preset!.coverPanelExtraMm : undefined,
+    panelExtraMm: coverType === 'hardcover' ? panelExtra : undefined,
   };
+}
+
+/** Preset of export settings (undefined: none / unknown) */
+export function presetFor(settings: Partial<ExportSettings>): PrintServicePreset | undefined {
+  return settings.printServiceId ? PRINT_SERVICE_PRESETS.find((p) => p.id === settings.printServiceId) : undefined;
+}
+
+/**
+ * Cover spread of a project as the export lays it out (panel size, spine, wrap/bleed) —
+ * also used by the editor so the cover preview and its guides match the print file.
+ */
+export function coverGeometryFor(project: BookProject, settings: Partial<ExportSettings>, withCropMarks = false) {
+  const { width, height } = sizeToMm(project.size);
+  return computeCoverGeometry({
+    pageWidth: width,
+    pageHeight: height,
+    bleed: project.bleed,
+    contentPageCount: project.pages.length,
+    ...coverSpecFor(settings, presetFor(settings)),
+    withCropMarks,
+  });
 }
 
 // --------------------------------------------

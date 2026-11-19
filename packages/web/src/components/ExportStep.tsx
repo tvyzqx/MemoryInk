@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../store';
 import {
-  computeCoverGeometry,
+  coverGeometryFor,
   coverSpecFor,
   exportSettingsForPreset,
   effectiveMargins,
   preflightProject,
-  sizeToMm,
   PAPER_STOCKS,
   PRINT_SERVICE_PRESETS,
   type PaperStock,
@@ -168,18 +167,7 @@ export function ExportStep() {
   const coverSpec = coverSpecFor(exportSettings, preset);
   const { paperStock, coverType } = coverSpec;
 
-  const cover = useMemo(() => {
-    if (!project) return null;
-    const { width, height } = sizeToMm(project.size);
-    return computeCoverGeometry({
-      pageWidth: width,
-      pageHeight: height,
-      bleed: project.bleed,
-      contentPageCount: project.pages.length,
-      ...coverSpecFor(exportSettings, preset),
-      withCropMarks: false,
-    });
-  }, [project, exportSettings, preset]);
+  const cover = useMemo(() => (project ? coverGeometryFor(project, exportSettings) : null), [project, exportSettings]);
 
   // Live check without rendering (same rules as the export, image resolution from the metadata)
   const liveIssues = useMemo(
@@ -513,6 +501,44 @@ export function ExportStep() {
               />
             </div>
           </div>
+          {coverType === 'hardcover' && (
+            <div style={{ display: 'flex', gap: 'var(--spacing-sm)', marginBottom: 'var(--spacing-sm)' }}>
+              <div style={{ flex: 1 }}>
+                <label htmlFor="export-wrap" style={{ ...hintStyle, display: 'block', marginTop: 0, marginBottom: '0.25rem' }}>
+                  Einschlag (mm)
+                </label>
+                <input
+                  id="export-wrap"
+                  type="number"
+                  min={0}
+                  max={50}
+                  step={0.5}
+                  placeholder={preset?.coverWrapMm !== undefined ? `${formatMm(preset.coverWrapMm)} (Druckerei)` : `${formatMm(project.bleed)} (Beschnitt)`}
+                  value={exportSettings.coverWrapMm ?? ''}
+                  onChange={(e) => setExportSettings({ coverWrapMm: e.target.value === '' ? undefined : Number(e.target.value) })}
+                  style={{ ...selectStyle, fontSize: '0.8rem' }}
+                />
+              </div>
+              <div style={{ flex: 1 }}>
+                <label htmlFor="export-board" style={{ ...hintStyle, display: 'block', marginTop: 0, marginBottom: '0.25rem' }}>
+                  Deckel größer als Seite (mm)
+                </label>
+                <input
+                  id="export-board"
+                  type="number"
+                  min={0}
+                  max={30}
+                  step={0.5}
+                  placeholder={`${formatMm(preset?.coverType === 'hardcover' ? (preset.coverPanelExtraMm ?? 0) : 0)}${preset?.coverType === 'hardcover' ? ' (Druckerei)' : ''}`}
+                  value={exportSettings.coverPanelExtraMm ?? ''}
+                  onChange={(e) =>
+                    setExportSettings({ coverPanelExtraMm: e.target.value === '' ? undefined : Number(e.target.value) })
+                  }
+                  style={{ ...selectStyle, fontSize: '0.8rem' }}
+                />
+              </div>
+            </div>
+          )}
 
           <div
             style={{
@@ -548,7 +574,20 @@ export function ExportStep() {
               <span style={{ color: 'var(--color-text-muted)' }}>
                 {coverType === 'hardcover' ? 'Einschlag:' : 'Beschnitt:'}
               </span>
-              <span style={{ fontWeight: 500 }}>{cover.wrap} mm</span>
+              <span style={{ fontWeight: 500 }} data-testid="export-cover-wrap">
+                {formatMm(cover.wrap)} mm
+                {coverType === 'hardcover'
+                  ? exportSettings.coverWrapMm !== undefined
+                    ? ' (eigener Wert)'
+                    : coverSpec.coverWrapMm !== undefined
+                      ? ' (Druckerei-Vorgabe)'
+                      : ' (wie Beschnitt)'
+                  : ''}
+              </span>
+              <span style={{ color: 'var(--color-text-muted)' }}>Datei (mit {coverType === 'hardcover' ? 'Einschlag' : 'Beschnitt'}):</span>
+              <span style={{ fontWeight: 500 }}>
+                {Math.round(cover.bleedBox.width * 10) / 10} × {Math.round(cover.bleedBox.height * 10) / 10} mm
+              </span>
             </div>
           </div>
           <p style={hintStyle} data-testid="export-spine-hint">
@@ -559,6 +598,8 @@ export function ExportStep() {
                   : '.') +
                 ' Nennt die Druckerei für deine Seitenzahl einen anderen Wert, trage ihn manuell ein.'
               : 'Die Rückenbreite ist eine Schätzung. Wenn die Druckerei einen exakten Wert nennt, trage ihn manuell ein.'}
+            {coverType === 'hardcover' &&
+              ' Einschlag und Deckelgröße unterscheiden sich zwischen Druckereien: Werte aus dem Datenblatt (Datenformat − Endformat des Umschlags) hier eintragen; der Editor zeigt sie als Hilfslinien.'}
           </p>
         </div>
 
