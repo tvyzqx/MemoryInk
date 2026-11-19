@@ -8,6 +8,7 @@ import { deleteProject } from './project-service.js';
 import { clearLibrary, dropLibrary, getLibrary, libraryCounts } from './library-service.js';
 import { removeUnownedFiles, type RemovedFiles } from './gc.js';
 import { destroyUserSessions } from '../plugins/session.js';
+import { deleteImmichConnection } from './immich-connection.js';
 
 // ============================================
 // Accounts (stage 6): storage, quota, export, deletion
@@ -127,6 +128,8 @@ export async function deleteAccountData(userId: string, deps: FileDeps, markRese
     })
     .immediate();
   for (const id of projectIds) deleteProject(id);
+  // The stored immich key goes with the cloud data (it is a secret of the account)
+  deleteImmichConnection(userId);
   if (markReset) clearLibrary(userId);
   else dropLibrary(userId);
   const removed = await removeUnownedFiles(hashes, deps);

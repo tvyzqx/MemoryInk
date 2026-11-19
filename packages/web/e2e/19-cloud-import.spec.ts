@@ -76,6 +76,81 @@ test.describe('Album- und Ordner-Import', () => {
     }
   });
 
+  test('immich: Bibliothek nach Inhalt, Zeitraum und Person durchsuchen und importieren', async ({ page }) => {
+    const searches: Array<Record<string, unknown>> = [];
+    await page.route('**/api/immich/albums', (route) => route.fulfill({ json: [{ id: 'al1', albumName: 'Sommer', assetCount: 2 }] }));
+    await page.route('**/api/immich/status', (route) =>
+      route.fulfill({
+        json: {
+          url: 'https://immich.test',
+          keyHint: '…1234',
+          source: 'headers',
+          keyName: 'MemoryInk',
+          permissions: ['asset.read', 'asset.view', 'asset.download', 'album.read'],
+          missing: [],
+          missingOptional: ['person.read'],
+        },
+      }),
+    );
+    await page.route('**/api/immich/people', (route) =>
+      route.fulfill({ json: [{ id: '22222222-2222-4222-8222-222222222222', name: 'Anna' }, { id: '33333333-3333-4333-8333-333333333333', name: 'Ben' }] }),
+    );
+    await page.route('**/api/immich/cities', (route) => route.fulfill({ json: ['Kiel'] }));
+    await page.route('**/api/immich/search', async (route) => {
+      searches.push(route.request().postDataJSON());
+      await route.fulfill({
+        json: {
+          mode: 'smart',
+          truncated: false,
+          assets: [
+            { id: 'sa1', type: 'IMAGE', originalFileName: 'strand1.jpg', originalMimeType: 'image/jpeg' },
+            { id: 'sa2', type: 'IMAGE', originalFileName: 'strand2.jpg', originalMimeType: 'image/jpeg' },
+            { id: 'sa3', type: 'IMAGE', originalFileName: 'hund.jpg', originalMimeType: 'image/jpeg' },
+          ],
+        },
+      });
+    });
+    await page.route('**/api/immich/assets/**', (route) => route.fulfill({ body: jpeg, contentType: 'image/jpeg' }));
+
+    await page.goto('/');
+    await page.getByRole('button', { name: 'immich', exact: true }).click();
+    await page.getByPlaceholder('https://foto.example.de').fill('https://immich.test');
+    await page.getByPlaceholder('API-Schlüssel').fill('key');
+    await page.getByRole('button', { name: 'Verbinden' }).click();
+
+    await expect(page.getByTestId('immich-connection')).toContainText('immich.test · in diesem Browser');
+    await expect(page.getByTestId('immich-permissions')).toContainText('person.read');
+
+    await page.getByRole('tab', { name: 'Suchen' }).click();
+    // Without a criterion nothing is sent
+    await page.getByRole('button', { name: 'Suchen', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('mindestens ein Suchkriterium');
+    expect(searches).toHaveLength(0);
+
+    await page.getByLabel('Bildinhalt').fill('Strand');
+    await page.getByLabel('Von').fill('2024-06-01');
+    await page.getByLabel('Bis').fill('2024-08-31');
+    await page.getByRole('group', { name: 'Personen' }).getByRole('button', { name: 'Anna' }).click();
+    await page.getByRole('button', { name: 'Suchen', exact: true }).click();
+
+    await expect(page.getByText('3 von 3 gewählt')).toBeVisible();
+    expect(searches).toHaveLength(1);
+    expect(searches[0]).toEqual(
+      expect.objectContaining({ query: 'Strand', personIds: ['22222222-2222-4222-8222-222222222222'] }),
+    );
+    expect(String(searches[0]!.takenAfter)).toMatch(/^2024-0[56]-/);
+    expect(String(searches[0]!.takenBefore)).toMatch(/^2024-0[89]-/);
+
+    const grid = page.getByRole('group', { name: 'Gefundene Bilder' });
+    await grid.getByRole('button', { name: 'hund.jpg' }).click();
+    await page.getByRole('button', { name: '2 Bilder importieren' }).click();
+
+    await expect(page.getByRole('heading', { name: 'Buch-Template auswählen' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('2 Bilder werden automatisch auf Seiten verteilt')).toBeVisible();
+    // Project named after the search
+    await expect(page.locator('header')).toContainText('Strand · Anna');
+  });
+
   test('WebDAV: Ordner mit Unterordnern importieren', async ({ page }) => {
     const gets: string[] = [];
     let auth = '';

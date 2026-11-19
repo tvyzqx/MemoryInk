@@ -92,6 +92,7 @@
 - [x] Dropbox Integration
 - [x] iCloud Photos (via WebDAV)
 - [x] Album/Ordner-Auswahl (immich-Album mit Einzelauswahl, WebDAV-Ordner mit Unterordnern; alle Dienste laden die Originale in IndexedDB, Projektname aus Album/Ordner; Auswahl vom 18. November 2026)
+- [x] immich-Suche über die ganze Bibliothek (Bildinhalt, Text, Zeitraum, Ort, Personen, Album, Favoriten) und fester API-Key im Konto (19. November 2026)
 
 ### 2.3 Export-Erweiterungen
 - [x] CMYK-Farbprofil-Unterstützung

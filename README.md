@@ -469,7 +469,14 @@ Projekt-, Seiten- und Bild-IDs vergibt der Client (`[A-Za-z0-9_-]`, max. 64). `P
 ### Cloud-Importe
 
 ```
-GET  /api/immich/albums                      — Alben (Header x-immich-url, x-immich-key)
+GET    /api/immich/connection                — im Konto gespeicherte Verbindung { stored: { url, keyHint } | null }
+PUT    /api/immich/connection { url, apiKey } — prüft den Schlüssel (GET /api-keys/me) und speichert ihn im Konto
+DELETE /api/immich/connection                — gespeicherte Verbindung löschen
+GET  /api/immich/status                      — genutzte Verbindung, Schlüsselname, Rechte, fehlende Rechte
+POST /api/immich/search                      — { query?, description?, ocr?, fileName?, city?, takenAfter?, takenBefore?, albumIds?, personIds?, isFavorite?, limit? }
+GET  /api/immich/people | cities             — benannte Personen bzw. Orte für die Suchfilter
+GET  /api/immich/people/:id/thumbnail        — Gesichtsbild einer Person
+GET  /api/immich/albums                      — Alben (Header x-immich-url, x-immich-key; ohne Header die Verbindung aus dem Konto)
 GET  /api/immich/albums/:id/assets           — alle Bilder eines Albums (Album-Liste oder, bei neueren immich-Versionen, seitenweise über /search/metadata)
 GET  /api/immich/assets/:id/thumbnail?size=  — thumbnail | preview | fullsize
 GET  /api/immich/assets/:id/original         — Originaldatei
@@ -484,7 +491,7 @@ GET  /api/google-photos/proxy-image?url=…&w=&h=   — verkleinerte Fassung; &d
 
 | Quelle | Auswahl |
 |--------|---------|
-| immich | Album wählen (Filter ab sieben Alben, Zeitraum am Album), alle Bilder vorausgewählt, einzeln abwählbar; HEIC/RAW kommen als JPEG in voller Größe (`size=fullsize`, sonst `preview`) |
+| immich | Ein fester API-Key für alle Alben (nur Leserechte: `asset.read`, `asset.view`, `asset.download`, `album.read`, für Personen `person.read`; fehlende Rechte werden angezeigt). Angemeldet wird er im Konto gespeichert (alle Geräte, nie zurück an den Browser; „Cloud-Daten löschen“ entfernt ihn), sonst im Browser. **Alben:** Album wählen (Filter ab sieben Alben, Zeitraum am Album). **Suchen:** Bildinhalt (immich-Smart-Search, die besten 300 Treffer), Text in Beschreibung / Text im Bild / Dateiname, Zeitraum, Ort, Album, Personen, Favoriten – kombinierbar; ohne Bildinhalt alle Treffer nach Datum. Das Projekt heißt dann nach der Suche („Strand · Anna · 1. Juni 2024 – 31. Aug. 2024“). Alle Bilder vorausgewählt, einzeln abwählbar; HEIC/RAW kommen als JPEG in voller Größe (`size=fullsize`, sonst `preview`) |
 | WebDAV / iCloud | Ordner durchblättern, Bilder des Ordners vorausgewählt, „Bilder aus Unterordnern mit importieren“ (bis 4 Ebenen, max. 2000 Bilder). Der Browser spricht den Server direkt an: der Server muss CORS für `PROPFIND`/`GET` mit `Authorization` erlauben. Vorschaubilder werden verkleinert im Speicher gehalten |
 | Google Photos | Auswahl im Google-Picker (dort auch Alben); die Picker-API liefert keine Albumliste an Apps |
 | Dropbox | Dateiauswahl im Dropbox Chooser (Direkt-Links); ganze Ordner bräuchten die Dropbox-API mit OAuth |
