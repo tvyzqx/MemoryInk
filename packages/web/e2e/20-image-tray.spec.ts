@@ -20,9 +20,9 @@ test.describe('Ablage „Zum Einsetzen“', () => {
   });
 
   test('herausgenommene Fotos landen in der Ablage, bis sie wieder eingesetzt sind', async ({ page }) => {
-    // page 3 of this book has four photos that are neither on the cover nor on the back cover
-    await goToEditStep(page, tmpDir, 8);
-    await page.locator('[data-page="3"]').click();
+    // page 10 of this book (24 photos, A4 portrait) has four photos that are neither on the cover nor on the back cover
+    await goToEditStep(page, tmpDir, 24);
+    await page.locator('[data-page="10"]').click();
     await expect(page.getByTestId('page-preview').getByTestId('slot-image')).toHaveCount(4);
     await page.locator('.sidebar-right .template-card[title="Zwei Querformat"]').click();
     const slots = page.getByTestId('page-preview').locator('.slot-container');
@@ -57,7 +57,7 @@ test.describe('Ablage „Zum Einsetzen“', () => {
     await page.waitForTimeout(800);
     await page.reload();
     await page.getByTestId('saved-projects').getByRole('button', { name: 'Öffnen' }).first().click();
-    await page.locator('[data-page="3"]').click();
+    await page.locator('[data-page="10"]').click();
     await expect(page.getByTestId('image-tray')).toContainText('Zum Einsetzen (1)');
 
     // „Zurücklegen“ moves it to the available photos

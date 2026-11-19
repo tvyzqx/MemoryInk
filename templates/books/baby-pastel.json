@@ -4,8 +4,8 @@
   "category": "baby",
   "description": "Süßes Babyfotobuch in sanften Pastelltönen",
   "defaultSize": {
-    "width": 200,
-    "height": 200,
+    "width": 210,
+    "height": 297,
     "unit": "mm"
   },
   "bleed": 3,

@@ -4,8 +4,8 @@
   "category": "wedding",
   "description": "Elegantes Hochzeitsfotobuch mit romantischen Layouts",
   "defaultSize": {
-    "width": 300,
-    "height": 210,
+    "width": 210,
+    "height": 297,
     "unit": "mm"
   },
   "bleed": 3,

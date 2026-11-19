@@ -5,7 +5,7 @@
   "description": "Rustikales Kochbuch mit Platz für Rezepte und Food-Fotos",
   "defaultSize": {
     "width": 210,
-    "height": 260,
+    "height": 297,
     "unit": "mm"
   },
   "bleed": 3,

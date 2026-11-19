@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../store';
 import {
   computeCoverGeometry,
+  coverSpecFor,
+  exportSettingsForPreset,
   effectiveMargins,
   preflightProject,
   sizeToMm,
@@ -163,8 +165,8 @@ export function ExportStep() {
   }, []);
   const needsLogin = session !== null && session.authMode !== 'none' && !session.authenticated;
 
-  const paperStock = exportSettings.paperStock ?? '115gsm';
-  const coverType = exportSettings.coverType ?? 'softcover';
+  const coverSpec = coverSpecFor(exportSettings, preset);
+  const { paperStock, coverType } = coverSpec;
 
   const cover = useMemo(() => {
     if (!project) return null;
@@ -174,13 +176,10 @@ export function ExportStep() {
       pageHeight: height,
       bleed: project.bleed,
       contentPageCount: project.pages.length,
-      paperStock,
-      coverType,
-      spineWidthMm: exportSettings.spineWidthMm,
-      coverWrapMm: exportSettings.coverWrapMm ?? preset?.coverWrapMm,
+      ...coverSpecFor(exportSettings, preset),
       withCropMarks: false,
     });
-  }, [project, paperStock, coverType, exportSettings.spineWidthMm, exportSettings.coverWrapMm, preset]);
+  }, [project, exportSettings, preset]);
 
   // Live check without rendering (same rules as the export, image resolution from the metadata)
   const liveIssues = useMemo(
@@ -266,22 +265,11 @@ export function ExportStep() {
   const applyPreset = (presetId: string) => {
     const p = PRINT_SERVICE_PRESETS.find((x) => x.id === presetId);
     if (!p) {
-      setExportSettings({ printServiceId: undefined });
+      // '' instead of undefined: survives saving, so the default preset does not come back on reload
+      setExportSettings({ printServiceId: '' });
       return;
     }
-    setExportSettings({
-      printServiceId: p.id,
-      paperStock: p.paperStock,
-      coverType: p.coverType,
-      dpi: p.dpi,
-      colorProfile: p.colorProfile,
-      pdfXConformance: p.pdfXConformance,
-      outputConditionIdentifier: p.outputConditionIdentifier,
-      format: p.pdfXConformance.startsWith('PDF/X-1a') ? 'pdf-x1a' : p.pdfXConformance === 'none' ? 'pdf' : 'pdf-x4',
-      // the service's margins, or the defaults / calculation
-      safeMarginMm: p.safeMarginMm,
-      gutterMarginMm: p.gutterMarginMm,
-    });
+    setExportSettings(exportSettingsForPreset(p));
     setProjectBleed(p.bleedMm);
   };
 
@@ -537,8 +525,22 @@ export function ExportStep() {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.25rem' }}>
               <span style={{ color: 'var(--color-text-muted)' }}>Buchrücken:</span>
               <span style={{ fontWeight: 500 }}>
-                {cover.spineWidth} mm {exportSettings.spineWidthMm ? '(manuell)' : '(berechnet)'}
+                {cover.spineWidth} mm{' '}
+                {exportSettings.spineWidthMm
+                  ? '(manuell)'
+                  : coverSpec.spineModel
+                    ? `(${preset!.name}, ${project.pages.length} Seiten)`
+                    : '(berechnet)'}
               </span>
+              {coverSpec.panelExtraMm ? (
+                <>
+                  <span style={{ color: 'var(--color-text-muted)' }}>Buchdeckel:</span>
+                  <span style={{ fontWeight: 500 }} data-testid="export-cover-panel">
+                    {Math.round(cover.frontPanel.width * 10) / 10} × {Math.round(cover.frontPanel.height * 10) / 10} mm
+                    (Seite + {formatMm(coverSpec.panelExtraMm)} mm)
+                  </span>
+                </>
+              ) : null}
               <span style={{ color: 'var(--color-text-muted)' }}>Umschlag (Endformat):</span>
               <span style={{ fontWeight: 500 }}>
                 {Math.round(cover.trimWidth * 10) / 10} × {Math.round(cover.trimHeight * 10) / 10} mm
@@ -549,8 +551,14 @@ export function ExportStep() {
               <span style={{ fontWeight: 500 }}>{cover.wrap} mm</span>
             </div>
           </div>
-          <p style={hintStyle}>
-            Die Rückenbreite ist eine Schätzung. Wenn die Druckerei einen exakten Wert nennt, trage ihn manuell ein.
+          <p style={hintStyle} data-testid="export-spine-hint">
+            {coverSpec.spineModel && !exportSettings.spineWidthMm
+              ? `Die Rückenbreite folgt der Seitenzahl nach den Angaben von „${preset!.name}“` +
+                (coverSpec.spineModel.tolerancePercent
+                  ? ` (Fertigungstoleranz bis ${coverSpec.spineModel.tolerancePercent} %: Rückentext und Motive nicht bis an die Rückenkanten legen).`
+                  : '.') +
+                ' Nennt die Druckerei für deine Seitenzahl einen anderen Wert, trage ihn manuell ein.'
+              : 'Die Rückenbreite ist eine Schätzung. Wenn die Druckerei einen exakten Wert nennt, trage ihn manuell ein.'}
           </p>
         </div>
 

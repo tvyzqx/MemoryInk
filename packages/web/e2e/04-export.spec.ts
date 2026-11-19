@@ -60,6 +60,9 @@ test.describe('PDF exportieren', () => {
 
   test('Format wechseln setzt Farbraum', async ({ page }) => {
     await goToExportStep(page, tmpDir);
+    // default preset: PDF/X-4 in CMYK
+    await expect(page.getByRole('button', { name: 'PDF/X-4', exact: true })).toHaveClass(/btn-primary/);
+    await page.getByRole('button', { name: 'PDF (RGB)' }).click();
     await expect(page.getByRole('button', { name: 'PDF (RGB)' })).toHaveClass(/btn-primary/);
     await page.getByRole('button', { name: 'PDF/X-1a' }).click();
     await expect(page.getByRole('button', { name: 'PDF/X-1a' })).toHaveClass(/btn-primary/);
@@ -75,7 +78,16 @@ test.describe('PDF exportieren', () => {
 
   test('zeigt Buchrücken-Berechnung und erlaubt manuellen Wert', async ({ page }) => {
     await goToExportStep(page, tmpDir);
+    // default preset (A4 hardcover): spine 4 mm + 0.1 mm per page, boards 5 mm larger than the page
+    const pages = Number((await page.getByText(/A4 hoch Hardcover 60 S\. \(200 g matt\), \d+ Seiten\)/).innerText()).match(/(\d+) Seiten/)![1]);
+    await expect(page.getByText(`${Math.round((4 + pages * 0.1) * 10) / 10} mm (A4 hoch Hardcover`)).toBeVisible();
+    await expect(page.getByTestId('export-cover-panel')).toContainText('215 × 302 mm');
+    await expect(page.getByText(/Einschlag:/)).toBeVisible();
+    await expect(page.getByTestId('export-spine-hint')).toContainText('Fertigungstoleranz bis 10 %');
+    // other paper → generic calculation
+    await page.locator('#export-paper').selectOption('115gsm');
     await expect(page.getByText(/\(berechnet\)/)).toBeVisible();
+    await expect(page.getByTestId('export-cover-panel')).toHaveCount(0);
     await page.locator('#export-spine').fill('12.5');
     await expect(page.getByText('12.5 mm (manuell)')).toBeVisible();
   });

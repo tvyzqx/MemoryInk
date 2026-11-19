@@ -4,8 +4,8 @@
   "category": "portfolio",
   "description": "Dunkles Portfolio für Fotografen und Kreative",
   "defaultSize": {
-    "width": 297,
-    "height": 210,
+    "width": 210,
+    "height": 297,
     "unit": "mm"
   },
   "bleed": 3,

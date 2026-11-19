@@ -11,8 +11,8 @@
 //
 // All values in millimetres, origin top-left of the media box.
 
-import type { SlotDefinition, Size, PaperStock, ImageFit } from './index.js';
-import { convertUnit, calculateSpine, PRINT_SERVICE_PRESETS } from './index.js';
+import type { SlotDefinition, Size, PaperStock, ImageFit, SpineModel } from './index.js';
+import { convertUnit, calculateSpine, PRINT_SERVICE_PRESETS, spineWidthFromModel } from './index.js';
 
 export interface MmRect {
   x: number;
@@ -451,6 +451,10 @@ export interface CoverGeometryInput {
   coverType?: 'softcover' | 'hardcover';
   spineWidthMm?: number;
   coverWrapMm?: number;
+  /** Spine width of the print service by page count (instead of the paper calculation) */
+  spineModel?: SpineModel;
+  /** Hardcover boards larger than the page: added to width and height of each panel (mm) */
+  panelExtraMm?: number;
   withCropMarks: boolean;
 }
 
@@ -462,7 +466,9 @@ export function computeCoverGeometry(input: CoverGeometryInput): CoverGeometry {
   const spineWidth =
     input.spineWidthMm && input.spineWidthMm > 0
       ? input.spineWidthMm
-      : calculateSpine(
+      : input.spineModel
+        ? spineWidthFromModel(input.spineModel, input.contentPageCount)
+        : calculateSpine(
           input.contentPageCount,
           input.pageWidth,
           input.paperStock ?? '115gsm',
@@ -474,21 +480,24 @@ export function computeCoverGeometry(input: CoverGeometryInput): CoverGeometry {
       ? Math.max(input.coverWrapMm ?? input.bleed, input.bleed)
       : input.bleed;
 
-  const trimWidth = input.pageWidth * 2 + spineWidth;
-  const base = computePageGeometry(trimWidth, input.pageHeight, wrap, input.withCropMarks);
+  const extra = input.coverType === 'hardcover' ? Math.max(0, input.panelExtraMm ?? 0) : 0;
+  const panelWidth = input.pageWidth + extra;
+  const panelHeight = input.pageHeight + extra;
+  const trimWidth = panelWidth * 2 + spineWidth;
+  const base = computePageGeometry(trimWidth, panelHeight, wrap, input.withCropMarks);
   const { x, y } = base.trimBox;
 
   return {
     ...base,
     spineWidth,
     wrap,
-    backPanel: { x, y, width: input.pageWidth, height: input.pageHeight },
-    spine: { x: x + input.pageWidth, y, width: spineWidth, height: input.pageHeight },
+    backPanel: { x, y, width: panelWidth, height: panelHeight },
+    spine: { x: x + panelWidth, y, width: spineWidth, height: panelHeight },
     frontPanel: {
-      x: x + input.pageWidth + spineWidth,
+      x: x + panelWidth + spineWidth,
       y,
-      width: input.pageWidth,
-      height: input.pageHeight,
+      width: panelWidth,
+      height: panelHeight,
     },
   };
 }

@@ -63,16 +63,17 @@ test.describe('Text-Toolbar und Hilfslinien', () => {
     await expect(preview.getByText(/Beschnitt 3 mm/)).toBeAttached();
     await expect(preview.getByText(/Sicherheitsabstand 5 mm/)).toBeAttached();
 
-    // 210 mm square page: safety margin 5 mm inside, bleed 3 mm outside; page 1 is bound on
-    // the left: there the calculated binding margin applies (5 + 3 mm glue binding + book block)
+    // A4 page (210 mm wide): safety margin 5 mm inside, bleed 3 mm outside; page 1 is bound on
+    // the left: there the calculated binding margin applies (5 + 4 mm hardcover + book block)
     const page_ = (await preview.boundingBox())!;
     const s = (await safe.boundingBox())!;
     const b = (await bleed.boundingBox())!;
     const pxPerMm = page_.width / 210;
     expect(page_.x + page_.width - (s.x + s.width)).toBeCloseTo(5 * pxPerMm, 0);
     expect(s.y - page_.y).toBeCloseTo(5 * pxPerMm, 0);
-    expect(s.x - page_.x).toBeCloseTo(8 * pxPerMm, 0);
-    await expect(preview.getByText(/Bund 8 mm/)).toBeAttached();
+    const gutter = Number((await preview.getByText(/Bund [\d,.]+ mm/).first().textContent())!.match(/Bund ([\d,.]+) mm/)![1]!.replace(',', '.'));
+    expect(gutter).toBeGreaterThanOrEqual(9);
+    expect(s.x - page_.x).toBeCloseTo(gutter * pxPerMm, 0);
     expect(page_.x - b.x).toBeCloseTo(3 * pxPerMm, 0);
     expect(b.width).toBeCloseTo(216 * pxPerMm, 0);
 

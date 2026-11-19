@@ -148,6 +148,32 @@ describe.skipIf(!chromeAvailable)('exportToPdf (integration)', () => {
     expect(report.ok).toBe(false);
   }, 120_000);
 
+  it('Standard-Vorgabe A4 Hardcover: Umschlag 470 × 332 mm mit 15 mm Einschlag, Rücken nach Seitenzahl', async () => {
+    const a4: BookProject = {
+      ...project,
+      size: { width: 210, height: 297, unit: 'mm' },
+      pages: Array.from({ length: 60 }, (_, i) => ({
+        id: `a4-${i}`,
+        templateId: 'full',
+        content: [{ slotId: 'main', type: 'image' as const, imageId: 'red' }],
+      })),
+    };
+    const r = await exportToPdf(a4, templates, path.join(dir, 'a4'), {
+      printServiceId: 'a4-hardcover-60',
+      coverType: 'hardcover',
+      paperStock: '200gsm',
+      target: 'cover',
+      includeCropMarks: false,
+    });
+    const [box] = await readPageBoxes(await fs.readFile(r.coverPath!));
+    expect(box!.trim!.width).toBeCloseTo(440, 1);
+    expect(box!.trim!.height).toBeCloseTo(302, 1);
+    expect(box!.bleed!.width).toBeCloseTo(470, 1);
+    expect(box!.bleed!.height).toBeCloseTo(332, 1);
+    const report = JSON.parse(await fs.readFile(r.reportPath, 'utf-8'));
+    expect(report.cover.spineWidthMm).toBe(10);
+  }, 120_000);
+
   it('writes layflat spreads: 1 | 2-3, bleed only on the outer edges', async () => {
     const out = path.join(dir, 'spreads');
     const r = await exportToPdf(project, templates, out, { target: 'content', pageLayout: 'spreads', includeCropMarks: false });

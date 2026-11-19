@@ -297,6 +297,8 @@ export interface CoverOptions {
   coverType?: 'softcover' | 'hardcover';
   spineWidthMm?: number;
   coverWrapMm?: number;
+  spineModel?: import('@memoryink/core').SpineModel;
+  panelExtraMm?: number;
   spineText?: string;
 }
 
@@ -321,6 +323,8 @@ export async function layoutCover(
     coverType: opts.coverType,
     spineWidthMm: opts.spineWidthMm,
     coverWrapMm: opts.coverWrapMm,
+    spineModel: opts.spineModel,
+    panelExtraMm: opts.panelExtraMm,
     withCropMarks: ctx.cropMarks,
   });
 

@@ -597,9 +597,53 @@ export interface PrintServicePreset {
   safeMarginMm?: number;
   /** Margin to the binding in mm, if the service specifies one */
   gutterMarginMm?: number;
+  /**
+   * Spine width of the service: `baseMm + contentPages × perPageMm` (replaces the generic
+   * paper calculation while paper and binding match the preset). `tolerancePercent`: production tolerance.
+   */
+  spine?: SpineModel;
+  /** Hardcover boards larger than the page: added to width and height of each cover panel (mm) */
+  coverPanelExtraMm?: number;
 }
 
+export interface SpineModel {
+  baseMm: number;
+  perPageMm: number;
+  tolerancePercent?: number;
+}
+
+/** Spine width of a spine model for a content page count (0.1 mm) */
+export function spineWidthFromModel(model: SpineModel, contentPageCount: number): number {
+  return Math.round((model.baseMm + Math.max(0, contentPageCount) * model.perPageMm) * 10) / 10;
+}
+
+/** Preset of new projects (format A4 portrait, hardcover) */
+export const DEFAULT_PRINT_SERVICE_ID = 'a4-hardcover-60';
+
 export const PRINT_SERVICE_PRESETS: PrintServicePreset[] = [
+  {
+    // Data sheet of the ordered book (DIN A4 portrait, hardcover, 60 pages 200 g matt):
+    // content 216 × 303 mm data / 210 × 297 mm trim; cover (430 + spine) × 302 mm trim,
+    // (460 + spine) × 332 mm data → boards 215 × 302 mm, 15 mm wrap; spine 10 mm at 60 pages.
+    id: DEFAULT_PRINT_SERVICE_ID,
+    name: 'A4 hoch Hardcover 60 S. (200 g matt)',
+    country: 'DE',
+    dpi: 300,
+    colorProfile: 'CMYK',
+    bleedMm: 3,
+    paperStock: '200gsm',
+    coverType: 'hardcover',
+    pdfXConformance: 'PDF/X-4:2010',
+    outputConditionIdentifier: 'FOGRA39',
+    notes: 'CMYK PDF/X-4, Fogra39, 300 DPI, 3 mm Beschnitt, Umschlag mit 15 mm Einschlag',
+    pageMultiple: 2,
+    coverWrapMm: 15,
+    coverPanelExtraMm: 5,
+    spine: { baseMm: 4, perPageMm: 0.1, tolerancePercent: 10 },
+    minEffectiveDpi: 250,
+    separateCoverFile: true,
+    safeMarginMm: 5,
+  },
   {
     id: 'pixum',
     name: 'Pixum',
@@ -704,6 +748,57 @@ export const PRINT_SERVICE_PRESETS: PrintServicePreset[] = [
     separateCoverFile: true,
   },
 ];
+
+/** Export settings a preset sets when it is chosen */
+export function exportSettingsForPreset(p: PrintServicePreset): Partial<ExportSettings> {
+  return {
+    printServiceId: p.id,
+    paperStock: p.paperStock,
+    coverType: p.coverType,
+    dpi: p.dpi,
+    colorProfile: p.colorProfile,
+    pdfXConformance: p.pdfXConformance,
+    outputConditionIdentifier: p.outputConditionIdentifier,
+    format: p.pdfXConformance.startsWith('PDF/X-1a') ? 'pdf-x1a' : p.pdfXConformance === 'none' ? 'pdf' : 'pdf-x4',
+    // the service's margins, or the defaults / calculation
+    safeMarginMm: p.safeMarginMm,
+    gutterMarginMm: p.gutterMarginMm,
+  };
+}
+
+/**
+ * Export settings of new projects in the app: the default preset. `DEFAULT_EXPORT_SETTINGS`
+ * stays the neutral base of the export API (RGB PDF without preset).
+ */
+export const NEW_PROJECT_EXPORT_SETTINGS: ExportSettings = {
+  ...DEFAULT_EXPORT_SETTINGS,
+  ...exportSettingsForPreset(PRINT_SERVICE_PRESETS.find((p) => p.id === DEFAULT_PRINT_SERVICE_ID)!),
+};
+
+/** Cover options of export settings and their preset (shared by the export dialog and the exporter) */
+export interface CoverSpec {
+  paperStock: PaperStock;
+  coverType: 'softcover' | 'hardcover';
+  spineWidthMm?: number;
+  coverWrapMm?: number;
+  spineModel?: SpineModel;
+  panelExtraMm?: number;
+}
+
+export function coverSpecFor(settings: Partial<ExportSettings>, preset?: PrintServicePreset): CoverSpec {
+  const paperStock = settings.paperStock ?? preset?.paperStock ?? '115gsm';
+  const coverType = settings.coverType ?? preset?.coverType ?? 'softcover';
+  // the service's spine and boards only apply to its paper and binding
+  const matches = !!preset && preset.paperStock === paperStock && preset.coverType === coverType;
+  return {
+    paperStock,
+    coverType,
+    spineWidthMm: settings.spineWidthMm,
+    coverWrapMm: settings.coverWrapMm ?? preset?.coverWrapMm,
+    spineModel: matches ? preset!.spine : undefined,
+    panelExtraMm: matches && coverType === 'hardcover' ? preset!.coverPanelExtraMm : undefined,
+  };
+}
 
 // --------------------------------------------
 // Cover / Spine Calculation

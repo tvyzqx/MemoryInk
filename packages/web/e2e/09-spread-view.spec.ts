@@ -40,7 +40,7 @@ test.describe('Doppelseiten-Ansicht', () => {
     expect(a.x).toBeLessThan(b.x);
     expect(Math.abs(a.width - b.width)).toBeLessThan(1);
     expect(Math.abs(a.y - b.y)).toBeLessThan(1);
-    expect(Math.abs(a.width - a.height)).toBeLessThan(2); // square book: page proportions kept
+    expect(a.height / a.width).toBeCloseTo(297 / 210, 1); // A4 portrait: page proportions kept
 
     // clicking the facing page selects it
     await facing.click({ position: { x: 5, y: 5 } });

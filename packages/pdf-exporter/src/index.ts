@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   DEFAULT_EXPORT_SETTINGS,
+  coverSpecFor,
   PRINT_SERVICE_PRESETS,
   preflightProject,
   sanitizeFilename,
@@ -368,13 +369,7 @@ export async function exportToPdf(
     // ---- Layout (collects all preflight issues before writing) -----------
     let coverLayout: Awaited<ReturnType<typeof layoutCover>> | null = null;
     if (wantCover) {
-      coverLayout = await layoutCover(ctx, {
-        paperStock: opts.paperStock ?? preset?.paperStock,
-        coverType: opts.coverType ?? preset?.coverType,
-        spineWidthMm: opts.spineWidthMm,
-        coverWrapMm: opts.coverWrapMm ?? preset?.coverWrapMm,
-        spineText: opts.spineText,
-      });
+      coverLayout = await layoutCover(ctx, { ...coverSpecFor(opts, preset), spineText: opts.spineText });
     }
     const contentPages: RenderPage[] = [];
     const spreads = opts.pageLayout === 'spreads';

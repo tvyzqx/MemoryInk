@@ -17,7 +17,7 @@ import type {
 export type ImageEdits = Partial<Pick<ImageSlotContent, 'rotation' | 'flipX' | 'filter' | 'fit'>>;
 import {
   generateId,
-  DEFAULT_EXPORT_SETTINGS,
+  NEW_PROJECT_EXPORT_SETTINGS,
   DEFAULT_BACK_COVER_TEMPLATE,
   getPageAt,
   IMAGE_FILTERS,
@@ -525,7 +525,7 @@ export const useAppStore = create<AppState>()(
         images: [],
         fonts: bookTemplate.fonts ?? [],
       };
-      set({ project, exportSettings: DEFAULT_EXPORT_SETTINGS, ...(options?.stayOnStep ? {} : { step: 'template' as const }) });
+      set({ project, exportSettings: NEW_PROJECT_EXPORT_SETTINGS, ...(options?.stayOnStep ? {} : { step: 'template' as const }) });
     },
 
     // Local project management
@@ -558,7 +558,7 @@ export const useAppStore = create<AppState>()(
         return img;
       });
 
-      set({ project, step: 'edit', exportSettings: { ...DEFAULT_EXPORT_SETTINGS, ...project.exportSettings } });
+      set({ project, step: 'edit', exportSettings: { ...NEW_PROJECT_EXPORT_SETTINGS, ...project.exportSettings } });
     },
 
     deleteProject: async (id: string) => {
@@ -999,7 +999,7 @@ export const useAppStore = create<AppState>()(
     canRedo: () => history.future.length > 0,
 
     // Export
-    exportSettings: DEFAULT_EXPORT_SETTINGS,
+    exportSettings: NEW_PROJECT_EXPORT_SETTINGS,
     // Stored with the project (no undo step), so the preset survives a reload
     setExportSettings: (settings) =>
       set((state) => {
@@ -1026,7 +1026,7 @@ export function restoreProjectFromSync(project: BookProject): void {
   useAppStore.setState((state) => ({
     project: { ...project, updatedAt: new Date() },
     selectedPageIndex: Math.min(state.selectedPageIndex, Math.max(project.pages.length - 1, 0)),
-    exportSettings: { ...DEFAULT_EXPORT_SETTINGS, ...project.exportSettings },
+    exportSettings: { ...NEW_PROJECT_EXPORT_SETTINGS, ...project.exportSettings },
   }));
 }
 
@@ -1043,7 +1043,7 @@ export function replaceProjectFromSync(project: BookProject, options: { keepHist
   useAppStore.setState((state) => ({
     project,
     selectedPageIndex: Math.min(state.selectedPageIndex, Math.max(project.pages.length - 1, 0)),
-    exportSettings: { ...DEFAULT_EXPORT_SETTINGS, ...project.exportSettings },
+    exportSettings: { ...NEW_PROJECT_EXPORT_SETTINGS, ...project.exportSettings },
   }));
 }
 

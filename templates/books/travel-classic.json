@@ -5,7 +5,7 @@
   "description": "Klassisches Reise-Fotobuch mit abwechslungsreichen Layouts",
   "defaultSize": {
     "width": 210,
-    "height": 210,
+    "height": 297,
     "unit": "mm"
   },
   "bleed": 3,

@@ -4,8 +4,8 @@
   "category": "minimal",
   "description": "Cleanes, minimalistisches Design mit viel Weißraum",
   "defaultSize": {
-    "width": 200,
-    "height": 200,
+    "width": 210,
+    "height": 297,
     "unit": "mm"
   },
   "bleed": 3,

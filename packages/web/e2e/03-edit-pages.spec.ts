@@ -48,8 +48,8 @@ test.describe('Seiten bearbeiten', () => {
     await goToEditStep(page, tmpDir);
     const box = await page.getByTestId('page-preview').boundingBox();
     expect(box).not.toBeNull();
-    // default template is square (210 × 210 mm)
-    expect(Math.abs(box!.width - box!.height)).toBeLessThan(2);
+    // default format: A4 portrait (210 × 297 mm)
+    expect(box!.height / box!.width).toBeCloseTo(297 / 210, 1);
   });
 
   test('Text per Doppelklick bearbeiten und Schrift wählen', async ({ page }) => {

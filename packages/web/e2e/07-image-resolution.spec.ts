@@ -36,12 +36,13 @@ test.describe('Bildauflösung im Editor', () => {
     await expect(badge).toBeVisible();
     await expect(badge).toHaveAttribute('data-level', 'critical');
     await expect(badge).toContainText('⚠');
-    await expect(badge).toHaveAttribute('title', /mindestens 200 dpi/);
+    // default preset (A4 hardcover) requires 250 dpi
+    await expect(badge).toHaveAttribute('title', /mindestens 250 dpi/);
   });
 
   test('zeigt die effektive Auflösung live beim Zoomen', async ({ page }) => {
     const file = path.join(tmpDir, 'gross.png');
-    fs.writeFileSync(file, await createTestPng(3000, 3000));
+    fs.writeFileSync(file, await createTestPng(3000, 4200));
     await importImages(page, [file]);
     await page.getByRole('button', { name: /Layout generieren/i }).click();
     await expect(page.getByTitle(/Rückgängig/i)).toBeVisible({ timeout: 5000 });
@@ -51,7 +52,7 @@ test.describe('Bildauflösung im Editor', () => {
     const badge = await firstBadge(page);
     await expect(badge).toHaveAttribute('data-level', 'ok');
     const before = Number(await badge.getAttribute('data-dpi'));
-    // 3000 px across (210 mm + bleed) ≈ 350 dpi — the exact value depends on slot and bleed
+    // 3000 × 4200 px on an A4 page (216 × 303 mm with bleed) ≈ 350 dpi — the exact value depends on slot and bleed
     expect(before).toBeGreaterThan(200);
     expect(before).toBeLessThan(400);
 
@@ -70,16 +71,23 @@ test.describe('Bildauflösung im Editor', () => {
   });
   test('übernimmt die Warnschwelle aus dem gewählten Druckerei-Preset', async ({ page }) => {
     const file = path.join(tmpDir, 'mittel.png');
-    fs.writeFileSync(file, await createTestPng(2000, 2000)); // ≈ 235 dpi on a 210 mm page
+    fs.writeFileSync(file, await createTestPng(2000, 2800)); // ≈ 235 dpi on an A4 page
     await importImages(page, [file]);
     await page.getByRole('button', { name: /Layout generieren/i }).click();
     await expect(page.getByTitle(/Rückgängig/i)).toBeVisible({ timeout: 5000 });
 
-    // without preset: 200 dpi threshold → ok
+    // default preset (A4 hardcover): 250 dpi threshold → warning
     let badge = await firstBadge(page);
     const dpi = Number(await badge.getAttribute('data-dpi'));
     expect(dpi).toBeGreaterThanOrEqual(200);
     expect(dpi).toBeLessThan(250);
+    await expect(badge).toHaveAttribute('data-level', 'warning');
+
+    // own settings: 200 dpi threshold → ok
+    await page.getByRole('button', { name: 'Exportieren →' }).click();
+    await page.locator('#export-preset').selectOption('');
+    await page.getByRole('button', { name: /Zurück/ }).click();
+    badge = await firstBadge(page);
     await expect(badge).toHaveAttribute('data-level', 'ok');
 
     // "Professionelle Druckerei" requires 250 dpi

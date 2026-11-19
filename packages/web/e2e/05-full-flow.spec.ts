@@ -75,10 +75,19 @@ test.describe('Vollständiger User Flow', () => {
     await expect(page.locator('#export-layout')).toHaveValue('spreads');
     await expect(page.getByRole('button', { name: 'PDF/X-1a', exact: true })).toHaveClass(/btn-primary/);
 
-    // a new project starts with the defaults again
+    // a new project starts with the default preset (A4 hardcover, PDF/X-4) again
     await page.goto('/');
     await importImages(page, writeTestImages(tmpDir, 1, 'fresh'), 'Neu');
     await page.getByRole('button', { name: /Layout generieren/i }).click();
+    await page.getByRole('button', { name: 'Exportieren →' }).click();
+    await expect(page.locator('#export-preset')).toHaveValue('a4-hardcover-60');
+    await expect(page.getByRole('button', { name: 'PDF/X-4', exact: true })).toHaveClass(/btn-primary/);
+
+    // "no preset" is kept after a reload (the default does not come back)
+    await page.locator('#export-preset').selectOption('');
+    await page.waitForTimeout(1200);
+    await page.reload();
+    await page.getByTestId('saved-projects').getByRole('listitem').filter({ hasText: 'Neu' }).getByRole('button', { name: 'Öffnen' }).click();
     await page.getByRole('button', { name: 'Exportieren →' }).click();
     await expect(page.locator('#export-preset')).toHaveValue('');
   });

@@ -555,12 +555,15 @@ MemoryInk liefert vorkonfigurierte Presets für gängige Druckereien. Seitenzahl
 
 | Preset | DPI | Farbraum | Beschnitt | PDF/X | Seiten |
 |--------|-----|----------|-----------|-------|--------|
+| **A4 hoch Hardcover 60 S. (200 g matt)** — Standard | 300 | CMYK (Fogra39) | 3 mm (Umschlag: 15 mm Einschlag) | PDF/X-4:2010 | gerade |
 | Pixum | 300 | sRGB | 3 mm | — | 26–202, gerade |
 | CEWE | 300 | sRGB | 3 mm (+15 mm Einschlag) | — | 26–178, gerade |
 | dm Fotobuch | 300 | sRGB | 2 mm | — | 24–150, gerade |
 | myposter | 300 | sRGB | 3 mm | — | 24–150, gerade |
 | Professionelle Druckerei | 300 | CMYK (Fogra39) | 3 mm | PDF/X-1a:2003 | Vielfaches von 4 |
 | Shutterfly | 300 | sRGB | 3 mm (+15 mm Einschlag) | — | 20–100, gerade |
+
+**Standard für neue Bücher** ist „A4 hoch Hardcover 60 S.“ (Datenblatt eines bestellten Buchs): Alle mitgelieferten Designs sind A4 hoch (210 × 297 mm, Datenformat 216 × 303 mm), Innenteil 200 g matt, Sicherheitsabstand 5 mm, Export als PDF/X-4 mit Fogra39. Der Hardcover-Umschlag ist eine Doppelseite mit Deckeln von 215 × 302 mm (5 mm größer als die Seite, `coverPanelExtraMm`) und 15 mm Einschlag; der Rücken folgt der Seitenzahl (`spine`: 4 mm + 0,1 mm je Innenseite, bei 60 Seiten 10 mm, Fertigungstoleranz bis 10 %). Bei 60 Seiten ergibt das ein Endformat von (43 + 1) × 30,2 cm und ein Datenformat von (46 + 1) × 33,2 cm. Rückenmodell und Deckelzugabe gelten nur, solange Papier und Einband zur Vorgabe passen; ein manueller Rückenwert hat immer Vorrang. Die Export-API selbst bleibt ohne Vorgabe beim RGB-PDF (`DEFAULT_EXPORT_SETTINGS`); die Web-App setzt für neue Projekte `NEW_PROJECT_EXPORT_SETTINGS`.
 
 **Beschnitt, Rand und Bund einstellen** (Export-Schritt, „Ränder & Beschnitt“): Die Wahl eines Presets setzt den Beschnitt des Projekts auf den Wert der Druckerei; danach lässt er sich frei ändern (0–10 mm), weicht er vom Preset ab, erscheint ein Hinweis mit „Übernehmen“. Rand (Mindestabstand von Text zur Schnittkante, Standard 5 mm) und Bund (Abstand zur Bindung) kommen aus den Exporteinstellungen, sonst aus dem Preset (`safeMarginMm`, `gutterMarginMm` — bei den mitgelieferten Presets nicht gesetzt, weil die Druckereien dazu keine verbindlichen Werte veröffentlichen), sonst gilt: Rand 5 mm, Bund berechnet als Rand + 3 mm (Klebebindung) bzw. + 4 mm (Hardcover) + 20 % der Buchblockdicke (höchstens + 7 mm), auf 0,5 mm gerundet; bei Doppelseiten (Layflat) nur der Rand. Hilfslinien im Editor (Bund schraffiert auf der Innenseite: ungerade Seiten links, gerade rechts), Live-Prüfung und Prüfbericht verwenden dieselben Werte (`effectiveMargins` in core).
 

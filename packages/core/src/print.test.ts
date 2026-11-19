@@ -2,6 +2,14 @@ import { describe, it, expect } from 'vitest';
 import {
   computePageGeometry,
   computeCoverGeometry,
+  calculateSpine,
+  coverSpecFor,
+  DEFAULT_EXPORT_SETTINGS,
+  DEFAULT_PRINT_SERVICE_ID,
+  NEW_PROJECT_EXPORT_SETTINGS,
+  spineWidthFromModel,
+  PRINT_SERVICE_PRESETS,
+  type ExportSettings,
   computeCoverCrop,
   coverImageTransform,
   editorCoverWindow,
@@ -308,5 +316,68 @@ describe('editor cover window = export crop', () => {
     expect(coverImageTransform(1, 0, 1)).toEqual({ scale: 1, translateX: 0, translateY: 0 });
     expect(coverImageTransform(2, -3, 7)).toEqual({ scale: 2, translateX: 25, translateY: -25 });
     expect(coverImageTransform(0.5).scale).toBe(1);
+  });
+});
+
+describe('Standard-Vorgabe A4 hoch Hardcover (Datenblatt der Druckerei)', () => {
+  const preset = PRINT_SERVICE_PRESETS.find((p) => p.id === DEFAULT_PRINT_SERVICE_ID)!;
+  const cover = (pages: number, settings: Partial<ExportSettings> = NEW_PROJECT_EXPORT_SETTINGS) =>
+    computeCoverGeometry({
+      pageWidth: 210,
+      pageHeight: 297,
+      bleed: preset.bleedMm,
+      contentPageCount: pages,
+      ...coverSpecFor(settings, preset),
+      withCropMarks: false,
+    });
+
+  it('ist die Vorgabe neuer Projekte: CMYK PDF/X-4 mit Fogra39, Hardcover, 200 g', () => {
+    expect(NEW_PROJECT_EXPORT_SETTINGS).toMatchObject({
+      printServiceId: DEFAULT_PRINT_SERVICE_ID,
+      format: 'pdf-x4',
+      pdfXConformance: 'PDF/X-4:2010',
+      colorProfile: 'CMYK',
+      outputConditionIdentifier: 'FOGRA39',
+      coverType: 'hardcover',
+      paperStock: '200gsm',
+      safeMarginMm: 5,
+    });
+    // the export API keeps its neutral default
+    expect(DEFAULT_EXPORT_SETTINGS.format).toBe('pdf');
+  });
+
+  it('Innenteil: Datenformat 216 × 303 mm, Endformat 210 × 297 mm', () => {
+    const g = computePageGeometry(210, 297, preset.bleedMm, false);
+    expect(g.bleedBox).toMatchObject({ width: 216, height: 303 });
+    expect(g.trimBox).toMatchObject({ width: 210, height: 297 });
+  });
+
+  it('Umschlag bei 60 Seiten: Rücken 10 mm, Endformat (43 + 1) × 30,2 cm, Datenformat (46 + 1) × 33,2 cm', () => {
+    const g = cover(60);
+    expect(g.spineWidth).toBe(10);
+    expect(g.trimWidth).toBeCloseTo(440);
+    expect(g.trimHeight).toBeCloseTo(302);
+    expect(g.bleedBox.width).toBeCloseTo(470);
+    expect(g.bleedBox.height).toBeCloseTo(332);
+    expect(g.wrap).toBe(15);
+    expect(g.frontPanel).toMatchObject({ width: 215, height: 302 });
+    expect(g.spine.x).toBeCloseTo(g.backPanel.x + 215);
+  });
+
+  it('Rücken passt sich der Seitenzahl an', () => {
+    expect(cover(40).spineWidth).toBe(8);
+    expect(cover(100).spineWidth).toBe(14);
+    expect(cover(61).spineWidth).toBe(10.1);
+    expect(spineWidthFromModel(preset.spine!, 60)).toBe(10);
+  });
+
+  it('manueller Rücken gewinnt; anderes Papier oder Softcover nutzt die allgemeine Rechnung ohne Deckelzugabe', () => {
+    expect(cover(60, { ...NEW_PROJECT_EXPORT_SETTINGS, spineWidthMm: 12 }).spineWidth).toBe(12);
+    const otherPaper = cover(60, { ...NEW_PROJECT_EXPORT_SETTINGS, paperStock: '115gsm' });
+    expect(otherPaper.spineWidth).toBe(calculateSpine(60, 210, '115gsm', 'hardcover').spineWidthMm);
+    expect(otherPaper.frontPanel.width).toBe(210);
+    const soft = cover(60, { ...NEW_PROJECT_EXPORT_SETTINGS, coverType: 'softcover' });
+    expect(soft.frontPanel).toMatchObject({ width: 210, height: 297 });
+    expect(soft.wrap).toBe(3);
   });
 });
