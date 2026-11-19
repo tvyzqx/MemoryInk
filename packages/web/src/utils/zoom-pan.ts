@@ -41,3 +41,12 @@ export function panBy(current: ZoomPan, dx: number, dy: number): ZoomPan {
 export function isCentred(current: ZoomPan): boolean {
   return current.panX === 0.5 && current.panY === 0.5;
 }
+
+/**
+ * Framing after dragging the image by (dx, dy) pixels in a slot of the given size: the image
+ * follows the pointer (finger or mouse), slower when zoomed in. Only when zoomed in.
+ */
+export function panByDrag(start: ZoomPan, dx: number, dy: number, width: number, height: number): ZoomPan {
+  if (width <= 0 || height <= 0) return start;
+  return panBy(start, -dx / width / start.zoom, -dy / height / start.zoom);
+}

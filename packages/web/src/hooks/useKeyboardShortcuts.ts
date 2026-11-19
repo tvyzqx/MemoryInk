@@ -1,4 +1,4 @@
-import { getPageAt, selectionOrder, selectionToPageIndex, type ImageSlotContent } from '@memoryink/core';
+import { getPageAt, selectionToPageIndex, type ImageSlotContent } from '@memoryink/core';
 import { useEffect } from 'react';
 import { useAppStore, type AppState } from '../store';
 import { PAN_STEP, PAN_STEP_FINE, ZOOM_STEP, panBy, withZoom, zoomPanOf, type ZoomPan } from '../utils/zoom-pan';
@@ -76,6 +76,13 @@ export function useKeyboardShortcuts() {
       // Skip remaining shortcuts when editing text
       if (isEditing) return;
 
+      // Esc: cancel tap to place (a picked photo waiting for its slot)
+      if (e.key === 'Escape' && state.placing) {
+        e.preventDefault();
+        state.setPlacing(null);
+        return;
+      }
+
       // G: toggle print guides (bleed / safety margin)
       if (!mod && !e.altKey && (e.key === 'g' || e.key === 'G') && state.step === 'edit') {
         e.preventDefault();
@@ -128,15 +135,7 @@ export function useKeyboardShortcuts() {
       const isPrev = e.key === 'ArrowLeft' || e.key === 'ArrowUp';
       const isNext = e.key === 'ArrowRight' || e.key === 'ArrowDown';
       if ((isPrev || isNext) && state.step === 'edit' && state.project) {
-        const order = selectionOrder(state.project);
-        const pos = order.indexOf(state.selectedPageIndex);
-        const target = order[pos + (isNext ? 1 : -1)];
-        if (target !== undefined) {
-          e.preventDefault();
-          if (target < 0) state.ensureBackCover();
-          state.setSelectedPageIndex(target);
-          state.setActiveSlotId(null);
-        }
+        if (state.navigatePage(isNext ? 1 : -1)) e.preventDefault();
       }
     };
 

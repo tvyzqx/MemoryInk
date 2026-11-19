@@ -1,5 +1,6 @@
 import { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
-import { ZOOM_STEP, withZoom } from '../utils/zoom-pan';
+import { ZOOM_STEP, panByDrag, withZoom, type ZoomPan } from '../utils/zoom-pan';
+import { distance, midpoint, pinchZoomPan, type Point } from '../utils/gestures';
 import {
   BACK_COVER_EDGES,
   BACK_COVER_PAGE_INDEX,
@@ -58,6 +59,8 @@ interface SlotViewProps {
 export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, unsafe, margins, pageSelected = true, onSelectPage, pageMmOverride, bleedOverride }: SlotViewProps) {
   const { activeSlotId, setActiveSlotId, setSlotZoomPan, setSlotText } = useAppStore();
   const toggleSlotSelection = useAppStore((s) => s.toggleSlotSelection);
+  const placing = useAppStore((s) => s.placing);
+  const placeInto = useAppStore((s) => s.placeInto);
   const inMultiSelection = useAppStore((s) => pageSelected && s.extraSlotIds.includes(slot.id));
   const pageSize = useAppStore((s) => s.project?.size);
   const projectBleed = useAppStore((s) => s.project?.bleed ?? 0);
@@ -145,24 +148,7 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
     }
   }, [isActive, isEditing, pageIndex, slot.id, textContent?.text, setSlotText]);
 
-  const handleClick = useCallback((e: React.MouseEvent) => {
-    e.stopPropagation();
-    // Shift/Ctrl/Cmd-click: several image slots of the page, edited together
-    if ((e.shiftKey || e.ctrlKey || e.metaKey) && pageSelected && slot.type === 'image' && image) {
-      toggleSlotSelection(slot.id);
-      return;
-    }
-    onSelectPage?.();
-    if (slot.type === 'image' && image) {
-      setActiveSlotId(slot.id);
-    } else if (slot.type === 'text') {
-      setActiveSlotId(slot.id);
-    }
-  }, [slot.id, slot.type, image, setActiveSlotId, onSelectPage, pageSelected, toggleSlotSelection]);
-
-  const handleDoubleClick = useCallback((e: React.MouseEvent) => {
-    if (slot.type !== 'text') return;
-    e.stopPropagation();
+  const startEditing = useCallback(() => {
     onSelectPage?.();
     setActiveSlotId(slot.id);
     setIsEditing(true);
@@ -178,7 +164,36 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
         selection?.addRange(range);
       }
     });
-  }, [slot.type, slot.id, setActiveSlotId, onSelectPage]);
+  }, [slot.id, setActiveSlotId, onSelectPage]);
+
+  const handleClick = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    // tap to place: the picked photo (or slot image) goes into this image slot
+    if (placing && slot.type === 'image') {
+      onSelectPage?.();
+      placeInto(pageIndex, slot.id);
+      return;
+    }
+    // Shift/Ctrl/Cmd-click: several image slots of the page, edited together
+    if ((e.shiftKey || e.ctrlKey || e.metaKey) && pageSelected && slot.type === 'image' && image) {
+      toggleSlotSelection(slot.id);
+      return;
+    }
+    // a second tap on the selected text slot starts writing (touch has no double-click)
+    if (slot.type === 'text' && isActive && !isEditing) {
+      startEditing();
+      return;
+    }
+    onSelectPage?.();
+    // empty image slots can be selected too: the next photo tapped in the list goes there
+    setActiveSlotId(slot.id);
+  }, [slot.id, slot.type, image, setActiveSlotId, onSelectPage, pageSelected, toggleSlotSelection, placing, placeInto, pageIndex, isActive, isEditing, startEditing]);
+
+  const handleDoubleClick = useCallback((e: React.MouseEvent) => {
+    if (slot.type !== 'text') return;
+    e.stopPropagation();
+    if (!isEditing) startEditing();
+  }, [slot.type, isEditing, startEditing]);
 
   const handleTextBlur = useCallback(() => {
     if (!isEditing || !textRef.current) return;
@@ -219,20 +234,65 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
     if (!isPanning || !panStart.current || !containerRef.current) return;
 
     const rect = containerRef.current.getBoundingClientRect();
-    const dx = e.clientX - panStart.current.x;
-    const dy = e.clientY - panStart.current.y;
-
-    const sensitivity = 1 / zoom;
-    const newPanX = Math.min(1, Math.max(0, panStart.current.panX - dx / rect.width * sensitivity));
-    const newPanY = Math.min(1, Math.max(0, panStart.current.panY - dy / rect.height * sensitivity));
-
-    setSlotZoomPan(pageIndex, slot.id, zoom, newPanX, newPanY);
+    const start = panStart.current;
+    const next = panByDrag({ zoom, panX: start.panX, panY: start.panY }, e.clientX - start.x, e.clientY - start.y, rect.width, rect.height);
+    setSlotZoomPan(pageIndex, slot.id, next.zoom, next.panX, next.panY);
   }, [isPanning, zoom, pageIndex, slot.id, setSlotZoomPan]);
 
   const handleMouseUp = useCallback(() => {
     setIsPanning(false);
     panStart.current = null;
   }, []);
+
+  // Touch: one finger moves the framing (when zoomed in), two fingers pinch to zoom.
+  // Only on the selected image of a "Füllen" slot — elsewhere the touches swipe or select.
+  const zoomable = slot.type === 'image' && !!image && isActive && fit === 'cover';
+  const touches = useRef(new Map<number, Point>());
+  const gesture = useRef<{ start: ZoomPan; from: Point; startDistance: number } | null>(null);
+
+  /** (Re)start the gesture from the current fingers: one finger pans, two pinch */
+  const beginGesture = useCallback((current: ZoomPan) => {
+    const pts = [...touches.current.values()];
+    if (pts.length === 0) {
+      gesture.current = null;
+      return;
+    }
+    const [a, b] = pts as [Point, Point | undefined];
+    gesture.current = b
+      ? { start: current, from: midpoint(a, b), startDistance: distance(a, b) }
+      : { start: current, from: a, startDistance: 0 };
+  }, []);
+
+  const handlePointerDown = useCallback((e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse' || !zoomable) return;
+    e.stopPropagation(); // no swipe to the next page
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    beginGesture({ zoom, panX, panY });
+  }, [zoomable, zoom, panX, panY, beginGesture]);
+
+  const handlePointerMove = useCallback((e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse' || !touches.current.has(e.pointerId) || !gesture.current || !containerRef.current) return;
+    touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const pts = [...touches.current.values()];
+    const g = gesture.current;
+    const rect = containerRef.current.getBoundingClientRect();
+    const box = { width: rect.width, height: rect.height };
+    let next: ZoomPan;
+    if (pts.length >= 2 && g.startDistance > 0) {
+      const mid = midpoint(pts[0]!, pts[1]!);
+      next = pinchZoomPan(g.start, g.startDistance, distance(pts[0]!, pts[1]!), { dx: mid.x - g.from.x, dy: mid.y - g.from.y }, box);
+    } else {
+      next = panByDrag(g.start, pts[0]!.x - g.from.x, pts[0]!.y - g.from.y, box.width, box.height);
+    }
+    setSlotZoomPan(pageIndex, slot.id, next.zoom, next.panX, next.panY);
+  }, [pageIndex, slot.id, setSlotZoomPan]);
+
+  const handlePointerEnd = useCallback((e: React.PointerEvent) => {
+    if (!touches.current.delete(e.pointerId)) return;
+    // a finger lifted: continue with the remaining one from the current framing
+    beginGesture({ zoom, panX, panY });
+  }, [zoom, panX, panY, beginGesture]);
 
   const handleReset = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
@@ -259,7 +319,7 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
   return (
     <div
       ref={containerRef}
-      className={`slot-container${isActive ? ' slot-active' : ''}${isEditing ? ' slot-editing' : ''}${unsafe ? ' slot-unsafe' : ''}${overflow ? ' slot-overflow' : ''}${dropHover ? ' slot-drop-hover' : ''}${inMultiSelection ? ' slot-multi' : ''}`}
+      className={`slot-container${isActive ? ' slot-active' : ''}${zoomable ? ' slot-zoomable' : ''}${placing && slot.type === 'image' ? ' slot-place-target' : ''}${isEditing ? ' slot-editing' : ''}${unsafe ? ' slot-unsafe' : ''}${overflow ? ' slot-overflow' : ''}${dropHover ? ' slot-drop-hover' : ''}${inMultiSelection ? ' slot-multi' : ''}`}
       data-slot-id={slot.id}
       data-selected={isActive || inMultiSelection || undefined}
       draggable={canDrag}
@@ -297,6 +357,10 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseUp}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerEnd}
+      onPointerCancel={handlePointerEnd}
       onDrop={(e) => {
         setDropHover(false);
         onDrop(e);
@@ -329,7 +393,8 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
             fontSize: '0.75rem',
           }}
         >
-          Bild hierher ziehen
+          <span className="hint-fine">Bild hierher ziehen</span>
+          <span className="hint-coarse">Antippen: Foto einsetzen</span>
         </span>
       ) : null}
 
@@ -349,7 +414,13 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
             outline: 'none',
           }}
         >
-          {textContent?.text ?? (isEditing ? '' : 'Doppelklick zum Bearbeiten')}
+          {textContent?.text ??
+            (isEditing ? '' : (
+              <>
+                <span className="hint-fine">Doppelklick zum Bearbeiten</span>
+                <span className="hint-coarse">Zweimal tippen zum Schreiben</span>
+              </>
+            ))}
         </div>
       )}
 
@@ -383,7 +454,8 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
 
       {isActive && slot.type === 'image' && fit === 'cover' && zoom <= 1 && image && (
         <div className="slot-zoom-hint">
-          Scrollen zum Zoomen
+          <span className="hint-fine">Scrollen zum Zoomen</span>
+          <span className="hint-coarse">Mit zwei Fingern zoomen</span>
         </div>
       )}
     </div>

@@ -340,3 +340,75 @@ describe('tray „Zum Einsetzen“', () => {
     expect(pending()).toEqual(['i1']);
   });
 });
+
+describe('tap to place (touch instead of drag & drop)', () => {
+  const template = {
+    id: 't',
+    name: 'T',
+    slots: [
+      { id: 'a', type: 'image', x: 0, y: 0, width: 50, height: 50 },
+      { id: 'b', type: 'image', x: 50, y: 0, width: 50, height: 50 },
+      { id: 'text', type: 'text', x: 0, y: 50, width: 100, height: 50 },
+    ],
+  } as unknown as NonNullable<ReturnType<typeof state>['pageTemplates'][number]>;
+
+  beforeEach(() => {
+    useAppStore.setState({ pageTemplates: [template], activeSlotId: null, extraSlotIds: [], placing: null });
+  });
+
+  it('places a picked photo into the tapped slot of any page', () => {
+    expect(state().pickImage('i3')).toBe(false);
+    expect(state().placing).toEqual({ kind: 'image', imageId: 'i3' });
+    state().placeInto(1, 'a');
+    expect(slot(1, 'a')!.imageId).toBe('i3');
+    expect(state().placing).toBeNull();
+    expect(state().activeSlotId).toBe('a');
+  });
+
+  it('puts the photo straight into the selected image slot', () => {
+    useAppStore.setState({ activeSlotId: 'b' });
+    expect(state().pickImage('i3')).toBe(true);
+    expect(slot(0, 'b')!.imageId).toBe('i3');
+    expect(state().placing).toBeNull();
+  });
+
+  it('waits for a slot when a text slot or several slots are selected', () => {
+    useAppStore.setState({ activeSlotId: 'text' });
+    expect(state().pickImage('i3')).toBe(false);
+    useAppStore.setState({ activeSlotId: 'a', extraSlotIds: ['b'] });
+    expect(state().pickImage('i3')).toBe(false);
+    expect(slot(0, 'a')!.imageId).toBe('i1');
+  });
+
+  it('moves or swaps the image of a slot', () => {
+    state().setPlacing({ kind: 'slot', pageIndex: 0, slotId: 'a' });
+    state().placeInto(1, 'a');
+    expect(slot(1, 'a')!.imageId).toBe('i1');
+    expect(slot(0, 'a')).toBeUndefined();
+  });
+
+  it('does nothing without a picked photo; leaving the editor cancels', () => {
+    state().placeInto(0, 'a');
+    expect(slot(0, 'a')!.imageId).toBe('i1');
+    state().setPlacing({ kind: 'image', imageId: 'i3' });
+    state().setStep('export');
+    expect(state().placing).toBeNull();
+    state().setStep('edit');
+  });
+});
+
+describe('navigatePage', () => {
+  it('walks cover → back cover → pages and stops at the ends', () => {
+    useAppStore.setState({ selectedPageIndex: 0, activeSlotId: 'a' });
+    expect(state().navigatePage(-1)).toBe(false);
+    expect(state().navigatePage(1)).toBe(true);
+    // the back cover is created on the way
+    expect(state().selectedPageIndex).toBe(-1);
+    expect(state().project!.backCover).toBeDefined();
+    expect(state().activeSlotId).toBeNull();
+    state().navigatePage(1);
+    state().navigatePage(1);
+    expect(state().selectedPageIndex).toBe(2);
+    expect(state().navigatePage(1)).toBe(false);
+  });
+});

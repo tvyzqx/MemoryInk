@@ -19,6 +19,10 @@ interface VirtualImageGridProps {
   draggable?: boolean;
   /** Called when an image is dragged */
   onDragStart?: (imageId: string) => void;
+  /** Tap/click on a photo (tap to place); the thumbnails become buttons */
+  onPick?: (imageId: string) => void;
+  /** Photo picked for placing (highlighted) */
+  pickedId?: string | null;
   /** Extra styles on the grid container */
   style?: React.CSSProperties;
 }
@@ -31,11 +35,15 @@ function LazyImage({
   className,
   draggable,
   onDragStart,
+  onPick,
+  picked,
 }: {
   img: ProjectImage;
   className: string;
   draggable?: boolean;
   onDragStart?: (id: string) => void;
+  onPick?: (id: string) => void;
+  picked?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
@@ -61,7 +69,23 @@ function LazyImage({
   return (
     <div
       ref={ref}
-      className={className}
+      className={`${className}${picked ? ' picked' : ''}`}
+      role={onPick ? 'button' : undefined}
+      tabIndex={onPick ? 0 : undefined}
+      aria-pressed={onPick ? !!picked : undefined}
+      aria-label={onPick ? img.metadata.filename : undefined}
+      data-image-id={img.id}
+      onClick={onPick ? () => onPick(img.id) : undefined}
+      onKeyDown={
+        onPick
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onPick(img.id);
+              }
+            }
+          : undefined
+      }
       style={
         visible && src
           ? { background: `url(${src}) center/cover` }
@@ -92,6 +116,8 @@ export function VirtualImageGrid({
   maxVisible = 30,
   draggable = false,
   onDragStart,
+  onPick,
+  pickedId,
   style,
 }: VirtualImageGridProps) {
   const [visibleCount, setVisibleCount] = useState(maxVisible || images.length);
@@ -118,6 +144,8 @@ export function VirtualImageGrid({
             className={thumbnailClassName}
             draggable={draggable}
             onDragStart={onDragStart}
+            onPick={onPick}
+            picked={pickedId === img.id}
           />
         ))}
       </div>

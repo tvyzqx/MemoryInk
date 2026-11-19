@@ -36,6 +36,8 @@ import {
   updateImageState,
   clearPending,
   remapPageContent,
+  selectionOrder,
+  selectionToPageIndex,
 } from '@memoryink/core';
 import {
   saveProject as saveProjectLocal,
@@ -246,6 +248,21 @@ export interface AppState {
   setSlotsImageEdits: (pageIndex: number, changes: { slotId: string; edits: ImageEdits }[]) => void;
   setSlotTextStyle: (pageIndex: number, slotId: string, style: Partial<TextStyle>) => void;
 
+  /** Show the previous (-1) or next (+1) page: cover → back cover → content pages */
+  navigatePage: (delta: -1 | 1) => boolean;
+
+  // Tap to place (touch instead of drag & drop)
+  /** A picked photo or the image of a slot, waiting for a tap on the target image slot */
+  placing: Placing | null;
+  setPlacing: (placing: Placing | null) => void;
+  /**
+   * Photo tapped in the photo list: goes straight into the selected image slot of the page,
+   * otherwise it waits (`placing`) for a tap on an image slot. Returns true when placed.
+   */
+  pickImage: (imageId: string) => boolean;
+  /** Tap on an image slot while `placing`: insert the photo or move/swap the slot image */
+  placeInto: (pageIndex: number, slotId: string) => void;
+
   // Active slot (for zoom/pan and text editing)
   activeSlotId: string | null;
   /** Selects one slot (or none) and ends a multiple selection */
@@ -265,6 +282,9 @@ export interface AppState {
   /** Leaf through the whole book (not persisted) */
   bookPreviewOpen: boolean;
   setBookPreviewOpen: (open: boolean) => void;
+  /** Tablet (769–1024 px): photos and layout as a drawer over the page (not persisted) */
+  imageDrawerOpen: boolean;
+  setImageDrawerOpen: (open: boolean) => void;
 
   // Undo/Redo
   undo: () => void;
@@ -276,6 +296,9 @@ export interface AppState {
   exportSettings: ExportSettings;
   setExportSettings: (settings: Partial<ExportSettings>) => void;
 }
+
+/** Tap to place: a photo of the list or the image of a slot (to move or swap it) */
+export type Placing = { kind: 'image'; imageId: string } | { kind: 'slot'; pageIndex: number; slotId: string };
 
 // ============================================
 // Helper: Extract image dimensions from File
@@ -411,7 +434,8 @@ export const useAppStore = create<AppState>()(
   subscribeWithSelector((set, get) => ({
     // Step
     step: 'import',
-    setStep: (step) => set({ step }),
+    // a photo waiting for its slot belongs to the editor
+    setStep: (step) => set({ step, placing: null }),
 
     // Templates
     builtInBookTemplates: [],
@@ -908,6 +932,44 @@ export const useAppStore = create<AppState>()(
         };
       }),
 
+    navigatePage: (delta) => {
+      const state = get();
+      if (!state.project) return false;
+      const order = selectionOrder(state.project);
+      const target = order[order.indexOf(state.selectedPageIndex) + delta];
+      if (target === undefined) return false;
+      if (target < 0) state.ensureBackCover();
+      state.setSelectedPageIndex(target);
+      state.setActiveSlotId(null);
+      return true;
+    },
+
+    placing: null,
+    setPlacing: (placing) => set({ placing }),
+    pickImage: (imageId) => {
+      const state = get();
+      const project = state.project;
+      if (!project) return false;
+      const pageIndex = selectionToPageIndex(state.selectedPageIndex);
+      const page = getPageAt(project, pageIndex);
+      const template = state.pageTemplates.find((t) => t.id === page?.templateId);
+      const target = template?.slots.find((sl) => sl.id === state.activeSlotId);
+      if (target?.type === 'image' && state.extraSlotIds.length === 0) {
+        state.setSlotImage(pageIndex, target.id, imageId);
+        set({ placing: null });
+        return true;
+      }
+      set({ placing: { kind: 'image', imageId } });
+      return false;
+    },
+    placeInto: (pageIndex, slotId) => {
+      const { placing } = get();
+      if (!placing) return;
+      if (placing.kind === 'image') get().setSlotImage(pageIndex, slotId, placing.imageId);
+      else get().moveSlotImage({ pageIndex: placing.pageIndex, slotId: placing.slotId }, { pageIndex, slotId });
+      set({ placing: null, activeSlotId: slotId, extraSlotIds: [] });
+    },
+
     // Active slot
     activeSlotId: null,
     extraSlotIds: [],
@@ -932,6 +994,8 @@ export const useAppStore = create<AppState>()(
     },
     bookPreviewOpen: false,
     setBookPreviewOpen: (open) => set({ bookPreviewOpen: open }),
+    imageDrawerOpen: false,
+    setImageDrawerOpen: (open) => set({ imageDrawerOpen: open }),
     showSpreads: readViewOption('showSpreads', false),
     setShowSpreads: (show) => {
       writeViewOption('showSpreads', show);

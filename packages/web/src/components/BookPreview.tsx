@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   allSpreads,
   getPageAt,
@@ -14,6 +14,7 @@ import {
 import { useAppStore } from '../store';
 import { SlotImage } from './SlotImage';
 import { printTextCss, resolveTextStyle } from './slotText';
+import { swipeDirection } from '../utils/gestures';
 
 /**
  * Read-only page true to print: background, images (fit, zoom/pan, rotation, filters) and
@@ -94,6 +95,8 @@ export function BookPreview({ onClose }: { onClose: () => void }) {
     Math.max(0, spreads.findIndex((s) => s.kind === startSpread.kind && s.left === startSpread.left && s.right === startSpread.right)),
   );
   const go = useCallback((delta: number) => setIndex((i) => Math.min(spreads.length - 1, Math.max(0, i + delta))), [spreads.length]);
+  // swipe to leaf through (touch)
+  const swipe = useRef<{ id: number; x: number; y: number; t: number } | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -150,13 +153,29 @@ export function BookPreview({ onClose }: { onClose: () => void }) {
           Schließen (Esc)
         </button>
       </div>
-      <div className="book-preview-stage">
+      <div
+        className="book-preview-stage"
+        data-testid="book-preview-stage"
+        onPointerDown={(e) => {
+          if (e.pointerType !== 'mouse' && e.isPrimary) swipe.current = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp };
+        }}
+        onPointerUp={(e) => {
+          const start = swipe.current;
+          swipe.current = null;
+          if (!start || start.id !== e.pointerId) return;
+          const dir = swipeDirection(e.clientX - start.x, e.clientY - start.y, e.timeStamp - start.t);
+          if (dir) go(dir === 'next' ? 1 : -1);
+        }}
+        onPointerCancel={() => {
+          swipe.current = null;
+        }}
+      >
         <button type="button" className="book-preview-nav" onClick={() => go(-1)} disabled={index === 0} aria-label="Zurückblättern">
           ‹
         </button>
         <div
           className={`book-preview-spread${spread.kind === 'cover' ? ' book-preview-cover' : ''}`}
-          style={{ maxWidth: portrait ? `calc((100vh - 9rem) * ${(2 * project.size.width) / project.size.height})` : undefined }}
+          style={{ maxWidth: portrait ? `calc((var(--app-height, 100vh) - var(--book-preview-chrome, 9rem)) * ${(2 * project.size.width) / project.size.height})` : undefined }}
         >
           {side(spread.left)}
           {side(spread.right)}
