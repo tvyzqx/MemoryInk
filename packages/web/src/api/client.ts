@@ -81,6 +81,43 @@ export async function loginWithToken(token: string): Promise<SessionInfo> {
   return (await res.json()) as SessionInfo;
 }
 
+/** Log in with the code of a one-time login link (from another, logged-in device) */
+export async function loginWithLink(code: string): Promise<SessionInfo> {
+  let res: Response;
+  try {
+    res = await apiFetch('/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ link: code }),
+    });
+  } catch {
+    throw new Error(`Der Server (${API_BASE}) ist nicht erreichbar.`);
+  }
+  if (res.status === 401) throw new Error('Der Anmeldelink ist abgelaufen oder wurde schon benutzt.');
+  if (res.status === 429) throw new Error('Zu viele Versuche. Bitte eine Minute warten.');
+  if (!res.ok) throw new Error(`Anmeldung fehlgeschlagen (HTTP ${res.status})`);
+  return (await res.json()) as SessionInfo;
+}
+
+/** One-time login link for another device (valid 15 minutes) */
+export async function createLoginLink(): Promise<{ url: string; expiresAt: string }> {
+  const res = await apiFetch('/session/link', { method: 'POST' });
+  if (res.status === 401) throw new AuthRequiredError();
+  if (!res.ok) throw new Error(`Anmeldelink nicht verfügbar (HTTP ${res.status})`);
+  const { code, expiresAt } = (await res.json()) as { code: string; expiresAt: string };
+  // In the fragment: never sent to a server, not in access logs
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.hash = `login=${code}`;
+  return { url: url.toString(), expiresAt };
+}
+
+/** Code of a login link in the current URL (#login=…) */
+export function loginCodeFromUrl(hash = window.location.hash): string | null {
+  const match = /^#login=([A-Za-z0-9_-]{16,128})$/.exec(hash);
+  return match ? match[1]! : null;
+}
+
 export async function logout(): Promise<void> {
   await apiFetch('/session', { method: 'DELETE' }).catch(() => {});
 }

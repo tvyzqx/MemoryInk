@@ -82,6 +82,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   await registerSession(fastify, {
     secret: options.sessionSecret ?? crypto.randomBytes(32).toString('hex'),
     secure: auth.cookieSecure,
+    maxAge: auth.sessionMaxAgeDays * 24 * 60 * 60,
   });
 
   setupAuth(fastify, auth);

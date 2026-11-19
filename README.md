@@ -129,6 +129,8 @@ Für beide Arten gilt:
 - Schreibende Anfragen aus dem Browser brauchen den Header `X-MemoryInk-Client: web` (CSRF-Schutz). Mit Bearer-Token entfällt das.
 - Die Web-App muss in `CORS_ORIGINS` stehen, wenn sie unter einer anderen Origin läuft als die API (z. B. `http://fotobuch.local:3000`).
 - `SESSION_SECRET` fest setzen (mind. 32 Zeichen, `openssl rand -hex 32`). Die Sitzungen liegen in SQLite und überstehen so einen Neustart.
+- Eine Anmeldung gilt `SESSION_MAX_AGE_DAYS` Tage (Standard 365) und verlängert sich bei jeder Nutzung; Abmelden und Widerruf (`memoryink user revoke`) wirken sofort.
+- **Konto im Kopfbereich:** „Anmelden“ (Token einmal pro Browser), angemeldet „👤 Name“ mit **„Anderes Gerät anmelden“** (Einmal-Link + QR-Code, 15 Minuten gültig, nur einmal nutzbar; der Code steht im URL-Fragment `#login=…` und erreicht so keine Server-Logs) und **„Abmelden“** (z. B. um ein anderes Konto zu nutzen).
 - `POST /session` ist auf 10 Versuche pro Minute und IP begrenzt (`LOGIN_RATE_LIMIT`), Uploads auf 600 pro Minute und Nutzer (`UPLOAD_RATE_LIMIT`).
 - Google-Photos-Verbindungen gelten pro Nutzer.
 
@@ -305,6 +307,7 @@ Update: `git pull && pnpm install && pnpm build && systemctl restart memoryink-a
 | `LOGIN_RATE_LIMIT` | Login-Versuche pro Minute und IP | `10` |
 | `UPLOAD_RATE_LIMIT` | Uploads (Sync-Bilder, temporäre Exporte) pro Minute und Nutzer | `600` |
 | `SESSION_SECRET` | Geheimer Schlüssel für Sessions (mind. 32 Zeichen) | zufällig generiert (Sitzungen enden beim Neustart) |
+| `SESSION_MAX_AGE_DAYS` | Gültigkeit einer Anmeldung in Tagen, gleitend verlängert (1–3650) | `365` |
 | `DATA_DIR` | Verzeichnis der SQLite-Datenbank (Projekte, Nutzer, Sitzungen) | `./data` |
 | `EXPORT_DIR` | Verzeichnis für Exports | `./data/exports` |
 | `BLOB_DIR` | Bilder für die Cloud-Synchronisation (inhaltsadressiert, `/sync/blobs`) | `$DATA_DIR/blobs` |
@@ -412,7 +415,8 @@ Die Zeichenfläche hat das Seitenverhältnis des offenen Projekts (ohne Projekt 
 
 ```
 GET  /session          — Status: { authMode, authenticated, user? }
-POST /session          — Anmelden { token } (token-Modus); { userId } nur im none-Modus
+POST /session          — Anmelden { token } oder { link } (Code eines Anmeldelinks, token-Modus); { userId } nur im none-Modus
+POST /session/link     — Einmal-Anmeldelink für ein weiteres Gerät { code, expiresAt } (angemeldet, token-Modus)
 PATCH /session         — Session-Daten aktualisieren
 DELETE /session        — Session beenden (Logout)
 ```

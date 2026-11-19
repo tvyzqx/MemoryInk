@@ -257,6 +257,50 @@ describe('MEMORYINK_AUTH=token', () => {
     expect(res.json()).toMatchObject({ authenticated: true, user: { name: 'alice' } });
   });
 
+  it('keeps a login for a year and extends it on use', async () => {
+    const login = await a.inject({ method: 'POST', url: '/session', payload: { token: alice.token }, headers: CSRF });
+    const cookie = login.cookies.find((c) => c.name === 'memoryink.sid')!;
+    const days = (new Date(cookie.expires!).getTime() - Date.now()) / 86_400_000;
+    expect(days).toBeGreaterThan(364);
+    expect(days).toBeLessThanOrEqual(365);
+    expect(parseAuthConfig({ SESSION_MAX_AGE_DAYS: '30' }).sessionMaxAgeDays).toBe(30);
+    expect(parseAuthConfig({}).sessionMaxAgeDays).toBe(365);
+  });
+
+  it('logs another device in with a one-time login link', async () => {
+    // Only logged-in users create links
+    expect((await a.inject({ method: 'POST', url: '/session/link', headers: CSRF })).statusCode).toBe(401);
+    const login = await a.inject({ method: 'POST', url: '/session', payload: { token: bob.token }, headers: CSRF });
+    const cookies = sessionCookie(login);
+    expect((await a.inject({ method: 'POST', url: '/session/link', cookies })).statusCode).toBe(403);
+    const created = await a.inject({ method: 'POST', url: '/session/link', cookies, headers: CSRF });
+    expect(created.statusCode).toBe(200);
+    const { code, expiresAt } = created.json() as { code: string; expiresAt: string };
+    expect(code).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(Date.parse(expiresAt) - Date.now()).toBeGreaterThan(14 * 60_000);
+    // Only the hash is stored
+    expect(JSON.stringify(db.prepare('SELECT * FROM login_links').all())).not.toContain(code);
+
+    const other = await a.inject({ method: 'POST', url: '/session', payload: { link: code }, headers: CSRF });
+    expect(other.statusCode).toBe(200);
+    expect(other.json()).toMatchObject({ authenticated: true, user: { name: 'bob' } });
+    expect((await a.inject({ method: 'GET', url: '/sync/projects', cookies: sessionCookie(other) })).statusCode).toBe(200);
+    // Used up
+    expect((await a.inject({ method: 'POST', url: '/session', payload: { link: code }, headers: CSRF })).statusCode).toBe(401);
+    expect((await a.inject({ method: 'POST', url: '/session', payload: { link: 'nope' }, headers: CSRF })).statusCode).toBe(401);
+  });
+
+  it('rejects expired links and links of revoked users', async () => {
+    const links = await import('./services/login-links.js');
+    const { user, token } = users.createUser('linkuser');
+    const old = links.createLoginLink(user.id, Date.now() - links.LINK_TTL_MS - 1000);
+    expect((await a.inject({ method: 'POST', url: '/session', payload: { link: old.code }, headers: CSRF })).statusCode).toBe(401);
+    const fresh = links.createLoginLink(user.id);
+    users.revokeUser('linkuser');
+    expect((await a.inject({ method: 'POST', url: '/session', payload: { link: fresh.code }, headers: CSRF })).statusCode).toBe(401);
+    expect(token).toBeTruthy();
+  });
+
   it('stops accepting token and session of a revoked user', async () => {
     const { token } = users.createUser('carl');
     const login = await a.inject({ method: 'POST', url: '/session', payload: { token }, headers: CSRF });

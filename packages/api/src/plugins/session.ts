@@ -89,7 +89,7 @@ export function destroyUserSessions(userId: string): number {
  * Cookie: HttpOnly, SameSite=Lax, Secure per config.
  */
 export async function registerSession(fastify: FastifyInstance, config: SessionConfig): Promise<void> {
-  const maxAgeMs = (config.maxAge ?? 7 * 24 * 60 * 60) * 1000; // default 7 days
+  const maxAgeMs = (config.maxAge ?? 365 * 24 * 60 * 60) * 1000; // default 1 year, extended on every request (rolling)
   const store = new SqliteSessionStore(maxAgeMs);
   store.prune();
   const timer = setInterval(() => store.prune(), 60 * 60 * 1000);

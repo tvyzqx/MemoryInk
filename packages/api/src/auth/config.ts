@@ -24,6 +24,8 @@ export interface AuthConfig {
   loginRateLimit: number;
   /** Max. uploads (images, temporary exports) per user and minute */
   uploadRateLimit: number;
+  /** Login lifetime in days, extended on every use (SESSION_MAX_AGE_DAYS, default 365) */
+  sessionMaxAgeDays: number;
 }
 
 export class AuthConfigError extends Error {}
@@ -92,6 +94,7 @@ export function parseAuthConfig(env: NodeJS.ProcessEnv = process.env): AuthConfi
     cookieSecure: secure === 'auto' ? 'auto' : secure === 'true',
     loginRateLimit: Math.max(1, Number(env.LOGIN_RATE_LIMIT) || 10),
     uploadRateLimit: Math.max(1, Number(env.UPLOAD_RATE_LIMIT) || 600),
+    sessionMaxAgeDays: Math.min(3650, Math.max(1, Number(env.SESSION_MAX_AGE_DAYS) || 365)),
   };
 }
 

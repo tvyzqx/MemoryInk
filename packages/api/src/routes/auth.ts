@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AuthConfig } from '../auth/config.js';
 import * as users from '../services/user-service.js';
+import { consumeLoginLink, createLoginLink } from '../services/login-links.js';
 
 // ============================================
 // Session routes (login / logout)
@@ -11,6 +12,8 @@ import * as users from '../services/user-service.js';
 
 interface LoginBody {
   token?: string;
+  /** Code of a one-time login link (instead of the token) */
+  link?: string;
   userId?: string;
   displayName?: string;
 }
@@ -56,6 +59,7 @@ export async function authRoutes(fastify: FastifyInstance, opts: AuthRoutesOptio
           type: 'object',
           properties: {
             token: { type: 'string', minLength: 1, maxLength: 256 },
+            link: { type: 'string', minLength: 1, maxLength: 128 },
             userId: { type: 'string', minLength: 1, maxLength: 64 },
             displayName: { type: 'string', maxLength: 128 },
           },
@@ -63,7 +67,7 @@ export async function authRoutes(fastify: FastifyInstance, opts: AuthRoutesOptio
       },
     },
     async (request, reply) => {
-      const { token, userId, displayName } = request.body ?? {};
+      const { token, link, userId, displayName } = request.body ?? {};
 
       if (config.mode === 'proxy') {
         return reply.status(400).send({
@@ -81,12 +85,23 @@ export async function authRoutes(fastify: FastifyInstance, opts: AuthRoutesOptio
         return { authenticated: true, userId, authMode: config.mode };
       }
 
-      // token
-      if (!token) return reply.status(400).send({ error: 'token required' });
-      const user = users.findUserByToken(token);
-      if (!user) {
-        request.log.warn({ ip: request.ip }, 'Login mit ungültigem Token');
-        return reply.status(401).send({ error: 'Invalid token' });
+      // token or one-time login link
+      if (!token && !link) return reply.status(400).send({ error: 'token required' });
+      let user: users.User | null;
+      if (link) {
+        const linkUserId = consumeLoginLink(link);
+        const found = linkUserId ? users.getUserById(linkUserId) : null;
+        user = found && !found.revokedAt && found.id !== users.LOCAL_USER_ID ? found : null;
+        if (!user) {
+          request.log.warn({ ip: request.ip }, 'Login mit ungültigem oder abgelaufenem Anmeldelink');
+          return reply.status(401).send({ error: 'Invalid link' });
+        }
+      } else {
+        user = users.findUserByToken(token!);
+        if (!user) {
+          request.log.warn({ ip: request.ip }, 'Login mit ungültigem Token');
+          return reply.status(401).send({ error: 'Invalid token' });
+        }
       }
       // New session id on login (session fixation)
       await request.session.regenerate();
@@ -98,6 +113,18 @@ export async function authRoutes(fastify: FastifyInstance, opts: AuthRoutesOptio
       return sessionInfo(config, request);
     },
   );
+
+  // POST /session/link — one-time login link for another device (token mode, logged in)
+  fastify.post('/session/link', async (request, reply) => {
+    if (config.mode !== 'token') {
+      return reply.status(400).send({ error: 'not_supported', message: 'Anmeldelinks gibt es nur mit Zugangs-Token.' });
+    }
+    if (!request.user) return reply.code(401).send({ error: 'Not authenticated' });
+    const result = createLoginLink(request.user.id);
+    request.log.info({ user: request.user.name }, 'Anmeldelink erstellt');
+    reply.header('Cache-Control', 'no-store');
+    return result;
+  });
 
   // PATCH /session — update arbitrary session data
   fastify.patch<{ Body: Record<string, unknown> }>('/session', async (request, reply) => {

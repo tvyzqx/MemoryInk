@@ -6,7 +6,7 @@ interface LoginDialogProps {
   onLoggedIn: (session: SessionInfo) => void;
   onCancel: () => void;
   /** What the login is for (wording only) */
-  purpose?: 'export' | 'sync';
+  purpose?: 'export' | 'sync' | 'account';
 }
 
 /**
@@ -54,7 +54,7 @@ export function LoginDialog({ authMode, onLoggedIn, onCancel, purpose = 'export'
         onClick={(e) => e.stopPropagation()}
       >
         <h3 id="login-title" style={{ marginBottom: 'var(--spacing-md)' }}>
-          {purpose === 'sync' ? 'Für die Cloud anmelden' : 'Beim Export-Server anmelden'}
+          {purpose === 'sync' ? 'Für die Cloud anmelden' : purpose === 'account' ? 'Anmelden' : 'Beim Export-Server anmelden'}
         </h3>
 
         {authMode === 'proxy' ? (
@@ -75,12 +75,18 @@ export function LoginDialog({ authMode, onLoggedIn, onCancel, purpose = 'export'
         ) : (
           <form onSubmit={submit}>
             <p style={{ fontSize: '0.875rem', marginBottom: 'var(--spacing-md)' }}>
-              {purpose === 'sync' ? 'Für die Sicherung in der Cloud' : 'Für den Export'} ist eine Anmeldung nötig. Das
-              Zugangs-Token erhältst du von der Person, die den Server betreibt (<code>memoryink user add &lt;name&gt;</code>
+              {purpose === 'account'
+                ? 'Mit dem Zugangs-Token deines Cloud-Kontos anmelden.'
+                : `${purpose === 'sync' ? 'Für die Sicherung in der Cloud' : 'Für den Export'} ist eine Anmeldung nötig.`}{' '}
+              Das Zugangs-Token erhältst du von der Person, die den Server betreibt (<code>memoryink user add &lt;name&gt;</code>
               ).{' '}
               {purpose === 'sync'
                 ? 'Projekt und Originalbilder werden auf diesem Server gespeichert.'
-                : 'Deine Fotos bleiben im Browser und werden nur für den Export übertragen.'}
+                : purpose === 'export'
+                  ? 'Deine Fotos bleiben im Browser und werden nur für den Export übertragen.'
+                  : ''}{' '}
+              Dieser Browser bleibt danach angemeldet, bis du dich abmeldest. Weitere Geräte meldest du einfach über einen
+              Anmeldelink im Konto-Menü an.
             </p>
             <label className="section-title" htmlFor="login-token">
               Zugangs-Token

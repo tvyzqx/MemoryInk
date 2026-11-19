@@ -155,6 +155,41 @@ body {
   justify-content: flex-start;
 }
 
+/* Account in the header (login, login link, logout) */
+.account-menu {
+  position: relative;
+  margin-left: auto;
+  flex: none;
+}
+
+.account-menu-button {
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-menu-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  width: 260px;
+  z-index: 900;
+  padding: var(--spacing-md);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+}
+
+@media (max-width: 768px), (max-height: 500px) and (orientation: landscape) {
+  .account-menu-name {
+    display: none;
+  }
+
+  /* the sync status already pushes to the right on phones */
+  .sync-status-wrap + .account-menu {
+    margin-left: var(--spacing-xs);
+  }
+}
+
 /* Dialogs: never larger than the visible screen (keyboard included) */
 .modal-backdrop {
   position: fixed;

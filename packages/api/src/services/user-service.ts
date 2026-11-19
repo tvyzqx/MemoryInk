@@ -131,6 +131,7 @@ export function revokeUser(name: string): boolean {
   const result = db
     .prepare('UPDATE users SET revoked_at = ?, token_hash = NULL WHERE name = ? AND id != ? AND revoked_at IS NULL')
     .run(new Date().toISOString(), name, LOCAL_USER_ID);
+  if (result.changes > 0) db.prepare('DELETE FROM login_links WHERE user_id = (SELECT id FROM users WHERE name = ?)').run(name);
   return result.changes > 0;
 }
 

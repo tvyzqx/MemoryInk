@@ -165,6 +165,20 @@ db.exec(`
   DROP TABLE IF EXISTS images;
 `);
 
+// ============================================
+// One-time login links (services/login-links.ts): only the SHA-256 of the code is stored
+// ============================================
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS login_links (
+    code_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_login_links_user ON login_links(user_id);
+`);
+
 export function getMeta(key: string): string | null {
   const row = db.prepare('SELECT value FROM server_meta WHERE key = ?').get(key) as { value: string } | undefined;
   return row?.value ?? null;
