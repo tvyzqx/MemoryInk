@@ -56,10 +56,10 @@ export function selectionOrder(project: BookProject): number[] {
   return [0, -1, ...project.pages.map((_, i) => i + 1)];
 }
 
-export function selectionLabel(selection: number, contentPageCount: number): string {
+export function selectionLabel(selection: number, contentPageCount: number, short = false): string {
   if (selection === 0) return 'Cover';
   if (selection < 0) return 'Rückseite';
-  return `Seite ${selection} von ${contentPageCount}`;
+  return short ? `Seite ${selection}/${contentPageCount}` : `Seite ${selection} von ${contentPageCount}`;
 }
 
 /** All pages that can hold images (for "used" bookkeeping) */

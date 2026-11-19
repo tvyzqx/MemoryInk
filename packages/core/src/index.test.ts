@@ -195,6 +195,7 @@ import {
   getPageAt,
   setPageAt,
   selectionOrder,
+  selectionLabel,
   COVER_PAGE_INDEX,
   BACK_COVER_PAGE_INDEX,
   type BookProject,
@@ -228,6 +229,13 @@ describe('page addressing', () => {
 
   it('lists cover, back cover, then content', () => {
     expect(selectionOrder(project)).toEqual([0, -1, 1, 2]);
+  });
+
+  it('names the selection, also in a short form for narrow screens', () => {
+    expect(selectionLabel(0, 8)).toBe('Cover');
+    expect(selectionLabel(-1, 8, true)).toBe('Rückseite');
+    expect(selectionLabel(3, 8)).toBe('Seite 3 von 8');
+    expect(selectionLabel(3, 8, true)).toBe('Seite 3/8');
   });
 });
 
