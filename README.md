@@ -161,6 +161,122 @@ node packages/api/dist/cli.js stats
 
 ---
 
+## Betrieb auf einem eigenen Server (systemd + nginx)
+
+Ohne Docker läuft die API als systemd-Dienst hinter einem vorhandenen nginx; die Web-App liegt als statischer Build daneben und spricht die API unter `/api/` derselben Domain an (keine CORS-Probleme mit Cookies).
+
+**1. Nutzer, Verzeichnisse, Werkzeuge**
+
+```bash
+useradd --system --home-dir /var/lib/memoryink --no-create-home --shell /usr/sbin/nologin memoryink
+mkdir -p /var/lib/memoryink/{exports,tmp} && chown -R memoryink:memoryink /var/lib/memoryink && chmod 750 /var/lib/memoryink
+pnpm install && pnpm --filter '!@memoryink/web' build   # Web-App erst in Schritt 5
+```
+
+Ghostscript (ab 10.05 für PDF/X-4), das CMYK-Profil (z. B. `ISOcoated_v2_eci.icc` für Fogra39) und ein Chromium gehören in ein festes Verzeichnis außerhalb von `/tmp`, etwa `/opt/memoryink-runtime/{gs,icc,chrome}`, lesbar für den Nutzer `memoryink` (Bezug ohne Paketmanager: [docs/pdfx-pruefung.md](./docs/pdfx-pruefung.md), Abschnitt 1).
+
+**2. Konfiguration** in `/etc/memoryink/api.env` (`root:memoryink`, `chmod 640`, nicht ins Repo):
+
+```ini
+NODE_ENV=production
+HOST=127.0.0.1                     # nur lokal, nginx davor
+PORT=3910
+MEMORYINK_AUTH=token
+SESSION_SECRET=<openssl rand -hex 32>
+CORS_ORIGINS=https://fotobuch.example.org
+COOKIE_SECURE=true
+MEMORYINK_TRUSTED_PROXIES=127.0.0.1
+DATA_DIR=/var/lib/memoryink
+EXPORT_DIR=/var/lib/memoryink/exports
+TEMP_DIR=/var/lib/memoryink/tmp
+QUOTA_BYTES=10G
+MAX_CONCURRENT_EXPORTS=2
+GHOSTSCRIPT_PATH=/opt/memoryink-runtime/gs/gs
+MEMORYINK_CMYK_ICC=/opt/memoryink-runtime/icc/ISOcoated_v2_eci.icc
+PUPPETEER_EXECUTABLE_PATH=/opt/memoryink-runtime/chrome/chrome-linux64/chrome
+```
+
+**3. Dienst** `/etc/systemd/system/memoryink-api.service`:
+
+```ini
+[Unit]
+Description=MemoryInk API
+After=network.target
+
+[Service]
+User=memoryink
+Group=memoryink
+EnvironmentFile=/etc/memoryink/api.env
+Environment=HOME=/var/lib/memoryink
+WorkingDirectory=/opt/memoryink
+ExecStart=/usr/bin/node packages/api/dist/index.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/memoryink
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+UMask=0027
+# kein MemoryDenyWriteExecute: Node und Chromium brauchen JIT
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+systemctl daemon-reload && systemctl enable --now memoryink-api
+journalctl -u memoryink-api -f
+curl -s http://127.0.0.1:3910/health
+```
+
+Konten mit derselben Umgebung anlegen (das Token erscheint nur einmal):
+
+```bash
+cd /opt/memoryink
+runuser -u memoryink -- sh -c 'set -a; . /etc/memoryink/api.env; set +a; exec node packages/api/dist/cli.js "$@"' sh user add anna
+```
+
+**4. nginx** (im HTTPS-Server-Block der Domain; bei HestiaCP als eigene Datei `/home/<user>/conf/web/<domain>/nginx.ssl.conf_<name>`, danach `nginx -t && systemctl reload nginx`):
+
+```nginx
+location ^~ /api/ {
+    proxy_pass http://127.0.0.1:3910/;          # Präfix /api/ abschneiden
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header Connection "";
+    client_max_body_size 1024m;                 # Export-Uploads, ZIP-Import
+    proxy_request_buffering off;
+    proxy_buffering off;                        # PDF/ZIP-Downloads streamen
+    proxy_read_timeout 600s;                    # lange PDF/X-Exporte
+    proxy_send_timeout 600s;
+}
+
+# PWA-Updates nicht hinter Caches verstecken
+location ~ ^/(sw\.js|registerSW\.js|manifest\.webmanifest|index\.html)$ {
+    add_header Cache-Control "no-cache, must-revalidate" always;
+    try_files $uri =404;
+}
+```
+
+`add_header` in einer `location` ersetzt die des Server-Blocks: HSTS dort ggf. wiederholen. `X-Forwarded-For` muss die echte Client-IP enthalten, sonst gilt das Login-Limit (`LOGIN_RATE_LIMIT`) für alle Nutzer hinter derselben Proxy-IP. Hinter Cloudflare dafür in nginx `set_real_ip_from <Cloudflare-Netze>` und `real_ip_header CF-Connecting-IP` setzen; dann ist `$remote_addr` die echte IP.
+
+**5. Web-Build** mit der API-Adresse (wenn nginx direkt `packages/web/dist` ausliefert, ist jeder Build sofort live — Test-Builds daher mit `--outDir` woandershin):
+
+```bash
+VITE_API_URL=https://fotobuch.example.org/api pnpm --filter @memoryink/web build
+```
+
+**Cloudflare davor:** Uploads sind je Request auf 100 MB begrenzt (Free/Pro); einzelne Originale und Export-Uploads bleiben meist darunter, große ZIP-Importe nicht (dann per `user import` auf dem Server). Die Browser-Cache-TTL von Cloudflare überschreibt sonst `no-cache` für `sw.js` — eine Cache-Regel „Bypass cache“ für `/sw.js`, `/registerSW.js`, `/manifest.webmanifest` und `/index.html` anlegen (bzw. „Respect existing headers“) und nach jedem Build den Cache für diese Dateien leeren. `/api/*` cacht Cloudflare nicht (dynamische Antworten).
+
+Update: `git pull && pnpm install && pnpm --filter '!@memoryink/web' build`, dann `systemctl restart memoryink-api` und den Web-Build aus Schritt 5 wiederholen (ein einfaches `pnpm build` baut die Web-App ohne `VITE_API_URL`).
+
+---
+
 ## Umgebungsvariablen
 
 ### Web-Frontend (`packages/web/.env`)
