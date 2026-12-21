@@ -9,6 +9,7 @@
  * | page order                 | list of page ids    | insertions/deletions of both sides; order of the side that changed it (both → winner) |
  * | page template              | page id             | like a field                                                |
  * | page colour (`background`) | page id             | like a field                                                |
+ * | master (`masterId`)        | page id             | like a field; the list `masters` is one project field       |
  * | slot content               | page id + slot id   | like a field (image + zoom/pan, text + style as one value)  |
  * | image (metadata, group)    | image id + field    | like a field; list = union                                  |
  * | own template (`templates`) | template id         | like a field; list = union (a copy unused on both sides is dropped) |
@@ -22,6 +23,7 @@
  * (dates as ISO strings).
  */
 import type { AnySlotContent, BookProject, Page, PageTemplate, ProjectImage } from './index.js';
+import { masterImageIds, type MasterPage } from './masters.js';
 
 export type MergeSide = 'local' | 'remote';
 
@@ -31,6 +33,7 @@ export type MergeUnit =
   | { kind: 'pageOrder' }
   | { kind: 'pageTemplate'; pageId: string }
   | { kind: 'pageBackground'; pageId: string }
+  | { kind: 'pageMaster'; pageId: string }
   | { kind: 'slot'; pageId: string; slotId: string }
   | { kind: 'image'; imageId: string; field: 'metadata' | 'group' }
   | { kind: 'template'; templateId: string };
@@ -67,6 +70,7 @@ type Doc = Json & {
   images?: ProjectImage[];
   exportSettings?: Json;
   templates?: PageTemplate[];
+  masters?: MasterPage[];
   updatedAt?: string;
 };
 
@@ -182,6 +186,9 @@ function mergePage(m: Merger, base: DocPage | undefined, local: DocPage, remote:
   const page: DocPage = { ...plain(winner), templateId, content: plain(content) };
   if (background === undefined) delete page.background;
   else page.background = background;
+  const masterId = m.pick({ kind: 'pageMaster', pageId }, hasBase, base?.masterId, local.masterId, remote.masterId);
+  if (masterId === undefined) delete page.masterId;
+  else page.masterId = masterId;
   return page;
 }
 
@@ -241,8 +248,8 @@ function mergeContentPages(m: Merger, base: Doc | null, local: Doc, remote: Doc)
 // Images
 // ============================================
 
-function usedImageIds(doc: { cover?: Page; backCover?: Page; pages?: Page[] }): Set<string> {
-  const ids = new Set<string>();
+function usedImageIds(doc: { cover?: Page; backCover?: Page; pages?: Page[]; masters?: MasterPage[] }): Set<string> {
+  const ids = new Set<string>(masterImageIds(doc));
   for (const page of [doc.cover, doc.backCover, ...(doc.pages ?? [])]) {
     for (const c of page?.content ?? []) if (c.type === 'image' && c.imageId) ids.add(c.imageId);
   }
@@ -415,6 +422,8 @@ function referencedIn(value: unknown): Set<string> {
     if (Array.isArray(v)) return v.forEach(visit);
     const o = v as Json;
     if (o.type === 'image' && typeof o.imageId === 'string') ids.add(o.imageId);
+    // background of a master page
+    if (typeof o.backgroundImageId === 'string') ids.add(o.backgroundImageId);
     if (Array.isArray(o.content)) o.content.forEach(visit);
   };
   visit(value);
@@ -462,6 +471,13 @@ export function applyMergeConflict<T extends object = BookProject>(project: T, c
       if (!page) return null;
       if (typeof value === 'string') page.background = value;
       else delete page.background;
+      break;
+    }
+    case 'pageMaster': {
+      const page = findPage(doc, unit.pageId);
+      if (!page) return null;
+      if (typeof value === 'string' || value === null) page.masterId = value;
+      else delete page.masterId;
       break;
     }
     case 'slot': {

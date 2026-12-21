@@ -38,6 +38,8 @@ export interface PrepareImageInput {
   rotation?: ImageRotation;
   flipX?: boolean;
   filter?: ImageFilter;
+  /** Mix with a page colour (master background): `opacity` 0–1 of the image — no transparency in the PDF */
+  blend?: { color: string; opacity: number };
   dpi: number;
   quality: number;
   outDir: string;
@@ -97,6 +99,7 @@ export class ImagePreparer {
           full.rotation ?? 0,
           full.flipX ?? false,
           full.filter ?? null,
+          full.blend ?? null,
         ]),
       )
       .digest('hex')
@@ -153,7 +156,7 @@ async function doPrepare(input: PrepareImageInput, key: string): Promise<Prepare
   const { width: srcW, height: srcH } = src;
   const outPath = path.join(input.outDir, `img-${key}.jpg`);
   const { printRect } = input;
-  const out = (pipeline: sharp.Sharp) => finish(pipeline, outPath, input.quality, input.filter);
+  const out = (pipeline: sharp.Sharp) => finish(pipeline, outPath, input.quality, input.filter, input.blend);
 
   if (input.fit === 'contain') {
     const scale = Math.min(printRect.width / srcW, printRect.height / srcH); // mm per px
@@ -195,14 +198,33 @@ async function finish(
   outPath: string,
   quality: number,
   filter?: ImageFilter,
+  blend?: { color: string; opacity: number },
 ): Promise<sharp.OutputInfo> {
   const jpeg = { quality: Math.min(100, Math.max(50, quality)), chromaSubsampling: '4:4:4', mozjpeg: false } as const;
   const rgb = pipeline.flatten({ background: '#ffffff' }).toColourspace('srgb');
+  if (blend && blend.opacity < 1) {
+    // the same mix as CSS opacity over the page colour
+    const { data, info } = await rgb.raw().toBuffer({ resolveWithObject: true });
+    const { r, g, b } = hexToRgb(blend.color);
+    const a = blend.opacity;
+    return sharp(data, { raw: rawInfo(info) })
+      .linear([a, a, a], [r, g, b].map((c) => c * (1 - a)))
+      .jpeg(jpeg)
+      .toFile(outPath);
+  }
   const matrix = filter ? IMAGE_FILTER_MATRICES[filter] : undefined;
   if (!matrix) return rgb.jpeg(jpeg).toFile(outPath);
   // Colour matrix on the final sRGB pixels — the same values CSS grayscale()/sepia() use
   const { data, info } = await rgb.raw().toBuffer({ resolveWithObject: true });
   return sharp(data, { raw: rawInfo(info) }).recomb(matrix).jpeg(jpeg).toFile(outPath);
+}
+
+/** `#rgb` / `#rrggbb` (anything else: white) */
+function hexToRgb(color: string): { r: number; g: number; b: number } {
+  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(color);
+  const hex = short ? short.slice(1).map((c) => c + c).join('') : (/^#([0-9a-f]{6})$/i.exec(color)?.[1] ?? 'ffffff');
+  const v = parseInt(hex, 16);
+  return { r: v >> 16, g: (v >> 8) & 255, b: v & 255 };
 }
 
 function round(r: MmRect): number[] {

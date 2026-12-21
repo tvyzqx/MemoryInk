@@ -1,5 +1,6 @@
 import { SlotImage } from './SlotImage';
-import { pageBackground, sizeToMm, type BookProject, type ImageSlotContent, type Page, type PageTemplate } from '@memoryink/core';
+import { MasterLayer } from './MasterLayer';
+import { masterFor, pageBackground, sizeToMm, type BookProject, type ImageSlotContent, type Page, type PageTemplate } from '@memoryink/core';
 
 /**
  * Small, non-interactive rendering of a page: images and text placeholders
@@ -10,13 +11,17 @@ export function PageMiniature({
   template,
   project,
   sizeMm,
+  pageNumber,
 }: {
   page: Page;
   template: PageTemplate | undefined;
   project: BookProject;
   /** Size the slots refer to (cover as one surface); default: the book page */
   sizeMm?: { width: number; height: number };
+  /** Content page (1-based): shows its master page */
+  pageNumber?: number;
 }) {
+  const master = pageNumber ? masterFor(project, pageNumber) : undefined;
   const pageMm = sizeMm ?? sizeToMm(project.size);
   return (
     <div
@@ -24,10 +29,12 @@ export function PageMiniature({
       style={{
         aspectRatio: `${pageMm.width} / ${pageMm.height}`,
         ...(pageMm.width >= pageMm.height ? { width: '100%' } : { height: '100%' }),
-        background: pageBackground(page, template),
+        background: pageBackground(page, template, master),
+        containerType: master ? 'size' : undefined,
       }}
       aria-hidden
     >
+      {master && pageNumber && <MasterLayer project={project} master={master} pageNumber={pageNumber} page={page} template={template} />}
       {template?.slots.map((slot) => {
         const content = page.content.find((c) => c.slotId === slot.id);
         const base: React.CSSProperties = {

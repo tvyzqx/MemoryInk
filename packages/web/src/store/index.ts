@@ -42,6 +42,8 @@ import {
   BACK_COVER_PAGE_INDEX,
   COVER_PAGE_INDEX,
   DEFAULT_COVER_SPREAD_TEMPLATE,
+  MAX_MASTERS,
+  type MasterPage,
   type PageSides,
   type Position,
   isCoverSpreadTemplate,
@@ -318,6 +320,17 @@ export interface AppState {
   duplicatePage: (index: number) => void;
   /** Bleed of the book in mm (0–10; the print service decides) */
   setProjectBleed: (bleedMm: number) => void;
+  // Master pages
+  /** Create a master (all pages if it is the first, page number at the bottom); returns its id */
+  addMaster: () => string | null;
+  /** Change a master; fields set to `undefined` are removed. Undoable (typing = one step) */
+  updateMaster: (id: string, changes: Partial<Omit<MasterPage, 'id'>>) => void;
+  /** Delete a master; pages that chose it go back to automatic */
+  deleteMaster: (id: string) => void;
+  /** Master of a content page: id, `null` = none, `undefined` = automatic (range) */
+  setPageMaster: (pageIndex: number, masterId: string | null | undefined) => void;
+  masterDialogOpen: boolean;
+  setMasterDialogOpen: (open: boolean) => void;
   /** Side of the pages in the bound book (`undefined`: page 1 on the right); undoable */
   setPageSides: (sides: PageSides | undefined) => void;
   /** Bleed at the binding of single content pages; undoable */
@@ -901,6 +914,13 @@ export const useAppStore = create<AppState>()(
           ...(current.backCover && { backCover: strip(current.backCover) }),
           pages: current.pages.map(strip),
           images: current.images.filter((img) => !ids.has(img.id)),
+          ...(current.masters && {
+            masters: current.masters.map((m) => {
+              if (!m.backgroundImageId || !ids.has(m.backgroundImageId)) return m;
+              const { backgroundImageId: _gone, ...rest } = m;
+              return rest;
+            }),
+          }),
         };
         const placing = state.placing?.kind === 'image' && ids.has(state.placing.imageId) ? null : state.placing;
         return { project: { ...withImageState(current, project, state), updatedAt: new Date() }, placing };
@@ -1195,6 +1215,68 @@ export const useAppStore = create<AppState>()(
         pushHistoryCoalesced(state.project, 'bleed');
         return { project: { ...state.project, bleed, updatedAt: new Date() } };
       }),
+
+    addMaster: () => {
+      const project = get().project;
+      const masters = project?.masters ?? [];
+      if (!project || masters.length >= MAX_MASTERS) return null;
+      const taken = new Set(masters.map((m) => m.name));
+      let n = masters.length + 1;
+      while (taken.has(`Master ${n}`)) n++;
+      const master: MasterPage = {
+        id: generateId(),
+        name: `Master ${n}`,
+        // a further one would override the first on every page: assign it on purpose
+        ...(masters.length === 0 && { from: 1 }),
+        pageNumber: { position: 'bottom', align: 'outer' },
+      };
+      pushHistory(project);
+      set({ project: { ...project, masters: [...masters, master], updatedAt: new Date() } });
+      return master.id;
+    },
+
+    updateMaster: (id, changes) =>
+      set((state) => {
+        const current = state.project;
+        if (!current?.masters?.some((m) => m.id === id)) return state;
+        pushHistoryCoalesced(current, `master:${id}:${Object.keys(changes).join()}`);
+        const masters = current.masters.map((m) => {
+          if (m.id !== id) return m;
+          const next = { ...m, ...changes };
+          // absent instead of undefined: the documents of the devices are compared
+          return Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined)) as unknown as MasterPage;
+        });
+        return { project: { ...withImageState(current, { ...current, masters }, state), updatedAt: new Date() } };
+      }),
+
+    deleteMaster: (id) =>
+      set((state) => {
+        const current = state.project;
+        if (!current?.masters?.some((m) => m.id === id)) return state;
+        pushHistory(current);
+        const { masters: old, ...rest } = current;
+        const masters = old!.filter((m) => m.id !== id);
+        const pages = current.pages.map((p) => {
+          if (p.masterId !== id) return p;
+          const { masterId: _gone, ...page } = p;
+          return page;
+        });
+        const project: BookProject = { ...rest, pages, ...(masters.length > 0 && { masters }) };
+        return { project: { ...withImageState(current, project, state), updatedAt: new Date() } };
+      }),
+
+    setPageMaster: (pageIndex, masterId) =>
+      set((state) => {
+        const page = state.project?.pages[pageIndex];
+        if (!state.project || !page || page.masterId === masterId) return state;
+        pushHistory(state.project);
+        const { masterId: _old, ...rest } = page;
+        const next: Page = masterId === undefined ? rest : { ...rest, masterId };
+        return { project: { ...setPageAt(state.project, pageIndex, next), updatedAt: new Date() } };
+      }),
+
+    masterDialogOpen: false,
+    setMasterDialogOpen: (open) => set({ masterDialogOpen: open }),
 
     setPageSides: (sides) =>
       set((state) => {

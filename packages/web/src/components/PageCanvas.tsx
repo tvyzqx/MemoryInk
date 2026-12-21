@@ -1,9 +1,11 @@
 import { useAppStore } from '../store';
 import { SlotView, SLOT_DRAG_TYPE, pagePoint, parseSlotDrag } from './SlotView';
 import { PageGuides } from './PageGuides';
+import { MasterLayer } from './MasterLayer';
 import { coverGuideInfo } from '../utils/cover-guides';
 import {
   getPageAt,
+  masterFor,
   pageBackground,
   selectionToPageIndex,
   sizeToMm,
@@ -70,6 +72,8 @@ export function PageCanvas({ selection, selected, inSpread = false, side, fill =
   // content pages: bound side
   const inner = selection > 0 ? gutterSide(selection, firstPageSide(project)) : null;
 
+  const master = selection > 0 ? masterFor(project, selection) : undefined;
+
   const selectThisPage = () => {
     if (!selected) {
       setSelectedPageIndex(selection);
@@ -106,7 +110,7 @@ export function PageCanvas({ selection, selected, inSpread = false, side, fill =
       data-selection={selection}
       style={{
         position: 'relative',
-        background: pageBackground(page, template),
+        background: pageBackground(page, template, master),
         // true page proportions; container queries scale text to print size
         aspectRatio: `${pageMm.width} / ${pageMm.height}`,
         containerType: 'inline-size',
@@ -135,6 +139,7 @@ export function PageCanvas({ selection, selected, inSpread = false, side, fill =
           }}
         />
       )}
+      {master && <MasterLayer project={project} master={master} pageNumber={selection} page={page} template={template} />}
       {template.slots.map((slot) => {
         const image = slot.type === 'image' ? getSlotImage(slot.id) : null;
         const content = page.content.find((c) => c.slotId === slot.id);

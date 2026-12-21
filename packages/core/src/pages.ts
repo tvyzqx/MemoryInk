@@ -11,9 +11,14 @@ export function isPageColor(value: unknown): value is string {
   return typeof value === 'string' && PAGE_COLOR.test(value);
 }
 
-/** Effective page colour: the page's own colour, else the template's, else white */
-export function pageBackground(page: Pick<Page, 'background'> | undefined, template: Pick<PageTemplate, 'background'> | undefined): string {
+/** Effective page colour: the page's own colour, else the master's, else the template's, else white */
+export function pageBackground(
+  page: Pick<Page, 'background'> | undefined,
+  template: Pick<PageTemplate, 'background'> | undefined,
+  master?: { background?: string },
+): string {
   if (isPageColor(page?.background)) return page.background;
+  if (isPageColor(master?.background)) return master.background;
   return template?.background ?? '#ffffff';
 }
 

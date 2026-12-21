@@ -20,6 +20,7 @@ import {
   type PreflightIssue,
   MIN_RECOMMENDED_DPI,
   allSpreads,
+  effectiveMargins,
   firstPageSide,
   type Spread,
 } from '@memoryink/core';
@@ -387,6 +388,7 @@ export async function exportToPdf(
       preparer: new ImagePreparer(workDir, opts.dpi, opts.quality),
       issues,
       cropMarks: opts.includeCropMarks,
+      margins: effectiveMargins(project, opts),
       minEffectiveDpi: preset?.minEffectiveDpi ?? Math.min(MIN_RECOMMENDED_DPI, opts.dpi),
     };
 

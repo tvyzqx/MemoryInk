@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useAppStore } from '../store';
 import { PageActions, PageList } from './Sidebar';
+import { PageMasterSelect } from './MasterDialog';
 
 /**
  * All pages of the book as a grid over the whole screen: reorder by drag & drop, insert between
@@ -19,7 +20,8 @@ function Overview() {
   useEffect(() => {
     closeRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      // the master dialog on top closes first
+      if (e.key === 'Escape' && !useAppStore.getState().masterDialogOpen) setOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => {
@@ -34,6 +36,7 @@ function Overview() {
       <div className="page-overview-bar">
         <strong>Seitenübersicht ({pageCount} Seiten)</strong>
         <PageActions compact />
+        <PageMasterSelect />
         <button ref={closeRef} type="button" className="btn btn-primary" data-testid="page-overview-close" onClick={() => setOpen(false)}>
           Fertig
         </button>

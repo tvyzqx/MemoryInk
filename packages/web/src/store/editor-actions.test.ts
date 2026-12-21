@@ -614,3 +614,28 @@ describe('selection and chapters when pages move', () => {
     expect(order()).toEqual(['c:x', 'b:x', 'a:x', 'e:y', 'd:y']);
   });
 });
+
+describe('master pages', () => {
+  it('first master for all pages, further ones only where chosen; delete and undo', () => {
+    const first = state().addMaster()!;
+    const second = state().addMaster()!;
+    expect(state().project!.masters!.map((m) => m.from)).toEqual([1, undefined]);
+    state().setPageMaster(1, second);
+    state().setPageMaster(0, null);
+    expect(state().project!.pages.map((p) => p.masterId)).toEqual([null, second]);
+    state().deleteMaster(second);
+    expect('masterId' in state().project!.pages[1]!).toBe(false);
+    state().deleteMaster(first);
+    expect('masters' in state().project!).toBe(false);
+    state().undo();
+    expect(state().project!.masters!.map((m) => m.id)).toEqual([first]);
+  });
+
+  it('removed fields are gone, a removed photo leaves the background', () => {
+    const id = state().addMaster()!;
+    state().updateMaster(id, { backgroundImageId: 'i1', pageNumber: undefined });
+    expect(state().project!.masters![0]).toEqual({ id, name: 'Master 1', from: 1, backgroundImageId: 'i1' });
+    state().removeImages(['i1']);
+    expect(state().project!.masters![0]).toEqual({ id, name: 'Master 1', from: 1 });
+  });
+});

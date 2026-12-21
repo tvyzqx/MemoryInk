@@ -1,4 +1,5 @@
 import { computeCoverGeometry, sizeToMm } from './print.js';
+import type { MasterPage } from './masters.js';
 // ============================================
 // Core Types for MemoryInk Photo Book Creator
 // ============================================
@@ -272,6 +273,8 @@ export interface Page {
    * one is its opening page). Distributing photos never mixes chapters. Absent: no chapter.
    */
   chapterId?: string;
+  /** Master page: an id of `BookProject.masters`, `null` = none; absent: the one whose range fits */
+  masterId?: string | null;
 }
 
 export type BookSide = 'left' | 'right';
@@ -306,6 +309,8 @@ export interface BookProject {
    * the PDF page is narrower by one bleed. Absent: bleed on all four sides.
    */
   bindingBleed?: false;
+  /** Master pages (background, page number, book title); on overlapping ranges the later one wins */
+  masters?: MasterPage[];
   /** Cover page (front panel of the cover spread) */
   cover: Page;
   /** Optional back panel of the cover spread (not used while `coverSpread` is set) */
@@ -938,6 +943,7 @@ export type IccProfile = keyof typeof ICC_PROFILES;
 
 export * from './print.js';
 export * from './pages.js';
+export * from './masters.js';
 export * from './merge.js';
 export * from './preflight.js';
 export * from './slot-align.js';

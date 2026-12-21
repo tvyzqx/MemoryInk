@@ -8,6 +8,7 @@ import {
   BACK_COVER_PAGE_INDEX,
   firstPageSide,
   getPageAt,
+  masterFor,
   pageBackground,
   selectionLabel,
   selectionToPageIndex,
@@ -169,7 +170,7 @@ export function ViewControls() {
         <input
           type="color"
           data-testid="page-color"
-          value={colorInputValue(pageBackground(currentPage, template))}
+          value={colorInputValue(pageBackground(currentPage, template, pageIndex >= 0 ? masterFor(current.project, pageIndex + 1) : undefined))}
           onChange={(e) => setPageBackground(pageIndex, e.target.value)}
         />
         {/* always takes its space (hidden without own colour): the bar must not change its

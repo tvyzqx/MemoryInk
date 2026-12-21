@@ -12,6 +12,9 @@ const FIELD_LABELS: Record<string, string> = {
   cover: 'Titelseite',
   backCover: 'Rückseite',
   coverSpread: 'Umschlag als eine Fläche',
+  masters: 'Masterseiten',
+  pageSides: 'Lage der Seiten (links/rechts)',
+  bindingBleed: 'Beschnitt am Bund',
   ignoredIssues: 'Ignorierte Prüfhinweise',
 };
 
@@ -79,6 +82,13 @@ export function describeConflict(conflict: MergeConflict, project: BookProject |
         label: `${pageLabel(project, unit.pageId)}: Seitenfarbe`,
         value: typeof conflict.overwritten === 'string' ? conflict.overwritten : 'Farbe der Vorlage',
       };
+    case 'pageMaster': {
+      const id = conflict.overwritten;
+      return {
+        label: `${pageLabel(project, unit.pageId)}: Masterseite`,
+        value: id === null ? 'keine' : id === undefined ? 'automatisch' : `„${project?.masters?.find((m) => m.id === id)?.name ?? 'gelöscht'}“`,
+      };
+    }
     case 'slot': {
       const sample = (conflict.overwritten ?? conflict.kept) as AnySlotContent | undefined;
       const what = sample?.type === 'text' ? 'Text' : 'Bild';

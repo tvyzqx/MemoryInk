@@ -287,6 +287,7 @@ export function PageList({ layout = 'column' }: { layout?: 'column' | 'strip' | 
                 page={page}
                 template={template}
                 project={project}
+                pageNumber={isCoverPart ? undefined : index}
                 sizeMm={index === 0 && surface ? { width: surface.trimWidth, height: surface.trimHeight } : undefined}
               />
               {chapterStart && (

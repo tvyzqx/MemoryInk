@@ -2,6 +2,9 @@ import {
   computeCoverGeometry,
   computePageGeometry,
   contentBleedEdges,
+  masterFor,
+  masterImageOpacity,
+  masterTexts,
   placeSlot,
   sizeToMm,
   SAFE_MARGIN_MM,
@@ -74,6 +77,8 @@ export interface LayoutContext {
   issues: PreflightIssue[];
   cropMarks: boolean;
   minEffectiveDpi: number;
+  /** Margins of page numbers and titles of master pages (default: 5 mm) */
+  margins?: { edge: number; gutter: number };
 }
 
 type PageRef = number | 'cover';
@@ -81,7 +86,8 @@ type PageRef = number | 'cover';
 /** Resolve an image reference to a local file path */
 export function resolveImagePath(project: BookProject, imageId: string): string | null {
   const img = project.images.find((i) => i.id === imageId);
-  const p = img?.metadata.path ?? imageId;
+  // never a path from the document itself (`imageId`): only images of the project
+  const p = img?.metadata.path ?? '';
   if (p.startsWith('file://')) return decodeURI(p.slice('file://'.length));
   if (p.startsWith('/')) return p;
   return null;
@@ -213,6 +219,81 @@ function missingTemplate(ctx: LayoutContext, templateId: string, pageRef: PageRe
   });
 }
 
+/** Background image, page number and book title of the page's master (below its own content) */
+async function layoutMaster(
+  page: Page,
+  template: PageTemplate,
+  color: string,
+  area: MmRect,
+  bleed: number,
+  edges: { left: boolean; top: boolean; right: boolean; bottom: boolean },
+  ctx: LayoutContext,
+  pageNumber: number,
+): Promise<RenderElement[]> {
+  const master = masterFor(ctx.project, pageNumber);
+  if (!master) return [];
+  const elements: RenderElement[] = [];
+
+  if (master.backgroundImageId) {
+    const where = `Masterseite „${master.name}“`;
+    // once per master, not for every page
+    const report = (issue: PreflightIssue) => {
+      if (!ctx.issues.some((i) => i.code === issue.code && i.message === issue.message)) ctx.issues.push(issue);
+    };
+    const imageId = master.backgroundImageId;
+    const sourcePath = resolveImagePath(ctx.project, imageId);
+    const placement = placeSlot({ x: 0, y: 0, width: 100, height: 100, type: 'image' }, area, bleed, edges);
+    if (!sourcePath) {
+      report({ severity: 'error', code: 'IMAGE_MISSING', message: `${where}: Datei des Hintergrundbilds wurde nicht gefunden.`, imageId });
+    } else {
+      try {
+        const prepared = await ctx.preparer.prepare({
+          sourcePath,
+          designRect: placement.designRect,
+          printRect: placement.printRect,
+          fit: 'cover',
+          blend: { color, opacity: masterImageOpacity(master) },
+        });
+        if (Math.round(prepared.effectiveDpi) < ctx.minEffectiveDpi) {
+          report({
+            severity: 'warning',
+            code: 'IMAGE_LOW_DPI',
+            message: `${where}: Hintergrundbild hat weniger als ${ctx.minEffectiveDpi} dpi und kann unscharf gedruckt werden.`,
+            imageId,
+          });
+        }
+        elements.push({ kind: 'image', rect: placement.printRect, src: prepared.path, objectFit: prepared.objectFit });
+      } catch {
+        report({ severity: 'error', code: 'IMAGE_UNREADABLE', message: `${where}: Hintergrundbild konnte nicht gelesen werden.`, imageId });
+      }
+    }
+  }
+
+  for (const t of masterTexts({
+    project: ctx.project,
+    master,
+    pageNumber,
+    page,
+    template,
+    widthMm: area.width,
+    heightMm: area.height,
+    margins: ctx.margins,
+  })) {
+    elements.push({
+      kind: 'text',
+      rect: {
+        x: area.x + (t.x / 100) * area.width,
+        y: area.y + (t.y / 100) * area.height,
+        width: (t.width / 100) * area.width,
+        height: (t.height / 100) * area.height,
+      },
+      text: t.text,
+      style: t.style,
+    });
+  }
+  return elements;
+}
+
 /** Layout one content page */
 export async function layoutContentPage(
   page: Page,
@@ -229,19 +310,16 @@ export async function layoutContentPage(
     return { geometry, background: '#ffffff', elements: [], cropMarks: ctx.cropMarks };
   }
 
-  const elements = await layoutSlots(
-    page,
-    template,
-    geometry.trimBox,
-    ctx.project.bleed,
-    edges,
-    ctx,
-    pageNumber,
-  );
+  const master = masterFor(ctx.project, pageNumber);
+  const background = pageBackground(page, template, master);
+  const elements = [
+    ...(await layoutMaster(page, template, background, geometry.trimBox, ctx.project.bleed, edges, ctx, pageNumber)),
+    ...(await layoutSlots(page, template, geometry.trimBox, ctx.project.bleed, edges, ctx, pageNumber)),
+  ];
 
   return {
     geometry,
-    background: pageBackground(page, template),
+    background,
     elements,
     cropMarks: ctx.cropMarks,
   };
@@ -277,7 +355,7 @@ export async function layoutSpread(
       missingTemplate(ctx, side.page.templateId, side.pageNumber);
       continue;
     }
-    const color = pageBackground(side.page, template);
+    const color = pageBackground(side.page, template, masterFor(ctx.project, side.pageNumber));
     if (color.toLowerCase() !== '#ffffff') {
       // page colour incl. its outer bleed, up to the fold
       const x = i === 0 ? geometry.bleedBox.x : area.x;
@@ -287,6 +365,7 @@ export async function layoutSpread(
         color,
       });
     }
+    elements.push(...(await layoutMaster(side.page, template, color, area, bleed, edges, ctx, side.pageNumber)));
     elements.push(...(await layoutSlots(side.page, template, area, bleed, edges, ctx, side.pageNumber)));
   }
 

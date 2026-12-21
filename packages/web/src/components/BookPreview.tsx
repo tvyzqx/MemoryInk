@@ -4,6 +4,7 @@ import {
   coverGeometryFor,
   firstPageSide,
   getPageAt,
+  masterFor,
   pageBackground,
   selectionToPageIndex,
   sizeToMm,
@@ -15,6 +16,7 @@ import {
 } from '@memoryink/core';
 import { useAppStore } from '../store';
 import { SlotImage } from './SlotImage';
+import { MasterLayer } from './MasterLayer';
 import { printTextCss, resolveTextStyle } from './slotText';
 import { swipeDirection } from '../utils/gestures';
 
@@ -37,6 +39,7 @@ export function PageView({
   const page = getPageAt(project, selectionToPageIndex(selection));
   const template = templates.find((t) => t.id === page?.templateId);
   const pageMm = sizeMm ?? sizeToMm(project.size);
+  const master = selection > 0 ? masterFor(project, selection) : undefined;
   return (
     <div
       className="book-preview-page"
@@ -44,10 +47,11 @@ export function PageView({
       data-selection={selection}
       style={{
         aspectRatio: `${pageMm.width} / ${pageMm.height}`,
-        background: page ? pageBackground(page, template) : '#ffffff',
+        background: page ? pageBackground(page, template, master) : '#ffffff',
         containerType: 'inline-size',
       }}
     >
+      {page && master && <MasterLayer project={project} master={master} pageNumber={selection} page={page} template={template} />}
       {page &&
         template?.slots.map((slot) => {
           const content = page.content.find((c) => c.slotId === slot.id);

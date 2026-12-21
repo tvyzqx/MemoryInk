@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { PageMasterSelect } from './MasterDialog';
 import { COVER_PAGE_INDEX, getPageAt, layoutsFor, placedImageIds, selectionToPageIndex } from '@memoryink/core';
 import { freeImageSlotCount } from '@memoryink/layout-engine';
 import { useAppStore } from '../store';
@@ -321,6 +322,7 @@ export function LayoutPanel() {
           </span>
         </label>
       )}
+      <PageMasterSelect />
       <p className="sidebar-hint">
         Zahl = Bildplätze{pagePhotos > 0 ? `; grün umrandet passt genau zu den ${pagePhotos === 1 ? 'einem Foto' : `${pagePhotos} Fotos`} dieser Seite` : ''}.
         Beim Wechsel werden freie Plätze automatisch gefüllt, überzählige Fotos kommen nach „Zum Einsetzen“.

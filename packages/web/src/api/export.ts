@@ -9,7 +9,7 @@
  * the server that is polled until it is done.
  */
 
-import { allPages, type BookProject, type ExportReport, type ExportSettings, type Page, type PageTemplate } from '@memoryink/core';
+import { allPages, masterImageIds, type BookProject, type ExportReport, type ExportSettings, type Page, type PageTemplate } from '@memoryink/core';
 import { getProjectImageBlobs } from '../store/local-db.js';
 import { API_BASE, apiFetch, AuthRequiredError, isApiUrl, type AuthMode } from './client.js';
 
@@ -61,9 +61,9 @@ export class ExportError extends Error {
   }
 }
 
-/** IDs of all images placed on the cover or a content page */
+/** IDs of all images placed on the cover, a content page or as background of a master page */
 export function usedImageIds(project: BookProject): Set<string> {
-  const ids = new Set<string>();
+  const ids = new Set<string>(masterImageIds(project));
   const collect = (page: Page) => {
     for (const c of page.content) {
       if (c.type === 'image' && c.imageId) ids.add(c.imageId);

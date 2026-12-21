@@ -139,6 +139,8 @@ describe('PUT /sync/projects/:id', () => {
       doc('p-1', { images: [{ id: 'i1', metadata: { sha256: 'nope' }, used: false }] }),
       doc('p-1', { coverSpread: 'ja' }),
       doc('p-1', { bindingBleed: 'nein' }),
+      doc('p-1', { masters: 'alle' }),
+      doc('p-1', { masters: [{ id: 'm', name: 'M', backgroundImageId: '../x' }] }),
       doc('p-1', { pageSides: { page: 0, side: 'left' } }),
       doc('p-1', { pageSides: { page: 1, side: 'oben' } }),
       doc('p-1', { ignoredIssues: 'SLOT_EMPTY' }),

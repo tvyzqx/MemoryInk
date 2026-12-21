@@ -117,6 +117,62 @@ describe.skipIf(!chromeAvailable)('exportToPdf (integration)', () => {
     }
   }, 120_000);
 
+  it('master pages: background image, page number and title in the PDF', async () => {
+    const p: BookProject = {
+      ...project,
+      pages: [
+        { id: 'm1', templateId: 'title', content: [] },
+        { id: 'm2', templateId: 'full', content: [{ slotId: 'main', type: 'image', imageId: 'red' }] },
+        { id: 'm3', templateId: 'title', content: [], masterId: null },
+        { id: 'm4', templateId: 'title', content: [] },
+      ],
+      masters: [
+        {
+          id: 'm',
+          name: 'Alle',
+          from: 1,
+          background: '#ffffff',
+          backgroundImageId: 'red',
+          backgroundFade: 50,
+          pageNumber: { position: 'bottom', align: 'outer' },
+          bookTitle: { position: 'top', align: 'center', text: 'Mastertitel' },
+        },
+      ],
+    };
+    const out = path.join(dir, 'master');
+    for (const pageLayout of ['single', 'spreads'] as const) {
+      const r = await exportToPdf(p, templates, path.join(out, pageLayout), { target: 'content', pageLayout, includeCropMarks: false });
+      expect(r.report.issues.filter((i) => i.severity === 'error')).toEqual([]);
+      if (!gsAvailable) continue;
+      const { execFileSync } = await import('node:child_process');
+      const txt = path.join(out, `${pageLayout}-%d.txt`);
+      execFileSync(GS_BINARY, ['-q', '-dNOPAUSE', '-dBATCH', '-sDEVICE=txtwrite', `-sOutputFile=${txt}`, r.contentPath!]);
+      const text = (n: number) => fs.readFile(path.join(out, `${pageLayout}-${n}.txt`), 'utf-8').then((t) => t.replace(/\s+/g, ' ').trim());
+      if (pageLayout === 'spreads') {
+        // 1 | 2–3 | 4: the photo covers page 2, page 3 has no master
+        expect([await text(1), await text(2), await text(3)]).toEqual(['Mastertitel 1', '', 'Mastertitel 4']);
+        continue;
+      }
+      expect([await text(1), await text(2), await text(3), await text(4)]).toEqual(['Mastertitel 1', '', '', 'Mastertitel 4']);
+      const png = path.join(out, 'p1.png');
+      execFileSync(GS_BINARY, ['-q', '-dNOPAUSE', '-dBATCH', '-sDEVICE=png16m', '-r20', '-dLastPage=1', `-sOutputFile=${png}`, r.contentPath!]);
+      const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+      const at = (Math.floor(info.height / 2) * info.width + Math.floor(info.width / 2)) * info.channels;
+      // #d03030 mixed half with white, also in the bleed
+      for (const i of [at, 0]) {
+        expect(Math.abs(data[i]! - 0xe7)).toBeLessThan(10);
+        expect(Math.abs(data[i + 1]! - 0x97)).toBeLessThan(10);
+      }
+    }
+  }, 120_000);
+
+  it('never opens a path given as image id', async () => {
+    const file = project.images[0]!.metadata.path;
+    const p: BookProject = { ...project, pages: [{ id: 'x', templateId: 'full', content: [{ slotId: 'main', type: 'image', imageId: file }] }] };
+    const r = await exportToPdf(p, templates, path.join(dir, 'path-id'), { target: 'content' });
+    expect(r.report.issues.map((i) => i.code)).toContain('IMAGE_MISSING');
+  }, 60_000);
+
   it('spreads follow the page sides: page 1 on the left faces page 2', async () => {
     const p: BookProject = { ...project, pages: project.pages.slice(0, 2), bindingBleed: false, pageSides: { page: 2, side: 'right' } };
     const r = await exportToPdf(p, templates, path.join(dir, 'left-spread'), { target: 'content', pageLayout: 'spreads', includeCropMarks: false });

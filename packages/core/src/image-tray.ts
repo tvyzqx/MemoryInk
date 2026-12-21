@@ -1,7 +1,8 @@
 import type { AnySlotContent, BookProject, ImageSlotContent, Page, PageTemplate, Position, SlotDefinition } from './index.js';
+import { masterImageIds } from './masters.js';
 import { allPages } from './pages.js';
 
-type PagesOf = Pick<BookProject, 'cover' | 'backCover' | 'pages'>;
+type PagesOf = Pick<BookProject, 'cover' | 'backCover' | 'pages' | 'masters'>;
 
 /**
  * How often each image is shown in the book: content of slots the page's template has. Content of
@@ -11,6 +12,7 @@ type PagesOf = Pick<BookProject, 'cover' | 'backCover' | 'pages'>;
 function placementCounts(project: PagesOf, templates: readonly PageTemplate[]): Map<string, number> {
   const byId = new Map(templates.map((t) => [t.id, t]));
   const counts = new Map<string, number>();
+  for (const id of masterImageIds(project)) counts.set(id, (counts.get(id) ?? 0) + 1);
   for (const page of allPages(project)) {
     const template = byId.get(page.templateId);
     const slots = template && new Set(template.slots.filter((s) => s.type === 'image').map((s) => s.id));

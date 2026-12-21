@@ -1,4 +1,4 @@
-import { isPageColor } from '@memoryink/core';
+import { isMasterPage, isPageColor, MAX_MASTERS } from '@memoryink/core';
 import { db } from '../db/schema.js';
 import { isValidTemplateId } from './project-service.js';
 import { parsePageContent } from './page-content.js';
@@ -72,6 +72,9 @@ function checkPage(page: unknown, where: string, errors: string[], pageIds: Set<
   if (!isValidTemplateId(page.templateId)) errors.push(`${where}.templateId ungültig`);
   if (!parsePageContent(page.content)) errors.push(`${where}.content ungültig`);
   if (page.background !== undefined && !isPageColor(page.background)) errors.push(`${where}.background ungültig`);
+  if (page.masterId !== undefined && page.masterId !== null && (typeof page.masterId !== 'string' || !CLIENT_ID.test(page.masterId))) {
+    errors.push(`${where}.masterId ungültig`);
+  }
   if (page.chapterId !== undefined && (typeof page.chapterId !== 'string' || !CLIENT_ID.test(page.chapterId))) {
     errors.push(`${where}.chapterId ungültig`);
   }
@@ -114,6 +117,10 @@ export function validateDocument(doc: unknown, projectId: string): string[] {
       !['left', 'right'].includes(doc.pageSides.side as string))
   ) {
     errors.push('pageSides ungültig');
+  }
+  if (doc.masters !== undefined) {
+    if (!Array.isArray(doc.masters) || doc.masters.length > MAX_MASTERS) errors.push(`masters: Liste mit höchstens ${MAX_MASTERS} Masterseiten`);
+    else doc.masters.forEach((m, i) => !isMasterPage(m) && errors.push(`masters[${i}] ungültig`));
   }
   if (
     doc.ignoredIssues !== undefined &&

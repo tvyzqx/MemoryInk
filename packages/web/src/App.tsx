@@ -10,6 +10,7 @@ import { EditStep } from './components/EditStep';
 import { ExportStep } from './components/ExportStep';
 import { TemplateEditorStep } from './components/TemplateEditorStep';
 import { BookTemplateEditorStep } from './components/BookTemplateEditorStep';
+import { MasterDialog } from './components/MasterDialog';
 import { MobileEditor } from './components/MobileEditor';
 import { useIsPhone } from './hooks/useMediaQuery';
 
@@ -24,6 +25,7 @@ export default function App() {
     return (
       <div className="app app-phone-editor">
         <MobileEditor />
+        <MasterDialog />
       </div>
     );
   }
@@ -48,6 +50,7 @@ export default function App() {
             {step === 'export' && <ExportStep />}
           </main>
           {!isPhone && <ImageSidebar />}
+          <MasterDialog />
         </>
       )}
     </div>
