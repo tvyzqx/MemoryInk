@@ -207,7 +207,19 @@ describe('GET /sync/blobs/:sha256/preview', () => {
   });
 });
 
-describe('POST /projects/:id/export for synced projects', () => {
+/** Start an export job for a synced project and wait for its end state */
+async function runExportJob(token: string, projectId: string, payload: Record<string, unknown>) {
+  const started = await app.inject({ method: 'POST', url: `/projects/${projectId}/export-jobs`, headers: bearer(token), payload });
+  expect(started.statusCode).toBe(202);
+  const id = (started.json() as { id: string }).id;
+  for (;;) {
+    const job = (await app.inject({ method: 'GET', url: `/export-jobs/${id}`, headers: bearer(token) })).json();
+    if (job.status !== 'queued' && job.status !== 'running') return job;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+describe('POST /projects/:id/export-jobs for synced projects', () => {
   it.skipIf(!chrome)('uses the blobs, ignores client paths and accepts custom templates', async () => {
     const image = (id: string, extra: Record<string, unknown>) => ({
       id,
@@ -246,14 +258,9 @@ describe('POST /projects/:id/export for synced projects', () => {
       { id: 'my-own', name: 'Eigen', category: 'custom', slots: [{ id: 'pic', type: 'image', x: 10, y: 10, width: 80, height: 80 }] },
     ];
 
-    const res = await app.inject({
-      method: 'POST',
-      url: '/projects/exp-1/export',
-      headers: bearer(tokenA),
-      payload: { format: 'pdf', target: 'all', templates },
-    });
-    expect(res.statusCode).toBe(200);
-    const body = res.json();
+    const job = await runExportJob(tokenA, 'exp-1', { format: 'pdf', target: 'all', templates });
+    expect(job.status).toBe('done');
+    const body = job.result;
     const issues = body.report.issues as Array<{ code: string; imageId?: string; message: string }>;
     const missing = issues.filter((i) => i.code === 'IMAGE_MISSING').map((i) => i.imageId);
     expect(missing).toEqual(['img-2']);
@@ -261,7 +268,7 @@ describe('POST /projects/:id/export for synced projects', () => {
     expect(body.downloadUrls.content).toMatch(/^\/exports\/exp-1\//);
 
     // Another user cannot export it
-    const other = await app.inject({ method: 'POST', url: '/projects/exp-1/export', headers: bearer(tokenB), payload: {} });
+    const other = await app.inject({ method: 'POST', url: '/projects/exp-1/export-jobs', headers: bearer(tokenB), payload: {} });
     expect(other.statusCode).toBe(404);
   }, 60_000);
 
@@ -290,9 +297,9 @@ describe('POST /projects/:id/export for synced projects', () => {
     const put = await app.inject({ method: 'PUT', url: '/sync/projects/exp-2', headers: bearer(tokenA), payload: { document, baseRevision: 0 } });
     expect(put.statusCode).toBe(201);
 
-    const res = await app.inject({ method: 'POST', url: '/projects/exp-2/export', headers: bearer(tokenA), payload: { format: 'pdf', target: 'content' } });
-    expect(res.statusCode).toBe(200);
-    const issues = res.json().report.issues as Array<{ code: string; message: string }>;
+    const job = await runExportJob(tokenA, 'exp-2', { format: 'pdf', target: 'content' });
+    expect(job.status).toBe('done');
+    const issues = job.result.report.issues as Array<{ code: string; message: string }>;
     expect(issues.some((i) => i.code === 'TEMPLATE_MISSING' || /custom-x1/.test(i.message))).toBe(false);
   }, 60_000);
 });

@@ -198,8 +198,13 @@ describe('MEMORYINK_AUTH=token', () => {
       { method: 'GET', url: '/sync/projects' },
       { method: 'GET', url: '/sync/projects/x' },
       { method: 'PUT', url: newProject().url, payload: newProject().payload as InjectOptions['payload'], headers: CSRF },
-      { method: 'POST', url: '/projects/x/export', payload: {}, headers: CSRF },
-      { method: 'POST', url: '/export', headers: CSRF },
+      { method: 'POST', url: '/projects/x/export-jobs', payload: {}, headers: CSRF },
+      { method: 'POST', url: '/export-uploads', headers: CSRF },
+      { method: 'POST', url: '/export-uploads/tmp-1-aaaaaaaaaaaa/images', headers: CSRF },
+      { method: 'POST', url: '/export-uploads/tmp-1-aaaaaaaaaaaa/export-jobs', payload: {}, headers: CSRF },
+      { method: 'DELETE', url: '/export-uploads/tmp-1-aaaaaaaaaaaa', headers: CSRF },
+      { method: 'GET', url: '/export-jobs/job-000000000000000000000000' },
+      { method: 'DELETE', url: '/export-jobs/job-000000000000000000000000', headers: CSRF },
       { method: 'GET', url: '/exports/x/a.pdf' },
       { method: 'GET', url: '/tmp-exports/tmp-1-aaaaaaaaaaaa/a.pdf' },
       { method: 'GET', url: '/api/immich/albums' },
@@ -322,7 +327,7 @@ describe('MEMORYINK_AUTH=token', () => {
     const attempts: InjectOptions[] = [
       { method: 'GET', url: `/sync/projects/${p.id}` },
       { method: 'DELETE', url: `/sync/projects/${p.id}`, headers: { 'if-match': '"1"' } },
-      { method: 'POST', url: `/projects/${p.id}/export`, payload: {} },
+      { method: 'POST', url: `/projects/${p.id}/export-jobs`, payload: {} },
       { method: 'GET', url: `/exports/${p.id}/cover.pdf` },
     ];
     for (const r of attempts) {
@@ -350,6 +355,9 @@ describe('MEMORYINK_AUTH=token', () => {
       { method: 'POST', url: '/projects/x/pages', payload: {} },
       { method: 'POST', url: '/projects/x/upload' },
       { method: 'GET', url: '/uploads/abc.jpg' },
+      // exports run as jobs since the API sits behind Cloudflare (100 s / 100 MB)
+      { method: 'POST', url: '/projects/x/export', payload: {} },
+      { method: 'POST', url: '/export', payload: {} },
     ];
     for (const r of removed) {
       const res = await a.inject({ ...r, headers: bearer(alice.token) });
@@ -370,20 +378,88 @@ describe('MEMORYINK_AUTH=token', () => {
     expect((await a.inject({ method: 'GET', url: `/tmp-exports/${id}/content.pdf`, headers: bearer(alice.token) })).statusCode).toBe(404);
   });
 
-  it('records the owner of a temporary export', async () => {
-    const before = new Set(fs.existsSync(process.env.TEMP_DIR!) ? fs.readdirSync(process.env.TEMP_DIR!) : []);
+  it('binds export uploads and jobs to the user who created them', async () => {
+    const created = await a.inject({ method: 'POST', url: '/export-uploads', headers: bearer(alice.token) });
+    expect(created.statusCode).toBe(201);
+    const { id } = created.json() as { id: string };
+    expect(id).toMatch(/^tmp-\d+-[0-9a-f]{12}$/);
+    expect(fs.readFileSync(path.join(process.env.TEMP_DIR!, id, 'owner'), 'utf-8')).toBe(alice.id);
+
     const boundary = 'xBOUNDARYx';
-    const body = `--${boundary}\r\nContent-Disposition: form-data; name="project"; filename="project.json"\r\nContent-Type: application/json\r\n\r\n{}\r\n--${boundary}--\r\n`;
-    const res = await a.inject({
-      method: 'POST',
-      url: '/export',
-      payload: body,
-      headers: { ...bearer(bob.token), 'content-type': `multipart/form-data; boundary=${boundary}` },
-    });
-    expect(res.statusCode).toBe(400); // invalid project — but authenticated
-    const created = fs.readdirSync(process.env.TEMP_DIR!).filter((d) => !before.has(d));
-    expect(created).toEqual([]); // cleaned up after the error
+    const pkg = (name: string, data: string) =>
+      `--${boundary}\r\nContent-Disposition: form-data; name="images"; filename="${name}"\r\nContent-Type: image/jpeg\r\n\r\n${data}\r\n`;
+    const upload = (token: string, body: string) =>
+      a.inject({
+        method: 'POST',
+        url: `/export-uploads/${id}/images`,
+        payload: body + `--${boundary}--\r\n`,
+        headers: { ...bearer(token), 'content-type': `multipart/form-data; boundary=${boundary}` },
+      });
+
+    // Bob neither sees nor fills Alice's upload
+    expect((await upload(bob.token, pkg('img-1__a.jpg', 'x'))).statusCode).toBe(404);
+    const start = (token: string, payload: Record<string, unknown>) =>
+      a.inject({ method: 'POST', url: `/export-uploads/${id}/export-jobs`, payload, headers: bearer(token) });
+    expect((await start(bob.token, {})).statusCode).toBe(404);
+    expect((await a.inject({ method: 'DELETE', url: `/export-uploads/${id}`, headers: bearer(bob.token) })).statusCode).toBe(404);
+
+    // packages add up; a repeated image replaces the earlier file; bad ids are skipped
+    const first = await upload(alice.token, pkg('img-1__a.jpg', 'eins') + pkg('b@d id__x.jpg', 'x'));
+    expect(first.json()).toEqual({ received: 1, total: 1 });
+    const second = await upload(alice.token, pkg('img-2__b.png', 'zwei') + pkg('img-1__a.jpeg', 'neu'));
+    expect(second.json()).toEqual({ received: 2, total: 2 });
+    expect(fs.readdirSync(path.join(process.env.TEMP_DIR!, id, 'images')).sort()).toEqual(['img-1.jpeg', 'img-2.png']);
+
+    expect((await start(alice.token, { project: {} })).statusCode).toBe(400); // invalid project — but authenticated
+
+    // cancelled before the start: the directory is gone
+    expect((await a.inject({ method: 'DELETE', url: `/export-uploads/${id}`, headers: bearer(alice.token) })).statusCode).toBe(204);
+    expect(fs.existsSync(path.join(process.env.TEMP_DIR!, id))).toBe(false);
+    expect((await upload(alice.token, pkg('img-3__c.jpg', 'x'))).statusCode).toBe(404);
   });
+
+  it('starts an uploaded export as a job that only its owner can see and cancel', async () => {
+    const { id } = (await a.inject({ method: 'POST', url: '/export-uploads', headers: bearer(alice.token) })).json() as { id: string };
+    const project = {
+      id: 'p-job',
+      name: 'Job',
+      size: { width: 210, height: 297, unit: 'mm' },
+      bleed: 3,
+      cover: { id: 'c', templateId: 'full-bleed', content: [] },
+      pages: [],
+      images: [],
+      fonts: [],
+    };
+    const started = await a.inject({
+      method: 'POST',
+      url: `/export-uploads/${id}/export-jobs`,
+      payload: { project, settings: { format: 'pdf', target: 'cover' } },
+      headers: bearer(alice.token),
+    });
+    expect(started.statusCode).toBe(202);
+    const job = started.json() as { id: string; status: string };
+    expect(job.id).toMatch(/^job-[0-9a-f]{24}$/);
+    expect(['queued', 'running']).toContain(job.status);
+
+    // a started upload takes no more packages and cannot be started twice
+    expect((await a.inject({ method: 'POST', url: `/export-uploads/${id}/export-jobs`, payload: { project }, headers: bearer(alice.token) })).statusCode).toBe(409);
+
+    expect((await a.inject({ method: 'GET', url: `/export-jobs/${job.id}`, headers: bearer(bob.token) })).statusCode).toBe(404);
+    expect((await a.inject({ method: 'DELETE', url: `/export-jobs/${job.id}`, headers: bearer(bob.token) })).statusCode).toBe(404);
+    const state = await a.inject({ method: 'GET', url: `/export-jobs/${job.id}`, headers: bearer(alice.token) });
+    expect(state.statusCode).toBe(200);
+    expect(state.headers['cache-control']).toBe('no-store');
+    const cancelled = await a.inject({ method: 'DELETE', url: `/export-jobs/${job.id}`, headers: bearer(alice.token) });
+    expect(cancelled.statusCode).toBe(200);
+    // ends as cancelled (or done/failed if it was faster than the cancel)
+    let status = '';
+    for (let i = 0; i < 200; i++) {
+      status = (await a.inject({ method: 'GET', url: `/export-jobs/${job.id}`, headers: bearer(alice.token) })).json().status;
+      if (status !== 'queued' && status !== 'running') break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(['cancelled', 'done', 'failed']).toContain(status);
+  }, 30_000);
 
   it('rate-limits POST /session', async () => {
     const limited = await app({ MEMORYINK_AUTH: 'token', LOGIN_RATE_LIMIT: '3' });

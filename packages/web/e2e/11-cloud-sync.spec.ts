@@ -305,7 +305,7 @@ test.describe('Cloud-Sync zwischen zwei Geräten (MEMORYINK_AUTH=token)', () => 
     const result = b.getByTestId('export-result');
     await expect(result).toBeVisible({ timeout: 150_000 });
     const href = await result.getByRole('link', { name: /Innenteil/ }).getAttribute('href');
-    expect(href).toMatch(/\/exports\/[^/]+\//); // POST /projects/:id/export, not /tmp-exports
+    expect(href).toMatch(/\/exports\/[^/]+\//); // POST /projects/:id/export-jobs, not /tmp-exports
     const reportHref = await result.getByRole('link', { name: /Prüfbericht|Bericht|report/i }).getAttribute('href');
     const report = await (await b.request.get(reportHref!, { headers: { authorization: `Bearer ${TOKEN}` } })).json();
     expect(JSON.stringify(report.issues ?? [])).not.toContain('IMAGE_MISSING');

@@ -92,17 +92,22 @@ const SEVERITY_COLOR: Record<PreflightIssue['severity'], string> = {
   info: 'var(--color-text-muted)',
 };
 
+const PART_LABEL = { cover: 'Umschlag', content: 'Innenteil', proof: 'Korrekturabzug' } as const;
+
 function progressLabel(p: ExportProgress | null): string {
   if (!p) return 'Exportiere…';
   switch (p.phase) {
     case 'sync':
       return 'Mit der Cloud abgleichen…';
-    case 'collect':
-      return `Bilder sammeln (${p.done}/${p.total})…`;
     case 'upload':
-      return 'Hochladen…';
+      return p.total > 0 ? `Bilder hochladen (${p.done}/${p.total})…` : 'Hochladen…';
+    case 'queued':
+      return p.position > 1 ? `In der Warteschlange (Platz ${p.position})…` : 'In der Warteschlange…';
     case 'render':
-      return 'PDF wird erzeugt…';
+      if (!p.step) return 'PDF wird erzeugt…';
+      if (p.step.step === 'layout') return 'Seiten werden gesetzt…';
+      if (p.step.step === 'render') return `${PART_LABEL[p.step.part]} wird gerendert…`;
+      return `${PART_LABEL[p.step.part]} wird für den Druck umgewandelt…`;
   }
 }
 

@@ -103,7 +103,18 @@ export interface ExportOptions {
   failOnErrors?: boolean;
   /** Cancels the export (client went away / pressed „Abbrechen“); throws ExportAbortedError */
   signal?: AbortSignal;
+  /** Called when the export enters the next step (for progress displays) */
+  onProgress?: (progress: ExportStepProgress) => void;
 }
+
+/**
+ * Steps of an export: layout of all pages (incl. preflight), then per part rendering in
+ * Chromium and — for CMYK/PDF/X — the conversion with Ghostscript (the slow part).
+ */
+export type ExportStepProgress =
+  | { step: 'layout' }
+  | { step: 'render'; part: 'cover' | 'content' | 'proof' }
+  | { step: 'convert'; part: 'cover' | 'content' };
 
 export class ExportAbortedError extends Error {
   constructor() {
@@ -241,12 +252,13 @@ interface WriteOptions {
   outputPath: string;
   title: string;
   workDir: string;
-  name: string;
+  name: 'cover' | 'content';
   cmyk: { profile: CmykProfile; pdfx: string | null } | null;
   quality: number;
 }
 
-async function writePdf(opts: WriteOptions): Promise<TextOverflow[]> {
+async function writePdf(opts: WriteOptions, onProgress?: ExportOptions['onProgress']): Promise<TextOverflow[]> {
+  onProgress?.({ step: 'render', part: opts.name });
   const { pdf: rgb, overflow } = await renderPdf(opts.pages, opts.title, opts.workDir, opts.name);
   const geometries: PageGeometry[] = opts.pages.map((p) => p.geometry);
   const boxed = await applyPageBoxes(rgb, geometries, {
@@ -263,6 +275,7 @@ async function writePdf(opts: WriteOptions): Promise<TextOverflow[]> {
   const { pdf: neutral } = await grayNeutralColors(boxed);
   const rgbPath = path.join(opts.workDir, `${opts.name}-rgb.pdf`);
   await fs.writeFile(rgbPath, neutral);
+  onProgress?.({ step: 'convert', part: opts.name });
   await convertToCmyk({
     inputPath: rgbPath,
     outputPath: opts.outputPath,
@@ -381,6 +394,7 @@ export async function exportToPdf(
     const wantContent = (opts.target === 'content' || opts.target === 'all') && project.pages.length > 0;
 
     // ---- Layout (collects all preflight issues before writing) -----------
+    options.onProgress?.({ step: 'layout' });
     let coverLayout: Awaited<ReturnType<typeof layoutCover>> | null = null;
     if (wantCover) {
       throwIfAborted(options.signal);
@@ -469,6 +483,7 @@ export async function exportToPdf(
         groups.push(contentPages);
       }
       // cover and spreads differ in size: render separately, then join
+      options.onProgress?.({ step: 'render', part: 'proof' });
       const merged = await PDFDocument.create();
       merged.setTitle(`${title} – Korrekturabzug`);
       for (const [i, pages] of groups.entries()) {
@@ -495,7 +510,7 @@ export async function exportToPdf(
         name: 'cover',
         cmyk,
         quality: opts.quality,
-      }));
+      }, options.onProgress));
       result.coverPath = coverPath;
       result.pageCount += 1;
     }
@@ -511,7 +526,7 @@ export async function exportToPdf(
         name: 'content',
         cmyk,
         quality: opts.quality,
-      }));
+      }, options.onProgress));
       result.contentPath = contentPath;
       result.pageCount += contentPages.length;
     }

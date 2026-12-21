@@ -9,8 +9,8 @@ process.env.DATA_DIR = dataDir;
 process.env.EXPORT_DIR = path.join(dataDir, 'exports');
 process.env.TEMP_DIR = path.join(dataDir, 'tmp');
 
-const { sanitizeSettings, exportRoutes, clientGone } = await import('./export.js');
-const { EventEmitter } = await import('node:events');
+const { sanitizeSettings, exportRoutes, describeExportError } = await import('./export.js');
+const { ExportAbortedError, PreflightError } = await import('@memoryink/pdf-exporter');
 const { default: Fastify } = await import('fastify');
 const { closeDb } = await import('../db/schema.js');
 
@@ -69,24 +69,18 @@ describe('GET /export/presets', () => {
   });
 });
 
-describe('clientGone (Export abbrechen)', () => {
-  const fakeReply = (writableFinished: boolean) => {
-    const raw = Object.assign(new EventEmitter(), { writableFinished });
-    return { raw } as unknown as Parameters<typeof clientGone>[0] & { raw: InstanceType<typeof EventEmitter> };
-  };
-
-  it('bricht ab, wenn der Client die Verbindung vor der Antwort schließt', () => {
-    const reply = fakeReply(false);
-    const signal = clientGone(reply);
-    expect(signal.aborted).toBe(false);
-    reply.raw.emit('close');
-    expect(signal.aborted).toBe(true);
+describe('describeExportError (Job-Fehler)', () => {
+  it('reports preflight errors with the report (422)', () => {
+    const report = { ok: false, issues: [] } as unknown as ConstructorParameters<typeof PreflightError>[0];
+    expect(describeExportError(new PreflightError(report))).toMatchObject({ status: 422, error: 'Preflight failed', report });
   });
 
-  it('bricht nicht ab, wenn die Antwort schon gesendet ist', () => {
-    const reply = fakeReply(true);
-    const signal = clientGone(reply);
-    reply.raw.emit('close');
-    expect(signal.aborted).toBe(false);
+  it('treats an aborted export as cancelled, not as failure', () => {
+    expect(describeExportError(new ExportAbortedError())).toBeNull();
+  });
+
+  it('passes other errors on as 500 with their message', () => {
+    expect(describeExportError(new Error('Ghostscript fehlt'))).toEqual({ status: 500, error: 'Export failed', message: 'Ghostscript fehlt' });
+    expect(describeExportError('kaputt')).toMatchObject({ status: 500, message: 'Unknown error' });
   });
 });

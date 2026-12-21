@@ -101,23 +101,32 @@ test.describe('Projekt wechseln, Bilder entfernen, Export-Komfort, Umschlag als 
 
   test('Export zeigt Laufzeit und lässt sich abbrechen', async ({ page }) => {
     await goToExportStep(page, tmpDir, 1);
-    // the export server takes its time
-    let requests = 0;
-    await page.route(/\/export$/, async (route) => {
-      requests++;
-      await new Promise((r) => setTimeout(r, 15_000));
-      await route.abort().catch(() => {});
+    // the export runs as a job on the server: upload in packages, then poll the job
+    const calls: string[] = [];
+    await page.route(/\/export-(uploads|jobs)(\/|$)/, async (route) => {
+      const req = route.request();
+      const url = new URL(req.url()).pathname;
+      calls.push(`${req.method()} ${url.slice(url.indexOf('/export-'))}`);
+      const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+      if (req.method() === 'POST' && url.endsWith('/export-uploads')) return json({ id: 'tmp-1-aaaaaaaaaaaa' }, 201);
+      if (url.endsWith('/images')) return json({ received: 1, total: 1 });
+      if (req.method() === 'POST' && url.endsWith('/export-jobs')) return json({ id: 'job-e2e', status: 'queued', queuePosition: 2 }, 202);
+      if (req.method() === 'DELETE') return json({ id: 'job-e2e', status: 'cancelled' });
+      return json({ id: 'job-e2e', status: 'running', progress: { step: 'convert', part: 'content' } });
     });
     await page.getByRole('button', { name: 'PDF exportieren' }).click();
     const progress = page.getByTestId('export-progress');
     await expect(progress).toBeVisible();
+    await expect(progress).toContainText('Innenteil wird für den Druck umgewandelt', { timeout: 10_000 });
     await expect(page.getByTestId('export-elapsed')).toHaveText(/^0:0[1-9]/, { timeout: 5000 });
-    expect(requests).toBe(1);
+    expect(calls.filter((c) => c.startsWith('POST /export-uploads/tmp-1-aaaaaaaaaaaa/export-jobs'))).toHaveLength(1);
 
     await page.getByTestId('export-cancel').click();
     await expect(progress).toHaveCount(0);
     await expect(page.getByTestId('export-cancelled')).toBeVisible();
     await expect(page.getByRole('button', { name: 'PDF exportieren' })).toBeEnabled();
+    // „Abbrechen“ also stops the job on the server
+    await expect.poll(() => calls.includes('DELETE /export-jobs/job-e2e')).toBe(true);
   });
 
   test('Beschnitt: PDF-Seite ist Endformat plus Beschnitt, Schnittmarken nur auf Wunsch', async ({ page }) => {

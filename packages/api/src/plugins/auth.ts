@@ -115,7 +115,7 @@ function localUser(): users.User {
 /** Route patterns whose `:id` parameter is a project id that must belong to the user */
 function projectIdParam(url: string | undefined, params: unknown): string | null {
   if (!url) return null;
-  if (url === '/projects/:id/export' || url === '/exports/:id/:filename') {
+  if (url === '/projects/:id/export-jobs' || url === '/exports/:id/:filename') {
     const id = (params as { id?: unknown })?.id;
     return typeof id === 'string' ? id : '';
   }

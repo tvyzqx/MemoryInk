@@ -133,7 +133,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
           logout: 'DELETE /session',
         },
         projects: {
-          export: 'POST /projects/:id/export (synced project, from its originals)',
+          export: 'POST /projects/:id/export-jobs (synced project, from its originals) → 202 job',
         },
         sync: {
           missingBlobs: 'POST /sync/blobs/missing { sha256: string[] }',
@@ -147,8 +147,13 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
         },
         export: {
           presets: 'GET /export/presets',
-          temporary: 'POST /export (multipart: project, settings, templates, images)',
-          download: 'GET /tmp-exports/:sessionId/:filename',
+          createUpload: 'POST /export-uploads → { id }',
+          uploadImages: 'POST /export-uploads/:id/images (multipart images, packages below the proxy limit)',
+          startUpload: 'POST /export-uploads/:id/export-jobs { project, settings, templates } → 202 job',
+          cancelUpload: 'DELETE /export-uploads/:id',
+          job: 'GET /export-jobs/:jobId (state, result with downloadUrls)',
+          cancelJob: 'DELETE /export-jobs/:jobId',
+          download: 'GET /exports/:id/:filename, GET /tmp-exports/:sessionId/:filename',
         },
       },
     };

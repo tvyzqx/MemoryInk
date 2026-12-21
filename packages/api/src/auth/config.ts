@@ -22,7 +22,7 @@ export interface AuthConfig {
   cookieSecure: boolean | 'auto';
   /** Max. login attempts per IP and minute */
   loginRateLimit: number;
-  /** Max. uploads (images, temporary exports) per user and minute */
+  /** Max. uploads (images, export upload packages) per user and minute */
   uploadRateLimit: number;
   /** Login lifetime in days, extended on every use (SESSION_MAX_AGE_DAYS, default 365) */
   sessionMaxAgeDays: number;

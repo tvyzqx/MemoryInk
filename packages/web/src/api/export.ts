@@ -3,6 +3,10 @@
  * Sends project + images to the server for PDF generation.
  * Images only leave the browser when the user explicitly exports, and only
  * the images that are actually placed in the book are uploaded.
+ *
+ * The API sits behind a proxy (Cloudflare) that cuts requests after 100 s and refuses
+ * bodies over 100 MB. So the images go up in packages, and the export runs as a job on
+ * the server that is polled until it is done.
  */
 
 import { allPages, type BookProject, type ExportReport, type ExportSettings, type Page, type PageTemplate } from '@memoryink/core';
@@ -22,11 +26,18 @@ export interface ExportResult {
   };
 }
 
+/** Step of a running export on the server (mirrors ExportStepProgress in pdf-exporter) */
+export type ServerExportStep =
+  | { step: 'layout' }
+  | { step: 'render'; part: 'cover' | 'content' | 'proof' }
+  | { step: 'convert'; part: 'cover' | 'content' };
+
 export type ExportProgress =
   | { phase: 'sync' }
-  | { phase: 'collect'; done: number; total: number }
-  | { phase: 'upload' }
-  | { phase: 'render' };
+  /** Images collected and uploaded (local export) */
+  | { phase: 'upload'; done: number; total: number }
+  | { phase: 'queued'; position: number }
+  | { phase: 'render'; step?: ServerExportStep };
 
 /** The user cancelled the export („Abbrechen“) */
 export class ExportCancelledError extends Error {
@@ -72,11 +83,137 @@ function safeName(name: string): string {
   return name.replace(/[^\w.\-]/g, '_').slice(0, 80) || 'image.jpg';
 }
 
+/** Max. bytes of images per upload request (Cloudflare refuses bodies over 100 MB) */
+export const UPLOAD_PACKAGE_BYTES = 80 * 1000 * 1000;
+/** How often a running job is polled */
+export const JOB_POLL_MS = 2000;
+/** Failed polls in a row before the export counts as unreachable */
+const MAX_POLL_FAILURES = 5;
+
+function unreachable(): ExportError {
+  return new ExportError(`Der Export-Server (${API_BASE}) ist nicht erreichbar. Läuft die MemoryInk-API?`);
+}
+
+/** fetch against the API; network errors become ExportError (or ExportCancelledError) */
+async function request(path: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
+  try {
+    return await apiFetch(path, { ...init, signal });
+  } catch {
+    checkCancelled(signal);
+    throw unreachable();
+  }
+}
+
+/** JSON body of an API answer; errors become AuthRequiredError / ExportError */
+async function readBody<T>(response: Response, signal?: AbortSignal): Promise<T> {
+  const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  checkCancelled(signal);
+  if (response.status === 401) {
+    throw new AuthRequiredError((body.authMode as AuthMode | undefined) ?? 'token');
+  }
+  if (!response.ok) {
+    const message = typeof body.message === 'string' && body.message ? body.message : null;
+    throw new ExportError(
+      message ??
+        (response.status === 413
+          ? 'Die Anfrage ist zu groß für den Server.'
+          : response.status === 524 || response.status === 504
+            ? 'Der Server hat zu lange nicht geantwortet.'
+            : `Export fehlgeschlagen (HTTP ${response.status})`),
+      body.report as ExportReport | undefined,
+    );
+  }
+  return body as T;
+}
+
+/** State of an export job (GET /export-jobs/:id) */
+interface ExportJob {
+  id: string;
+  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+  queuePosition?: number;
+  progress?: ServerExportStep;
+  result?: ExportResult;
+  error?: { status: number; error: string; message: string; report?: ExportReport };
+}
+
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    }
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
+
+function reportJob(job: ExportJob, onProgress?: (p: ExportProgress) => void): void {
+  if (job.status === 'queued') onProgress?.({ phase: 'queued', position: job.queuePosition ?? 1 });
+  else if (job.status === 'running') onProgress?.({ phase: 'render', ...(job.progress ? { step: job.progress } : {}) });
+}
+
 /**
- * Export a project to print-ready PDFs.
- * Uploads project JSON, settings, used templates and the used image blobs in one
- * multipart request. Images imported from cloud services (stored as URLs) are
- * downloaded in the browser first.
+ * Poll an export job until it ends. „Abbrechen“ (signal) cancels the job on the server.
+ * Short network failures are tolerated; a job the server no longer knows (API restarted)
+ * ends the export with a hint to start it again.
+ */
+export async function waitForExportJob(
+  started: ExportJob,
+  onProgress?: (p: ExportProgress) => void,
+  signal?: AbortSignal,
+  pollMs = JOB_POLL_MS,
+): Promise<ExportResult> {
+  let job = started;
+  let failures = 0;
+  const url = `/export-jobs/${encodeURIComponent(started.id)}`;
+  try {
+    for (;;) {
+      checkCancelled(signal);
+      if (job.status === 'done') return job.result!;
+      if (job.status === 'cancelled') throw new ExportCancelledError();
+      if (job.status === 'failed') {
+        throw new ExportError(job.error?.message || 'Export fehlgeschlagen', job.error?.report);
+      }
+      reportJob(job, onProgress);
+      await wait(pollMs, signal);
+      checkCancelled(signal);
+
+      let response: Response;
+      try {
+        response = await apiFetch(url, { signal });
+      } catch {
+        checkCancelled(signal);
+        if (++failures >= MAX_POLL_FAILURES) throw unreachable();
+        continue;
+      }
+      if (response.status === 404) {
+        throw new ExportError('Der Export wurde auf dem Server unterbrochen (z. B. durch einen Neustart). Bitte erneut starten.');
+      }
+      if (response.status >= 500) {
+        // proxy hiccup (502/503/524 …) — try again, the job keeps running
+        // (readBody throws the server's error after too many failures in a row)
+        if (++failures >= MAX_POLL_FAILURES) await readBody(response, signal);
+        continue;
+      }
+      job = await readBody<ExportJob>(response, signal);
+      failures = 0;
+    }
+  } catch (error) {
+    if (signal?.aborted) {
+      // best effort: stop the work on the server too
+      void apiFetch(url, { method: 'DELETE' }).catch(() => {});
+      throw new ExportCancelledError();
+    }
+    throw error;
+  }
+}
+
+/**
+ * Export a project to print-ready PDFs (local-first flow).
+ * Creates an upload on the server, sends the used image blobs in packages below the proxy
+ * limit, then starts the export job with project JSON, settings and the used templates.
+ * Images imported from cloud services (stored as URLs) are downloaded in the browser first.
  */
 export async function exportProject(
   project: BookProject,
@@ -84,58 +221,90 @@ export async function exportProject(
   templates: PageTemplate[],
   onProgress?: (p: ExportProgress) => void,
   signal?: AbortSignal,
+  packageBytes = UPLOAD_PACKAGE_BYTES,
 ): Promise<ExportResult> {
-  const formData = new FormData();
-  const used = usedImageIds(project);
-
-  formData.append('project', new Blob([JSON.stringify(project)], { type: 'application/json' }), 'project.json');
-  formData.append('settings', new Blob([JSON.stringify(settings)], { type: 'application/json' }), 'settings.json');
-  formData.append(
-    'templates',
-    new Blob([JSON.stringify(usedTemplates(project, templates))], { type: 'application/json' }),
-    'templates.json',
-  );
-
-  // 1. Local originals from IndexedDB (previews of synced projects are never exported)
-  const stored = await getProjectImageBlobs(project.id);
-  const attached = new Set<string>();
-  const previews = new Set(stored.filter((img) => img.preview).map((img) => img.id));
-  let done = 0;
-  onProgress?.({ phase: 'collect', done, total: used.size });
-
-  for (const img of stored) {
-    checkCancelled(signal);
-    if (!used.has(img.id) || img.preview) continue;
-    formData.append('images', img.blob, `${img.id}__${safeName(img.filename)}`);
-    attached.add(img.id);
-    onProgress?.({ phase: 'collect', done: ++done, total: used.size });
-  }
-
-  // 2. Remote images (immich, Google Photos, Dropbox, WebDAV …)
-  for (const image of project.images) {
-    // An image with a preview only shows the preview's object URL — reported as missing instead
-    if (!used.has(image.id) || attached.has(image.id) || previews.has(image.id)) continue;
-    checkCancelled(signal);
-    const url = image.metadata.path;
-    if (!url || !/^(https?:|blob:|data:)/.test(url)) continue;
-    try {
-      const res = isApiUrl(url) ? await apiFetch(url, { signal }) : await fetch(url, { credentials: 'include', signal });
-      if (res.ok) {
-        formData.append('images', await res.blob(), `${image.id}__${safeName(image.metadata.filename)}`);
-        attached.add(image.id);
-      }
-    } catch {
-      checkCancelled(signal);
-      // Reported by the server preflight as IMAGE_MISSING
-    }
-    onProgress?.({ phase: 'collect', done: ++done, total: used.size });
-  }
-
   checkCancelled(signal);
-  onProgress?.({ phase: 'upload' });
-  const request = apiFetch('/export', { method: 'POST', body: formData, signal });
-  onProgress?.({ phase: 'render' });
-  return readExportResponse(request, signal);
+  const used = usedImageIds(project);
+  const total = used.size;
+  let done = 0;
+  onProgress?.({ phase: 'upload', done, total });
+
+  const upload = await readBody<{ id: string }>(await request('/export-uploads', { method: 'POST' }, signal), signal);
+  const base = `/export-uploads/${encodeURIComponent(upload.id)}`;
+  let started = false;
+
+  try {
+    let batch = new FormData();
+    let batchBytes = 0;
+    let batchCount = 0;
+    const flush = async () => {
+      if (batchCount === 0) return;
+      await readBody(await request(`${base}/images`, { method: 'POST', body: batch }, signal), signal);
+      done += batchCount;
+      onProgress?.({ phase: 'upload', done, total });
+      batch = new FormData();
+      batchBytes = 0;
+      batchCount = 0;
+    };
+    const add = async (id: string, blob: Blob, filename: string) => {
+      if (batchCount > 0 && batchBytes + blob.size > packageBytes) await flush();
+      batch.append('images', blob, `${id}__${safeName(filename)}`);
+      batchBytes += blob.size;
+      batchCount++;
+    };
+
+    // 1. Local originals from IndexedDB (previews of synced projects are never exported)
+    const stored = await getProjectImageBlobs(project.id);
+    const attached = new Set<string>();
+    const previews = new Set(stored.filter((img) => img.preview).map((img) => img.id));
+    for (const img of stored) {
+      checkCancelled(signal);
+      if (!used.has(img.id) || img.preview) continue;
+      await add(img.id, img.blob, img.filename);
+      attached.add(img.id);
+    }
+
+    // 2. Remote images (immich, Google Photos, Dropbox, WebDAV …)
+    for (const image of project.images) {
+      // An image with a preview only shows the preview's object URL — reported as missing instead
+      if (!used.has(image.id) || attached.has(image.id) || previews.has(image.id)) continue;
+      checkCancelled(signal);
+      const url = image.metadata.path;
+      if (!url || !/^(https?:|blob:|data:)/.test(url)) continue;
+      try {
+        const res = isApiUrl(url) ? await apiFetch(url, { signal }) : await fetch(url, { credentials: 'include', signal });
+        if (res.ok) {
+          await add(image.id, await res.blob(), image.metadata.filename);
+          attached.add(image.id);
+        }
+      } catch {
+        checkCancelled(signal);
+        // Reported by the server preflight as IMAGE_MISSING
+      }
+    }
+    await flush();
+    // images that could not be read count as handled (the preflight reports them)
+    onProgress?.({ phase: 'upload', done: total, total });
+
+    checkCancelled(signal);
+    const job = await readBody<ExportJob>(
+      await request(
+        `${base}/export-jobs`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ project, settings, templates: usedTemplates(project, templates) }),
+        },
+        signal,
+      ),
+      signal,
+    );
+    started = true;
+    return await waitForExportJob(job, onProgress, signal);
+  } finally {
+    // an upload that never became a job is removed right away
+    if (!started) void apiFetch(base, { method: 'DELETE' }).catch(() => {});
+  }
 }
 
 /**
@@ -151,36 +320,19 @@ export async function exportProjectOnServer(
 ): Promise<ExportResult> {
   checkCancelled(signal);
   onProgress?.({ phase: 'render' });
-  const request = apiFetch(`/projects/${encodeURIComponent(project.id)}/export`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...settings, templates: usedTemplates(project, templates) }),
+  const job = await readBody<ExportJob>(
+    await request(
+      `/projects/${encodeURIComponent(project.id)}/export-jobs`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...settings, templates: usedTemplates(project, templates) }),
+      },
+      signal,
+    ),
     signal,
-  });
-  return readExportResponse(request, signal);
-}
-
-async function readExportResponse(request: Promise<Response>, signal?: AbortSignal): Promise<ExportResult> {
-  let response: Response;
-  try {
-    response = await request;
-  } catch {
-    // closing the connection also stops the export on the server
-    checkCancelled(signal);
-    throw new ExportError(
-      `Der Export-Server (${API_BASE}) ist nicht erreichbar. Läuft die MemoryInk-API?`,
-    );
-  }
-
-  const body = await response.json().catch(() => ({}));
-  checkCancelled(signal);
-  if (response.status === 401) {
-    throw new AuthRequiredError((body.authMode as AuthMode | undefined) ?? 'token');
-  }
-  if (!response.ok) {
-    throw new ExportError(body.message || `Export fehlgeschlagen (HTTP ${response.status})`, body.report);
-  }
-  return body as ExportResult;
+  );
+  return waitForExportJob(job, onProgress, signal);
 }
 
 /** Absolute download URL for a path returned by the API */
