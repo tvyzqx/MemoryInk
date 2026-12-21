@@ -82,6 +82,18 @@ test.describe('Seitenleiste und Seitenübersicht', () => {
     await expect(colored).toHaveClass(/selected/);
     await expect(sidebar.locator('.page-item.drop-before')).toHaveCount(0);
 
+    // released over the fixed buttons above the list: the uppermost visible page counts
+    await colored.evaluate((el) => el.closest('.sidebar')!.scrollBy(0, el.getBoundingClientRect().top - 300));
+    await dragPage(page, colored, page.getByTestId('open-page-overview'), { x: 0.5, y: 0.5 }, false);
+    // a resting pointer keeps sending dragover in a real browser, here a small move does
+    const button = (await page.getByTestId('open-page-overview').boundingBox())!;
+    await page.mouse.move(button.x + button.width / 2 + 4, button.y + button.height / 2, { steps: 3 });
+    // scrolls up to the cover meanwhile
+    await expect.poll(() => sidebar.evaluate((el) => el.scrollTop)).toBe(0);
+    await page.mouse.move(button.x + button.width / 2, button.y + button.height / 2, { steps: 3 });
+    await page.mouse.up();
+    await expect(colored).toHaveAttribute('data-page', '1');
+
     // to the end of the book: hold at the lower edge, the list scrolls along
     const last = await pages(sidebar).count();
     const from = (await colored.boundingBox())!;

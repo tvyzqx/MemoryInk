@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../store';
 import { PageMiniature } from './PageMiniature';
 import { PageOverview } from './PageOverview';
@@ -52,9 +52,7 @@ function useEdgeScroll() {
   }, []);
   useEffect(() => stop, [stop]);
 
-  const update = useCallback((target: HTMLElement, clientY: number) => {
-    const el = target.closest<HTMLElement>('[data-page-scroll]');
-    if (!el) return;
+  const update = useCallback((el: HTMLElement, clientY: number) => {
     container.current = el;
     const box = el.getBoundingClientRect();
     // the sticky header covers the upper part of the list
@@ -72,7 +70,7 @@ function useEdgeScroll() {
     frame.current = requestAnimationFrame(step);
   }, []);
 
-  return { update, stop };
+  return useMemo(() => ({ update, stop }), [update, stop]);
 }
 
 /**
@@ -112,6 +110,63 @@ export function PageList({ layout = 'column' }: { layout?: 'column' | 'strip' | 
     else if (item.bottom > box.bottom) scroller.scrollBy(0, item.bottom - box.bottom + 12);
   }, [strip, selectedPageIndex, project?.pages.length]);
 
+  // The whole scroll container takes the dragged page, not only the list: its sticky header covers
+  // the upper pages, and pulling a page up there must scroll on and must not lose the drop.
+  useEffect(() => {
+    const list = listRef.current;
+    const scroller = list?.closest<HTMLElement>('[data-page-scroll]') ?? list;
+    if (dragIndex === null || !list || !scroller) return;
+    let at: number | null = null;
+
+    const onDragOver = (e: DragEvent) => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      edgeScroll.update(scroller, e.clientY);
+      const box = scroller.getBoundingClientRect();
+      const header = scroller.querySelector('[data-page-scroll-header]')?.getBoundingClientRect().height ?? 0;
+      // over the header: the uppermost visible page counts
+      const y = Math.min(box.bottom - 2, Math.max(box.top + header + 2, e.clientY));
+      const itemAt = (py: number) => document.elementFromPoint(e.clientX, py)?.closest<HTMLElement>('[data-item]');
+      // (just below the header there can be the gap above a miniature)
+      const item = itemAt(y) ?? (y > e.clientY ? itemAt(y + 16) : null);
+      if (!item || !list.contains(item)) return; // between two miniatures: the last position stays
+      const selection = Number(item.dataset.item);
+      const r = item.getBoundingClientRect();
+      const second = layout === 'column' ? y > r.top + r.height / 2 : e.clientX > r.left + r.width / 2;
+      at = selection <= 0 ? 0 : second ? selection : selection - 1;
+      setDropAt(at);
+    };
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault();
+      if (at !== null) {
+        // the page itself leaves a gap in front of later positions
+        const to = at > dragIndex ? at - 1 : at;
+        if (to !== dragIndex) movePage(dragIndex, to);
+      }
+      edgeScroll.stop();
+      setDragIndex(null);
+      setDropAt(null);
+    };
+    const onDragLeave = (e: DragEvent) => {
+      // by position: not every browser names the element the pointer moves to
+      const box = scroller.getBoundingClientRect();
+      if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) edgeScroll.stop();
+    };
+    // the list scrolls below the resting pointer: without accepting each new element the browser
+    // cancels a drop that comes before the next dragover
+    const onDragEnter = (e: DragEvent) => e.preventDefault();
+    scroller.addEventListener('dragenter', onDragEnter);
+    scroller.addEventListener('dragover', onDragOver);
+    scroller.addEventListener('drop', onDrop);
+    scroller.addEventListener('dragleave', onDragLeave);
+    return () => {
+      scroller.removeEventListener('dragenter', onDragEnter);
+      scroller.removeEventListener('dragover', onDragOver);
+      scroller.removeEventListener('drop', onDrop);
+      scroller.removeEventListener('dragleave', onDragLeave);
+    };
+  }, [dragIndex, layout, movePage, edgeScroll]);
+
   if (!project) return null;
 
   // Selection values: 0 = cover, -1 = back cover, 1..n = content pages
@@ -128,35 +183,6 @@ export function PageList({ layout = 'column' }: { layout?: 'column' | 'strip' | 
     edgeScroll.stop();
     setDragIndex(null);
     setDropAt(null);
-  };
-
-  const handleDragOver = (e: React.DragEvent) => {
-    // photos are dragged onto the page itself, not onto the list
-    if (dragIndex === null) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    edgeScroll.update(e.currentTarget as HTMLElement, e.clientY);
-    const item = (e.target as HTMLElement).closest<HTMLElement>('[data-item]');
-    if (!item) return; // between two miniatures: the last position stays
-    const selection = Number(item.dataset.item);
-    if (selection <= 0) {
-      setDropAt(0);
-      return;
-    }
-    const box = item.getBoundingClientRect();
-    const second = layout === 'column' ? e.clientY > box.top + box.height / 2 : e.clientX > box.left + box.width / 2;
-    setDropAt(second ? selection : selection - 1);
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    if (dragIndex === null) return;
-    e.preventDefault();
-    if (dropAt !== null) {
-      // the page itself leaves a gap in front of later positions
-      const to = dropAt > dragIndex ? dropAt - 1 : dropAt;
-      if (to !== dragIndex) movePage(dragIndex, to);
-    }
-    endDrag();
   };
 
   const insertButton = (position: number, where: 'before' | 'after') => (
@@ -178,11 +204,6 @@ export function PageList({ layout = 'column' }: { layout?: 'column' | 'strip' | 
       ref={listRef}
       className={`page-list${strip ? ' page-list-strip' : ''}${layout === 'grid' ? ' page-list-grid' : ''}${dragIndex !== null ? ' page-list-dragging' : ''}`}
       data-testid={strip ? 'page-strip' : undefined}
-      onDragOver={handleDragOver}
-      onDrop={handleDrop}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) edgeScroll.stop();
-      }}
     >
       {entries.map(({ selection: index, page }) => {
         const isCoverPart = index <= 0;
