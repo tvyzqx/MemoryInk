@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { coverGeometryFor, getPageAt, selectionLabel, selectionToPageIndex, spreadFor, type ImageSlotContent } from '@memoryink/core';
+import { coverGeometryFor, firstPageSide, getPageAt, selectionLabel, selectionToPageIndex, spreadFor, type ImageSlotContent } from '@memoryink/core';
 import { useAppStore } from '../store';
 import { useElementSize } from '../hooks/useElementSize';
 import { fitSize, swipeDirection } from '../utils/gestures';
@@ -62,7 +62,7 @@ export function MobileEditor() {
   if (!project || !page || !template) return null;
 
   // proportions as drawn by the editor: cover panels in board size, spine true to scale
-  const spread = showSpreads ? spreadFor(selectedPageIndex, project.pages.length) : null;
+  const spread = showSpreads ? spreadFor(selectedPageIndex, project.pages.length, firstPageSide(project)) : null;
   const coverGeo = selectedPageIndex <= 0 ? coverGeometryFor(project, exportSettings) : null;
   const pageAspect = coverGeo ? coverGeo.frontPanel.width / coverGeo.frontPanel.height : project.size.width / project.size.height;
   // cover as one surface: the whole cover on one canvas

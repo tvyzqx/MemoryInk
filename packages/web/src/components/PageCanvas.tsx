@@ -13,6 +13,7 @@ import {
   presetFor,
   COVER_PAGE_INDEX,
   BACK_COVER_PAGE_INDEX,
+  firstPageSide,
   gutterSide,
   marginViolation,
   type ImageSlotContent,
@@ -66,8 +67,8 @@ export function PageCanvas({ selection, selected, inSpread = false, side, fill =
       : sizeToMm(project.size);
   const bleedMm = coverGeo ? coverGeo.wrap : project.bleed;
   const coverGuides = coverGeo && coverSpec ? coverGuideInfo(coverGeo, coverSpec, exportSettings.coverWrapMm, margins.edge) : null;
-  // content pages: page 1 is a right-hand page, bound on the left
-  const inner = selection > 0 ? gutterSide(selection) : null;
+  // content pages: bound side
+  const inner = selection > 0 ? gutterSide(selection, firstPageSide(project)) : null;
 
   const selectThisPage = () => {
     if (!selected) {
@@ -180,7 +181,15 @@ export function PageCanvas({ selection, selected, inSpread = false, side, fill =
           widthMm={pageMm.width}
           heightMm={pageMm.height}
           bleed={bleedMm}
-          innerSide={inSpread && side ? (side === 'left' ? 'right' : 'left') : undefined}
+          innerSide={
+            inSpread && side
+              ? side === 'left'
+                ? 'right'
+                : 'left'
+              : inner && project.bindingBleed === false && exportSettings.pageLayout !== 'spreads'
+                ? inner
+                : undefined
+          }
           edgeMm={margins.edge}
           gutter={inner ? { side: inner, mm: margins.gutter } : undefined}
           outerLabel={coverGuides?.outerLabel}

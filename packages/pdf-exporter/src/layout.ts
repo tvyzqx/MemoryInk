@@ -1,6 +1,7 @@
 import {
   computeCoverGeometry,
   computePageGeometry,
+  contentBleedEdges,
   placeSlot,
   sizeToMm,
   SAFE_MARGIN_MM,
@@ -219,7 +220,8 @@ export async function layoutContentPage(
   ctx: LayoutContext,
 ): Promise<RenderPage> {
   const { width, height } = sizeToMm(ctx.project.size);
-  const geometry = computePageGeometry(width, height, ctx.project.bleed, ctx.cropMarks);
+  const edges = contentBleedEdges(ctx.project, pageNumber);
+  const geometry = computePageGeometry(width, height, ctx.project.bleed, ctx.cropMarks, edges);
   const template = ctx.templates.get(page.templateId);
 
   if (!template) {
@@ -232,7 +234,7 @@ export async function layoutContentPage(
     template,
     geometry.trimBox,
     ctx.project.bleed,
-    { left: true, top: true, right: true, bottom: true },
+    edges,
     ctx,
     pageNumber,
   );

@@ -105,6 +105,16 @@ export function validateDocument(doc: unknown, projectId: string): string[] {
   if (!Array.isArray(doc.fonts) || !doc.fonts.every((f) => typeof f === 'string')) errors.push('fonts ungültig');
 
   if (doc.coverSpread !== undefined && typeof doc.coverSpread !== 'boolean') errors.push('coverSpread ungültig');
+  if (doc.bindingBleed !== undefined && doc.bindingBleed !== false) errors.push('bindingBleed ungültig');
+  if (
+    doc.pageSides !== undefined &&
+    (!isObject(doc.pageSides) ||
+      !Number.isInteger(doc.pageSides.page) ||
+      !((doc.pageSides.page as number) >= 1) ||
+      !['left', 'right'].includes(doc.pageSides.side as string))
+  ) {
+    errors.push('pageSides ungültig');
+  }
   if (
     doc.ignoredIssues !== undefined &&
     (!Array.isArray(doc.ignoredIssues) ||

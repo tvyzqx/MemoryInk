@@ -42,6 +42,7 @@ import {
   BACK_COVER_PAGE_INDEX,
   COVER_PAGE_INDEX,
   DEFAULT_COVER_SPREAD_TEMPLATE,
+  type PageSides,
   type Position,
   isCoverSpreadTemplate,
 } from '@memoryink/core';
@@ -317,6 +318,10 @@ export interface AppState {
   duplicatePage: (index: number) => void;
   /** Bleed of the book in mm (0–10; the print service decides) */
   setProjectBleed: (bleedMm: number) => void;
+  /** Side of the pages in the bound book (`undefined`: page 1 on the right); undoable */
+  setPageSides: (sides: PageSides | undefined) => void;
+  /** Bleed at the binding of single content pages; undoable */
+  setBindingBleed: (on: boolean) => void;
   /** Page colour; `undefined` = colour of the template */
   setPageBackground: (pageIndex: number, color: string | undefined) => void;
 
@@ -1189,6 +1194,24 @@ export const useAppStore = create<AppState>()(
         if (bleed === state.project.bleed) return state;
         pushHistoryCoalesced(state.project, 'bleed');
         return { project: { ...state.project, bleed, updatedAt: new Date() } };
+      }),
+
+    setPageSides: (sides) =>
+      set((state) => {
+        if (!state.project) return state;
+        pushHistoryCoalesced(state.project, 'page-sides');
+        const { pageSides: _old, ...rest } = state.project;
+        // page 1 on the right is the default and not stored
+        const isDefault = !sides || (sides.page === 1 && sides.side === 'right');
+        return { project: { ...rest, ...(!isDefault && { pageSides: sides }), updatedAt: new Date() } };
+      }),
+
+    setBindingBleed: (on) =>
+      set((state) => {
+        if (!state.project || (state.project.bindingBleed !== false) === on) return state;
+        pushHistory(state.project);
+        const { bindingBleed: _old, ...rest } = state.project;
+        return { project: { ...rest, ...(!on && { bindingBleed: false as const }), updatedAt: new Date() } };
       }),
 
     setPageBackground: (pageIndex, color) =>

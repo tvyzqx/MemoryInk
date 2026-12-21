@@ -20,6 +20,8 @@ import {
   type PreflightIssue,
   MIN_RECOMMENDED_DPI,
   allSpreads,
+  firstPageSide,
+  type Spread,
 } from '@memoryink/core';
 import { ImagePreparer } from './images.js';
 import { layoutContentPage, layoutCover, layoutSpread, type LayoutContext, type RenderPage } from './layout.js';
@@ -405,7 +407,8 @@ export async function exportToPdf(
     if (wantContent && spreads) {
       const n = project.pages.length;
       const at = (s: number | null) => (s !== null && s >= 1 && s <= n ? { page: project.pages[s - 1]!, pageNumber: s } : null);
-      for (const spread of allSpreads(n).filter((sp) => sp.kind === 'pages')) {
+      const contentSpreads = allSpreads(n, firstPageSide(project)).filter((sp) => sp.kind === 'pages');
+      for (const spread of contentSpreads) {
         throwIfAborted(options.signal);
         const page = await layoutSpread(at(spread.left), at(spread.right), ctx);
         const sides = [spread.left, spread.right].filter((s): s is number => s !== null && s >= 1 && s <= n);
@@ -417,10 +420,7 @@ export async function exportToPdf(
       issues.push({
         severity: 'info',
         code: 'SPREAD_LAYOUT',
-        message:
-          n % 2 === 0
-            ? `Doppelseiten-Export: Seite 1 steht allein rechts, Seite ${n} allein links; die freie Hälfte bleibt weiß (wird bei Layflat meist auf den Umschlag kaschiert).`
-            : `Doppelseiten-Export: Seite 1 steht allein rechts; die linke Hälfte bleibt weiß (wird bei Layflat meist auf den Umschlag kaschiert).`,
+        message: spreadLayoutMessage(contentSpreads),
       });
     } else if (wantContent) {
       for (const [i, page] of project.pages.entries()) {
@@ -436,6 +436,7 @@ export async function exportToPdf(
       projectName: project.name,
       trimSize: { width: round2(trim.width), height: round2(trim.height) },
       bleedMm: project.bleed,
+      ...(project.bindingBleed === false && !spreads ? { bindingBleed: false as const } : {}),
       contentPageCount: project.pages.length,
       pageLayout: spreads ? 'spreads' : 'single',
       contentPdfPageCount: contentPages.length,
@@ -550,6 +551,15 @@ export async function exportToPdf(
   } finally {
     await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+/** Which pages stand alone in the spread export */
+function spreadLayoutMessage(spreads: Spread[]): string {
+  const alone = spreads.flatMap((sp) =>
+    sp.left === null ? [`Seite ${sp.right} steht allein rechts`] : sp.right === null ? [`Seite ${sp.left} allein links`] : [],
+  );
+  if (alone.length === 0) return 'Doppelseiten-Export: alle Seiten stehen sich paarweise gegenüber.';
+  return `Doppelseiten-Export: ${alone.join(', ')}; die freie Hälfte bleibt weiß (wird bei Layflat meist auf den Umschlag kaschiert).`;
 }
 
 function round2(v: number): number {

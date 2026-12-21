@@ -116,8 +116,11 @@ export function renderCropMarks(page: RenderPage): string {
     line(x, bottom + gap, x, bottom + gap + len);
   }
   for (const y of [top, bottom]) {
-    line(left - gap, y, left - gap - len, y);
-    line(right + gap, y, right + gap + len, y);
+    // no bleed at the binding: the marks start right outside the trim edge there
+    const gapLeft = t.x - g.bleedBox.x + 1;
+    const gapRight = g.bleedBox.x + g.bleedBox.width - right + 1;
+    line(left - gapLeft, y, left - gapLeft - len, y);
+    line(right + gapRight, y, right + gapRight + len, y);
   }
   // Fold marks (spine edges on the cover)
   for (const x of page.foldMarksX ?? []) {

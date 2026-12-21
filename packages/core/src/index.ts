@@ -274,6 +274,13 @@ export interface Page {
   chapterId?: string;
 }
 
+export type BookSide = 'left' | 'right';
+
+export interface PageSides {
+  page: number;
+  side: BookSide;
+}
+
 export interface BookProject {
   /** Unique project ID */
   id: string;
@@ -289,6 +296,16 @@ export interface BookProject {
   size: Size;
   /** Bleed amount */
   bleed: number;
+  /**
+   * Side of the pages in the bound book: content page `page` (1-based) lies on `side`, all others
+   * alternate from there in both directions. Absent: page 1 on the right.
+   */
+  pageSides?: PageSides;
+  /**
+   * `false`: single content pages have no bleed at the binding (left or right, alternating) —
+   * the PDF page is narrower by one bleed. Absent: bleed on all four sides.
+   */
+  bindingBleed?: false;
   /** Cover page (front panel of the cover spread) */
   cover: Page;
   /** Optional back panel of the cover spread (not used while `coverSpread` is set) */

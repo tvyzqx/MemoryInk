@@ -126,4 +126,29 @@ test.describe('Seitenleiste und Seitenübersicht', () => {
     await expect(overview).toHaveCount(0);
     await expect(page.getByTestId('editor-page-title')).toContainText('Seite 6 von');
   });
+
+  test('Seite 1 links und kein Beschnitt am Bund: Export, Doppelseite, Hilfslinien', async ({ page }) => {
+    await page.getByRole('button', { name: 'Exportieren →' }).click();
+    const size = page.getByTestId('export-content-file-size');
+    const width = async () => Number(/([\d,]+) × /.exec((await size.textContent()) ?? '')![1]!.replace(',', '.'));
+    const before = await width();
+    await page.getByTestId('export-side').selectOption('left');
+    await expect(page.getByTestId('export-sides-hint')).toContainText('Seite 1 liegt links');
+    await page.getByTestId('export-binding-bleed').selectOption('none');
+    await expect(size).toContainText('am Bund keiner');
+    const bleed = Number(await page.getByTestId('export-bleed').inputValue());
+    expect(await width()).toBeCloseTo(before - bleed, 1);
+
+    await page.locator('.sidebar').first().locator('[data-page="1"]').click();
+    await page.getByRole('button', { name: 'Hilfslinien' }).click();
+    // a left-hand page is bound on the right and has no bleed there
+    await expect(page.getByTestId('guide-safe')).toHaveAttribute('data-gutter-side', 'right');
+    const guide = (await page.getByTestId('guide-bleed').boundingBox())!;
+    const sheet = (await page.getByTestId('page-preview').boundingBox())!;
+    expect(guide.x).toBeLessThan(sheet.x - 1);
+    expect(guide.x + guide.width).toBeLessThanOrEqual(sheet.x + sheet.width + 1);
+    // facing pages 1 | 2
+    await page.getByRole('button', { name: 'Doppelseite' }).click();
+    await expect(page.getByTestId('page-preview-facing')).toHaveAttribute('data-selection', '2');
+  });
 });

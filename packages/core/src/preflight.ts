@@ -16,6 +16,7 @@ import {
   type PrintServicePreset,
   type TextSlotContent,
 } from './index.js';
+import { contentBleedEdges, firstPageSide, gutterSide } from './pages.js';
 import {
   BACK_COVER_EDGES,
   FRONT_COVER_EDGES,
@@ -95,11 +96,6 @@ export function effectiveMargins(project: Pick<BookProject, 'pages'>, settings: 
   return { edge, gutter, source: { edge: edgeSource, gutter: gutterSource } };
 }
 
-/** Bound side of a content page: page 1 is a right-hand page, so odd pages are bound on the left */
-export function gutterSide(pageNumber: number): 'left' | 'right' {
-  return pageNumber % 2 === 1 ? 'left' : 'right';
-}
-
 /**
  * Which margin a rectangle (mm, relative to the page's trim box) violates: the binding on the
  * inner side, otherwise an edge. `null` if it keeps both.
@@ -154,20 +150,28 @@ interface PageEntry {
 const ALL_EDGES = { left: true, top: true, right: true, bottom: true };
 
 function pageEntries(project: BookProject, settings: Partial<ExportSettings>): PageEntry[] {
+  const first = firstPageSide(project);
+  const contentEntries = project.pages.map((page, i): PageEntry => ({
+    page,
+    ref: i + 1,
+    label: `Seite ${i + 1}`,
+    inner: gutterSide(i + 1, first),
+    edges: contentBleedEdges(project, i + 1),
+  }));
   if (project.coverSpread) {
     // one surface over back panel, spine and front panel
     const geo = coverGeometryFor(project, settings);
     const entries: PageEntry[] = [
       { page: project.cover, ref: 'cover', label: 'Umschlag', inner: null, edges: ALL_EDGES, size: { width: geo.trimWidth, height: geo.trimHeight } },
     ];
-    project.pages.forEach((page, i) => entries.push({ page, ref: i + 1, label: `Seite ${i + 1}`, inner: gutterSide(i + 1) }));
+    entries.push(...contentEntries);
     return entries;
   }
   const entries: PageEntry[] = [{ page: project.cover, ref: 'cover', label: 'Cover', inner: null, edges: FRONT_COVER_EDGES }];
   if (project.backCover) {
     entries.push({ page: project.backCover, ref: 'cover', label: 'Rückseite', inner: null, edges: BACK_COVER_EDGES });
   }
-  project.pages.forEach((page, i) => entries.push({ page, ref: i + 1, label: `Seite ${i + 1}`, inner: gutterSide(i + 1) }));
+  entries.push(...contentEntries);
   return entries;
 }
 

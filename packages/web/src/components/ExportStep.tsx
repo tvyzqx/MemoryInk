@@ -5,6 +5,7 @@ import {
   coverSpecFor,
   exportSettingsForPreset,
   effectiveMargins,
+  firstPageSide,
   CROP_MARK_SLUG_MM,
   issueKey,
   sizeToMm,
@@ -139,6 +140,8 @@ function formatPages(pages: (number | 'cover')[]): string {
 export function ExportStep() {
   const { project, exportSettings, setExportSettings, setStep, pageTemplates } = useAppStore();
   const setProjectBleed = useAppStore((s) => s.setProjectBleed);
+  const setPageSides = useAppStore((s) => s.setPageSides);
+  const setBindingBleed = useAppStore((s) => s.setBindingBleed);
   const setSelectedPageIndex = useAppStore((s) => s.setSelectedPageIndex);
   const setActiveSlotId = useAppStore((s) => s.setActiveSlotId);
   const ignoreIssues = useAppStore((s) => s.ignoreIssues);
@@ -211,11 +214,14 @@ export function ExportStep() {
   const pdfPagesForEstimate = (proof: boolean) => (proof ? Math.ceil(project.pages.length / 2) + 1 : project.pages.length + 1);
 
   const margins = effectiveMargins(project, exportSettings);
+  const pageSides = project.pageSides ?? { page: 1, side: 'right' as const };
   // size of one content page in the PDF: trim (spreads: two pages) + bleed (+ crop mark margin)
   const trimMm = sizeToMm(project.size);
   const around = 2 * (project.bleed + (exportSettings.includeCropMarks ? CROP_MARK_SLUG_MM : 0));
+  // single pages can go without bleed at the binding
+  const noBindingBleed = project.bindingBleed === false && exportSettings.pageLayout !== 'spreads';
   const contentFile = {
-    width: (exportSettings.pageLayout === 'spreads' ? 2 : 1) * trimMm.width + around,
+    width: (exportSettings.pageLayout === 'spreads' ? 2 : 1) * trimMm.width + around - (noBindingBleed ? project.bleed : 0),
     height: trimMm.height + around,
   };
 
@@ -497,6 +503,62 @@ export function ExportStep() {
               />
             </label>
           </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 'var(--spacing-sm)', marginTop: 'var(--spacing-sm)' }}>
+            <label style={{ fontSize: '0.875rem' }}>
+              Seite Nr.
+              <input
+                type="number"
+                data-testid="export-side-page"
+                min={1}
+                max={Math.max(1, project.pages.length)}
+                step={1}
+                value={pageSides.page}
+                onChange={(e) => {
+                  const page = Math.round(Number(e.target.value));
+                  if (page >= 1 && page <= Math.max(1, project.pages.length)) setPageSides({ ...pageSides, page });
+                }}
+                style={selectStyle}
+              />
+            </label>
+            <label style={{ fontSize: '0.875rem' }}>
+              … liegt im Buch
+              <select
+                data-testid="export-side"
+                value={pageSides.side}
+                onChange={(e) => setPageSides({ ...pageSides, side: e.target.value as 'left' | 'right' })}
+                style={selectStyle}
+              >
+                <option value="right">rechts</option>
+                <option value="left">links</option>
+              </select>
+            </label>
+            <label style={{ fontSize: '0.875rem' }}>
+              Beschnitt am Bund
+              <select
+                data-testid="export-binding-bleed"
+                value={project.bindingBleed === false ? 'none' : 'all'}
+                onChange={(e) => setBindingBleed(e.target.value === 'all')}
+                disabled={exportSettings.pageLayout === 'spreads'}
+                style={selectStyle}
+              >
+                <option value="all">ja (rundum)</option>
+                <option value="none">nein (nur außen)</option>
+              </select>
+            </label>
+          </div>
+          <p style={hintStyle} data-testid="export-sides-hint">
+            Seite 1 liegt {firstPageSide(project) === 'right' ? 'rechts' : 'links'}, danach abwechselnd. Das bestimmt Doppelseiten,
+            Bund und Hilfslinien.
+            {noBindingBleed
+              ? ' Ohne Beschnitt am Bund: linke Seiten haben rechts keinen Beschnitt, rechte Seiten links keinen.'
+              : ''}
+          </p>
+          {preset && noBindingBleed && preset.bleedMm > 0 && (
+            <p style={{ ...hintStyle, color: SEVERITY_COLOR.warning }} data-testid="binding-bleed-hint">
+              Das PDF ist dadurch {formatMm(project.bleed)} mm schmaler als mit Beschnitt rundum. Nur wählen, wenn die Druckerei das
+              verlangt.
+            </p>
+          )}
           {preset && preset.bleedMm !== project.bleed && (
             <p style={{ ...hintStyle, color: SEVERITY_COLOR.warning }} data-testid="bleed-preset-hint">
               {preset.name} erwartet {formatMm(preset.bleedMm)} mm Beschnitt.{' '}
@@ -684,7 +746,7 @@ export function ExportStep() {
             <div>Innenseiten: {project.pages.length}</div>
             <div data-testid="export-content-file-size">
               PDF-Seite Innenteil: {formatMm(contentFile.width)} × {formatMm(contentFile.height)} mm (Endformat + 2 ×{' '}
-              {formatMm(project.bleed)} mm Beschnitt{exportSettings.includeCropMarks ? ` + 2 × ${CROP_MARK_SLUG_MM} mm Rand für Schnittmarken` : ''})
+              {formatMm(project.bleed)} mm Beschnitt{noBindingBleed ? ', am Bund keiner' : ''}{exportSettings.includeCropMarks ? ` + 2 × ${CROP_MARK_SLUG_MM} mm Rand für Schnittmarken` : ''})
             </div>
             {project.coverSpread && <div data-testid="export-cover-surface">Umschlag: als eine Fläche gestaltet</div>}
             <div>

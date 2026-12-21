@@ -96,6 +96,37 @@ describe.skipIf(!chromeAvailable)('exportToPdf (integration)', () => {
     if (dir) await fs.rm(dir, { recursive: true, force: true });
   });
 
+  it('single pages without bleed at the binding: alternating sides, one bleed narrower', async () => {
+    const pages = project.pages.slice(0, 2);
+    for (const [name, sides, bound] of [
+      ['right', undefined, ['left', 'right']],
+      ['left', { page: 1, side: 'left' as const }, ['right', 'left']],
+    ] as const) {
+      const p: BookProject = { ...project, pages, bindingBleed: false, ...(sides && { pageSides: sides }) };
+      const r = await exportToPdf(p, templates, path.join(dir, `binding-${name}`), { target: 'content', includeCropMarks: false });
+      const boxes = await readPageBoxes(await fs.readFile(r.contentPath!));
+      expect(boxes).toHaveLength(2);
+      boxes.forEach((b, i) => {
+        expect(b.media.width).toBeCloseTo(203, 0);
+        expect(b.media.height).toBeCloseTo(206, 0);
+        expect(b.trim!.width).toBeCloseTo(200, 1);
+        expect(b.bleed!.width).toBeCloseTo(203, 1);
+        expect(b.trim!.x - b.media.x).toBeCloseTo(bound[i] === 'left' ? 0 : 3, 1);
+      });
+      expect(r.report.bindingBleed).toBe(false);
+    }
+  }, 120_000);
+
+  it('spreads follow the page sides: page 1 on the left faces page 2', async () => {
+    const p: BookProject = { ...project, pages: project.pages.slice(0, 2), bindingBleed: false, pageSides: { page: 2, side: 'right' } };
+    const r = await exportToPdf(p, templates, path.join(dir, 'left-spread'), { target: 'content', pageLayout: 'spreads', includeCropMarks: false });
+    const boxes = await readPageBoxes(await fs.readFile(r.contentPath!));
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]!.trim!.width).toBeCloseTo(400, 1);
+    expect(boxes[0]!.bleed!.width).toBeCloseTo(406, 1);
+    expect(r.report.issues.find((i) => i.code === 'SPREAD_LAYOUT')!.message).toContain('paarweise');
+  }, 120_000);
+
   it('writes cover, content and report with correct boxes', async () => {
     const out = path.join(dir, 'rgb');
     const r = await exportToPdf(project, templates, out, { spineWidthMm: 10, includeCropMarks: true });

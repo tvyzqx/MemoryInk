@@ -2,7 +2,7 @@
 // Page addressing — cover, back cover and content pages
 // ============================================
 
-import type { BookProject, Page, PageTemplate } from './index.js';
+import type { BookProject, BookSide, Page, PageTemplate } from './index.js';
 
 /** Page colour as stored (`#rgb` or `#rrggbb`) */
 export const PAGE_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
@@ -99,35 +99,63 @@ export interface Spread {
   right: number | null;
 }
 
+/** Side of content page 1 (from `pageSides`; default: right) */
+export function firstPageSide(project: Pick<BookProject, 'pageSides'>): BookSide {
+  const { page, side } = project.pageSides ?? {};
+  if (!Number.isInteger(page) || (side !== 'left' && side !== 'right')) return 'right';
+  return contentPageSide(1 + Math.abs(page! - 1), side);
+}
+
+/** Side of a content page (1-based) when page 1 lies on `first` */
+function contentPageSide(pageNumber: number, first: BookSide): BookSide {
+  return (pageNumber % 2 === 1) === (first !== 'left') ? 'right' : 'left';
+}
+
 /**
  * The spread a selection belongs to, as the bound book shows it.
  *
- * Content page 1 is a right-hand page facing the inside of the cover, then
- * 2|3, 4|5, … — an even last page stands alone on the left.
+ * Page 1 usually is a right-hand page (`first`) facing the inside of the cover, then
+ * 2|3, 4|5, … — an even last page stands alone on the left. With page 1 on the left: 1|2, 3|4, …
  * Cover and back cover form the outside of the cover: back (left) | front (right).
  */
-export function spreadFor(selection: number, contentPageCount: number): Spread {
+export function spreadFor(selection: number, contentPageCount: number, first: BookSide = 'right'): Spread {
   if (selection <= 0) return { kind: 'cover', left: -1, right: 0 };
   const n = contentPageCount;
   const s = Math.min(Math.max(1, selection), Math.max(1, n));
-  if (s % 2 === 1) {
+  if (contentPageSide(s, first) === 'right') {
     return { kind: 'pages', left: s > 1 ? s - 1 : null, right: s <= n ? s : null };
   }
-  return { kind: 'pages', left: s, right: s + 1 <= n ? s + 1 : null };
+  return { kind: 'pages', left: s <= n ? s : null, right: s + 1 <= n ? s + 1 : null };
 }
 
 /** All spreads of the book in reading order (cover first) */
-export function allSpreads(contentPageCount: number): Spread[] {
+export function allSpreads(contentPageCount: number, first: BookSide = 'right'): Spread[] {
   const spreads: Spread[] = [spreadFor(0, contentPageCount)];
-  for (let s = 1; s <= contentPageCount; s += s === 1 ? 1 : 2) {
-    spreads.push(spreadFor(s, contentPageCount));
+  for (let s = 1; s <= contentPageCount; ) {
+    const spread = spreadFor(s, contentPageCount, first);
+    spreads.push(spread);
+    s = (spread.right ?? spread.left ?? s) + 1;
   }
   return spreads;
 }
 
 /** Side of a content page in the bound book */
-export function pageSide(selection: number): 'left' | 'right' {
+export function pageSide(selection: number, first: BookSide = 'right'): BookSide {
   if (selection === 0) return 'right';
   if (selection < 0) return 'left';
-  return selection % 2 === 1 ? 'right' : 'left';
+  return contentPageSide(selection, first);
+}
+
+/** Bound side of a content page: a right-hand page is bound on the left */
+export function gutterSide(pageNumber: number, first: BookSide = 'right'): BookSide {
+  return contentPageSide(pageNumber, first) === 'right' ? 'left' : 'right';
+}
+
+/** Edges of a single content page that have bleed: all, or all but the binding (`bindingBleed`) */
+export function contentBleedEdges(
+  project: Pick<BookProject, 'pageSides' | 'bindingBleed'>,
+  pageNumber: number,
+): { left: boolean; top: boolean; right: boolean; bottom: boolean } {
+  const inner = project.bindingBleed === false ? gutterSide(pageNumber, firstPageSide(project)) : null;
+  return { left: inner !== 'left', top: true, right: inner !== 'right', bottom: true };
 }

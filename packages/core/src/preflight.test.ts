@@ -80,7 +80,7 @@ describe('margins', () => {
   });
 
   it('odd pages are bound on the left, even pages on the right', () => {
-    expect([1, 2, 3].map(gutterSide)).toEqual(['left', 'right', 'left']);
+    expect([1, 2, 3].map((n) => gutterSide(n))).toEqual(['left', 'right', 'left']);
     const m = { edge: 5, gutter: 10 };
     const rect = { x: 7, y: 20, width: 100, height: 10 };
     expect(marginViolation(rect, 200, 200, m, 'left')).toBe('gutter');

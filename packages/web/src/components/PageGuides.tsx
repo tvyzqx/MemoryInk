@@ -6,7 +6,7 @@ interface PageGuidesProps {
   widthMm: number;
   heightMm: number;
   bleed: number;
-  /** Spread view: edge at the fold — the bleed is not drawn over the facing page */
+  /** Edge without bleed: the fold in the spread view, the binding of books without bleed there */
   innerSide?: 'left' | 'right';
   /** Margin to the trim edges (default 5 mm) */
   edgeMm?: number;

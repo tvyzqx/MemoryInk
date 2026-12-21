@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   allSpreads,
   coverGeometryFor,
+  firstPageSide,
   getPageAt,
   pageBackground,
   selectionToPageIndex,
@@ -102,8 +103,9 @@ export function BookPreview({ onClose }: { onClose: () => void }) {
   const setSelectedPageIndex = useAppStore((s) => s.setSelectedPageIndex);
   const exportSettings = useAppStore((s) => s.exportSettings);
   const n = project?.pages.length ?? 0;
-  const spreads = allSpreads(n);
-  const startSpread = spreadFor(selected, n);
+  const first = project ? firstPageSide(project) : 'right';
+  const spreads = allSpreads(n, first);
+  const startSpread = spreadFor(selected, n, first);
   const [index, setIndex] = useState(() =>
     Math.max(0, spreads.findIndex((s) => s.kind === startSpread.kind && s.left === startSpread.left && s.right === startSpread.right)),
   );

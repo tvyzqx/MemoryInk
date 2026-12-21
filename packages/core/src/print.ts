@@ -51,9 +51,13 @@ export function computePageGeometry(
   trimHeight: number,
   bleed: number,
   withCropMarks: boolean,
+  /** Sides with bleed (single pages without bleed at the binding) */
+  sides: { left: boolean; right: boolean } = { left: true, right: true },
 ): PageGeometry {
   const slug = withCropMarks ? CROP_MARK_SLUG_MM : 0;
-  const mediaWidth = trimWidth + 2 * (bleed + slug);
+  const bleedLeft = sides.left ? bleed : 0;
+  const bleedWidth = bleedLeft + trimWidth + (sides.right ? bleed : 0);
+  const mediaWidth = bleedWidth + 2 * slug;
   const mediaHeight = trimHeight + 2 * (bleed + slug);
   return {
     trimWidth,
@@ -62,8 +66,8 @@ export function computePageGeometry(
     slug,
     mediaWidth,
     mediaHeight,
-    trimBox: { x: slug + bleed, y: slug + bleed, width: trimWidth, height: trimHeight },
-    bleedBox: { x: slug, y: slug, width: trimWidth + 2 * bleed, height: trimHeight + 2 * bleed },
+    trimBox: { x: slug + bleedLeft, y: slug + bleed, width: trimWidth, height: trimHeight },
+    bleedBox: { x: slug, y: slug, width: bleedWidth, height: trimHeight + 2 * bleed },
   };
 }
 
@@ -601,6 +605,8 @@ export interface ExportReport {
   /** Final page size (mm) */
   trimSize: { width: number; height: number };
   bleedMm: number;
+  /** Single pages without bleed at the binding */
+  bindingBleed?: false;
   contentPageCount: number;
   /** Layout of the content PDF: single pages or layflat spreads */
   pageLayout?: 'single' | 'spreads';

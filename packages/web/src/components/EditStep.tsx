@@ -6,6 +6,7 @@ import { PageCanvas } from './PageCanvas';
 import { SLOT_DRAG_TYPE, parseSlotDrag } from './SlotView';
 import {
   BACK_COVER_PAGE_INDEX,
+  firstPageSide,
   getPageAt,
   pageBackground,
   selectionLabel,
@@ -274,7 +275,7 @@ export function EditorCanvas({ fill = false }: { fill?: boolean }) {
   const exportSettings = useAppStore((s) => s.exportSettings);
   if (!project) return null;
 
-  const spread = showSpreads ? spreadFor(selectedPageIndex, project.pages.length) : null;
+  const spread = showSpreads ? spreadFor(selectedPageIndex, project.pages.length, firstPageSide(project)) : null;
   const portrait = project.size.height > project.size.width;
   // cover spread true to scale: panels as printed (hardcover boards) and the spine width
   const coverGeo = spread?.kind === 'cover' ? coverGeometryFor(project, exportSettings) : null;
