@@ -348,6 +348,25 @@ describe('merge3: images', () => {
     expect(again.images.find((i) => i.id === 'i3')?.pending).toBeUndefined();
   });
 
+  it('a photo in the tray that another page still shows follows the side that changed it', () => {
+    const mark = (pending: boolean) => (d: ReturnType<typeof project>) => {
+      const i1 = d.images.find((i) => i.id === 'i1')!;
+      i1.used = true;
+      if (pending) i1.pending = true;
+      else delete i1.pending;
+    };
+    const plainBase = edit(project(), (d) => {
+      mark(false)(d);
+      pageOf(d, 'a').content = page('a', { s1: 'img:i1' }).content;
+    });
+    const marked = edit(plainBase, mark(true));
+    const renamed = (d: ReturnType<typeof project>) => edit(d, (x) => (x.name = 'x'));
+    const pending = (d: { images: { id: string; pending?: boolean }[] }) => d.images.find((i) => i.id === 'i1')!.pending;
+    expect(pending(merge3(plainBase, marked, renamed(plainBase)).merged)).toBe(true);
+    expect(pending(merge3(plainBase, renamed(plainBase), marked).merged)).toBe(true);
+    expect(pending(merge3(marked, renamed(marked), plainBase).merged)).toBeUndefined();
+  });
+
   it('conflicting group: local wins, remote is reported', () => {
     const base = project();
     const local = edit(base, (d) => (d.images[0]!.group = 'A'));

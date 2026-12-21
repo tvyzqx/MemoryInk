@@ -549,3 +549,68 @@ describe('navigatePage', () => {
     expect(state().navigatePage(1)).toBe(false);
   });
 });
+
+describe('placing photos on cover, back cover and texts', () => {
+  const slots = [
+    { id: 'a', type: 'image', x: 0, y: 0, width: 100, height: 100 },
+    { id: 'text', type: 'text', x: 10, y: 10, width: 50, height: 10 },
+  ];
+  beforeEach(() => {
+    const templates = ['t', 'back-cover'].map((id) => ({ id, name: id, category: 'c', slots })) as never;
+    useAppStore.setState({ pageTemplates: templates, builtInPageTemplates: templates, activeSlotId: null, extraSlotIds: [], placing: null });
+  });
+
+  it('a photo dropped on a text goes into the image below and keeps the text', () => {
+    expect(state().dropPhoto({ kind: 'image', imageId: 'i2' }, 0, 'text')).toBe(true);
+    expect(slot(0, 'a')!.imageId).toBe('i2');
+    expect(state().project!.pages[0]!.content.find((c) => c.slotId === 'text')).toMatchObject({ text: 'Hallo' });
+    // never as an invisible photo in the text slot
+    state().setSlotImage(0, 'text', 'i1');
+    expect(state().project!.pages[0]!.content.find((c) => c.slotId === 'text')).toMatchObject({ type: 'text' });
+  });
+
+  it('creates the back cover for a photo', () => {
+    state().setPlacing({ kind: 'image', imageId: 'i2' });
+    state().placeInto(-2, null);
+    expect(state().project!.backCover!.content).toMatchObject([{ slotId: 'a', imageId: 'i2' }]);
+    expect(state().placing).toBeNull();
+  });
+
+  it('the cover photo goes to the tray even if a page shows it too', () => {
+    state().setSlotImage(1, 'a', 'i3');
+    state().setSlotImage(-1, 'a', '');
+    expect(state().project!.images.find((i) => i.id === 'i3')).toMatchObject({ used: true, pending: true });
+    state().setSlotImage(-1, 'a', 'i3');
+    expect(state().project!.images.find((i) => i.id === 'i3')!.pending).toBeUndefined();
+  });
+});
+
+describe('selection and chapters when pages move', () => {
+  const setPages = (...pages: [string, string?][]) =>
+    useAppStore.setState({
+      project: { ...project(), pages: pages.map(([id, chapterId]) => ({ id, templateId: 't', content: [], ...(chapterId && { chapterId }) })) },
+    });
+  const order = () => state().project!.pages.map((p) => `${p.id}${p.chapterId ? `:${p.chapterId}` : ''}`);
+
+  it('deleting keeps the selected page selected, or selects the one that moved up', () => {
+    setPages(['a'], ['b'], ['c']);
+    useAppStore.setState({ selectedPageIndex: 3 });
+    state().removePage(0);
+    expect(state().selectedPageIndex).toBe(2); // still c
+    state().removePage(1);
+    expect(state().selectedPageIndex).toBe(1); // last page: b
+    state().removePage(0);
+    expect(state().selectedPageIndex).toBe(0); // no page left: cover
+  });
+
+  it('a moved page is selected and joins the chapter it lands in', () => {
+    setPages(['a'], ['b', 'x'], ['c', 'x'], ['d', 'y'], ['e', 'y']);
+    state().movePage(0, 2);
+    expect(order()).toEqual(['b:x', 'c:x', 'a:x', 'd:y', 'e:y']);
+    expect(state().selectedPageIndex).toBe(3);
+    state().movePage(4, 3);
+    expect(order()).toEqual(['b:x', 'c:x', 'a:x', 'e:y', 'd:y']);
+    state().movePage(1, 0);
+    expect(order()).toEqual(['c:x', 'b:x', 'a:x', 'e:y', 'd:y']);
+  });
+});

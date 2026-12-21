@@ -35,11 +35,14 @@ import {
   syncProjectTemplates,
   updateImageState,
   clearPending,
+  imageSlotForDrop,
   placedImageIds,
   selectionOrder,
   selectionToPageIndex,
+  BACK_COVER_PAGE_INDEX,
   COVER_PAGE_INDEX,
   DEFAULT_COVER_SPREAD_TEMPLATE,
+  type Position,
   isCoverSpreadTemplate,
 } from '@memoryink/core';
 import {
@@ -344,8 +347,14 @@ export interface AppState {
    * otherwise it waits (`placing`) for a tap on an image slot. Returns true when placed.
    */
   pickImage: (imageId: string) => boolean;
-  /** Tap on an image slot while `placing`: insert the photo or move/swap the slot image */
-  placeInto: (pageIndex: number, slotId: string) => void;
+  /** Tap on a slot while `placing`: insert the photo or move/swap the slot image (see `dropPhoto`) */
+  placeInto: (pageIndex: number, slotId: string | null, point?: Position) => void;
+  /**
+   * Put a photo (or the image of a slot) onto a page. Dropped on a text or beside the slots
+   * (`slotId` null) it goes into the fitting image slot (`imageSlotForDrop`, `point` in percent of
+   * the page). A back cover not designed yet is created. False if the layout has no image slots.
+   */
+  dropPhoto: (source: Placing, pageIndex: number, slotId: string | null, point?: Position) => boolean;
 
   // Active slot (for zoom/pan and text editing)
   activeSlotId: string | null;
@@ -364,6 +373,9 @@ export interface AppState {
   showSpreads: boolean;
   setShowSpreads: (show: boolean) => void;
   /** Leaf through the whole book (not persisted) */
+  /** Overview of all pages (grid): reorder, insert, delete */
+  pageOverviewOpen: boolean;
+  setPageOverviewOpen: (open: boolean) => void;
   bookPreviewOpen: boolean;
   setBookPreviewOpen: (open: boolean) => void;
   /** Tablet (769–1024 px): photos and layout as a drawer over the page (not persisted) */
@@ -487,8 +499,9 @@ function withImageState(
   before: BookProject,
   after: BookProject,
   state: Pick<AppState, 'customTemplates' | 'builtInPageTemplates'>,
+  options?: { takenOut?: boolean },
 ): BookProject {
-  return updateImageState(before, after, availablePageTemplates(state.builtInPageTemplates, after, state.customTemplates));
+  return updateImageState(before, after, availablePageTemplates(state.builtInPageTemplates, after, state.customTemplates), options);
 }
 
 /** Everything the distribution functions need for the current project */
@@ -499,10 +512,16 @@ function distribution(project: BookProject, state: Pick<AppState, 'customTemplat
   const placed = placedImageIds(project, templates);
   const size = { pageWidth: project.size.width, pageHeight: project.size.height };
 
-  /** Photos not in the book for a page: the tray first, each part closest in time to the page */
+  /**
+   * Photos to place on a page: the tray first (unless the page shows the photo already), then
+   * those not in the book, each part closest in time to the page
+   */
   const candidatesFor = (pageIndex: number, exclude: ReadonlySet<string> = new Set()): ProjectImage[] => {
     const ref = pageIndex >= 0 ? pageReferenceTime(project.pages, pageIndex, imagesById) : undefined;
-    const pool = project.images.filter((img) => !placed.has(img.id) && !exclude.has(img.id));
+    const onPage = new Set(getPageAt(project, pageIndex)?.content.flatMap((c) => (c.type === 'image' ? [c.imageId] : [])));
+    const pool = project.images.filter(
+      (img) => (!placed.has(img.id) || (img.pending && !onPage.has(img.id))) && !exclude.has(img.id),
+    );
     return [...orderByTime(pool.filter((img) => img.pending), ref), ...orderByTime(pool.filter((img) => !img.pending), ref)];
   };
 
@@ -519,6 +538,15 @@ function distribution(project: BookProject, state: Pick<AppState, 'customTemplat
   };
 
   return { templates, templatesById, imagesById, placed, size, candidatesFor, autoTemplates };
+}
+
+/** Selection after content page `removed` (1-based) was deleted; `left` pages remain */
+function afterRemoval(state: Pick<AppState, 'selectedPageIndex'>, removed: number, left: number): Partial<AppState> {
+  const selected = state.selectedPageIndex;
+  if (selected < removed) return {};
+  if (selected > removed) return { selectedPageIndex: selected - 1 };
+  // the page that moved up, else the new last page (0 = cover)
+  return { selectedPageIndex: Math.min(removed, left), activeSlotId: null, extraSlotIds: [] };
 }
 
 // ============================================
@@ -900,7 +928,7 @@ export const useAppStore = create<AppState>()(
           ? relayoutPage(page, from, to, d.candidatesFor(pageIndex), d.imagesById, d.size).content
           : page.content;
         const project = withTemplates(setPageAt(state.project, pageIndex, { ...page, templateId, content }), state);
-        return { project: { ...withImageState(state.project, project, state), updatedAt: new Date() } };
+        return { project: { ...withImageState(state.project, project, state, { takenOut: true }), updatedAt: new Date() } };
       }),
 
     fillEmptySlots: (scope) => {
@@ -1065,7 +1093,7 @@ export const useAppStore = create<AppState>()(
         const next: BookProject = { ...rest, ...(on && { coverSpread: true }), cover: { ...cover, templateId, content } };
         const project = withTemplates(next, state);
         return {
-          project: { ...withImageState(current, project, state), updatedAt: new Date() },
+          project: { ...withImageState(current, project, state, { takenOut: true }), updatedAt: new Date() },
           // the back cover is part of the surface
           selectedPageIndex: on && state.selectedPageIndex < 0 ? 0 : state.selectedPageIndex,
           activeSlotId: null,
@@ -1110,7 +1138,7 @@ export const useAppStore = create<AppState>()(
         const pages = state.project.pages.filter((_, i) => i !== index);
         return {
           project: { ...withImageState(state.project, withTemplates({ ...state.project, pages }, state), state), updatedAt: new Date() },
-          selectedPageIndex: Math.min(index, pages.length - 1),
+          ...afterRemoval(state, index + 1, pages.length),
         };
       }),
 
@@ -1121,11 +1149,19 @@ export const useAppStore = create<AppState>()(
         const pages = [...state.project.pages];
         const [page] = pages.splice(fromIndex, 1);
         if (page) {
-          pages.splice(toIndex, 0, page);
+          // chapters are runs of pages: between other pages it belongs to the chapter it lands in
+          const before = pages[toIndex - 1]?.chapterId;
+          const after = pages[toIndex]?.chapterId;
+          const { chapterId, ...rest } = page;
+          const chapter = chapterId && (chapterId === before || chapterId === after) ? chapterId : before;
+          pages.splice(toIndex, 0, chapter === chapterId ? page : { ...rest, ...(chapter && { chapterId: chapter }) });
         }
         return {
           project: { ...state.project, pages, updatedAt: new Date() },
-          selectedPageIndex: toIndex,
+          // selection values are 1-based for content pages
+          selectedPageIndex: toIndex + 1,
+          activeSlotId: null,
+          extraSlotIds: [],
         };
       }),
 
@@ -1201,6 +1237,9 @@ export const useAppStore = create<AppState>()(
         if (!state.project) return state;
         const page = getPageAt(state.project, pageIndex);
         if (!page) return state;
+        // a photo in a text slot would be invisible and replace the text
+        const slot = state.pageTemplates.find((t) => t.id === page.templateId)?.slots.find((sl) => sl.id === slotId);
+        if (imageId && slot && slot.type !== 'image') return state;
         pushHistory(state.project);
 
         const content = page.content.filter((c) => c.slotId !== slotId);
@@ -1208,7 +1247,7 @@ export const useAppStore = create<AppState>()(
           content.push({ slotId, type: 'image', imageId, panX: 0.5, panY: 0.5, zoom: 1 });
         }
         const project = setPageAt(state.project, pageIndex, { ...page, content });
-        return { project: { ...withImageState(state.project, project, state), updatedAt: new Date() } };
+        return { project: { ...withImageState(state.project, project, state, { takenOut: true }), updatedAt: new Date() } };
       }),
 
     setSlotText: (pageIndex, slotId, text) =>
@@ -1279,12 +1318,21 @@ export const useAppStore = create<AppState>()(
       set({ placing: { kind: 'image', imageId } });
       return false;
     },
-    placeInto: (pageIndex, slotId) => {
+    placeInto: (pageIndex, slotId, point) => {
       const { placing } = get();
-      if (!placing) return;
-      if (placing.kind === 'image') get().setSlotImage(pageIndex, slotId, placing.imageId);
-      else get().moveSlotImage({ pageIndex: placing.pageIndex, slotId: placing.slotId }, { pageIndex, slotId });
-      set({ placing: null, activeSlotId: slotId, extraSlotIds: [] });
+      if (placing && get().dropPhoto(placing, pageIndex, slotId, point)) set({ placing: null });
+    },
+    dropPhoto: (source, pageIndex, slotId, point) => {
+      if (pageIndex === BACK_COVER_PAGE_INDEX) get().ensureBackCover();
+      const { project, pageTemplates } = get();
+      const page = project ? getPageAt(project, pageIndex) : undefined;
+      const template = pageTemplates.find((t) => t.id === page?.templateId);
+      const target = page && template ? imageSlotForDrop(template, page, slotId, point) : null;
+      if (!target) return false;
+      if (source.kind === 'image') get().setSlotImage(pageIndex, target.id, source.imageId);
+      else get().moveSlotImage({ pageIndex: source.pageIndex, slotId: source.slotId }, { pageIndex, slotId: target.id });
+      set({ activeSlotId: target.id, extraSlotIds: [] });
+      return true;
     },
 
     // Active slot
@@ -1309,6 +1357,8 @@ export const useAppStore = create<AppState>()(
       writeViewOption('showGuides', show);
       set({ showGuides: show });
     },
+    pageOverviewOpen: false,
+    setPageOverviewOpen: (open) => set({ pageOverviewOpen: open }),
     bookPreviewOpen: false,
     setBookPreviewOpen: (open) => set({ bookPreviewOpen: open }),
     imageDrawerOpen: false,

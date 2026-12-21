@@ -25,6 +25,13 @@ const fmtMm = (mm: number) => mm.toLocaleString('de-DE', { maximumFractionDigits
 /** Drag data of an image dragged out of a slot: `{ pageIndex, slotId }` */
 export const SLOT_DRAG_TYPE = 'application/x-memoryink-slot';
 
+/** Pointer position in percent of the page (`.page-preview`) the event happened on */
+export function pagePoint(e: React.MouseEvent): { x: number; y: number } | undefined {
+  const box = (e.currentTarget as HTMLElement).closest('.page-preview')?.getBoundingClientRect();
+  if (!box?.width || !box.height) return undefined;
+  return { x: ((e.clientX - box.left) / box.width) * 100, y: ((e.clientY - box.top) / box.height) * 100 };
+}
+
 export function parseSlotDrag(data: string): { pageIndex: number; slotId: string } | null {
   if (!data) return null;
   try {
@@ -175,9 +182,10 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
   const handleClick = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
     // tap to place: the picked photo (or slot image) goes into this image slot
-    if (placing && slot.type === 'image') {
+    // (texts pass it on to the image slot below or next to them)
+    if (placing) {
       onSelectPage?.();
-      placeInto(pageIndex, slot.id);
+      placeInto(pageIndex, slot.id, pagePoint(e));
       return;
     }
     // Shift/Ctrl/Cmd-click: several image slots of the page, edited together

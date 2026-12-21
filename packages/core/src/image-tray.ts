@@ -1,42 +1,56 @@
-import type { AnySlotContent, BookProject, ImageSlotContent, Page, PageTemplate } from './index.js';
+import type { AnySlotContent, BookProject, ImageSlotContent, Page, PageTemplate, Position, SlotDefinition } from './index.js';
 import { allPages } from './pages.js';
 
 type PagesOf = Pick<BookProject, 'cover' | 'backCover' | 'pages'>;
 
 /**
- * Ids of the images shown in the book: content of slots the page's template has. Content of
+ * How often each image is shown in the book: content of slots the page's template has. Content of
  * slots the template lacks is invisible (it stays on the page, but is neither shown nor
  * exported). With an unknown template all content counts, so nothing is reported as lost.
  */
-export function placedImageIds(project: PagesOf, templates: readonly PageTemplate[]): Set<string> {
+function placementCounts(project: PagesOf, templates: readonly PageTemplate[]): Map<string, number> {
   const byId = new Map(templates.map((t) => [t.id, t]));
-  const ids = new Set<string>();
+  const counts = new Map<string, number>();
   for (const page of allPages(project)) {
     const template = byId.get(page.templateId);
     const slots = template && new Set(template.slots.filter((s) => s.type === 'image').map((s) => s.id));
     for (const c of page.content) {
-      if (c.type === 'image' && c.imageId && (!slots || slots.has(c.slotId))) ids.add(c.imageId);
+      if (c.type === 'image' && c.imageId && (!slots || slots.has(c.slotId))) counts.set(c.imageId, (counts.get(c.imageId) ?? 0) + 1);
     }
   }
-  return ids;
+  return counts;
+}
+
+/** Ids of the images shown in the book (see `placementCounts`) */
+export function placedImageIds(project: PagesOf, templates: readonly PageTemplate[]): Set<string> {
+  return new Set(placementCounts(project, templates).keys());
 }
 
 /**
  * Bring `used` and the tray (`pending`) in line with the pages after an edit: an image that was
  * in the book before and is not any more goes to the tray „Zum Einsetzen“; an image shown in
  * the book leaves it. Without `before` (new layout) the tray is emptied.
+ *
+ * `takenOut`: the edit took photos off one page (removed, replaced, layout without room). They go
+ * to the tray even if another page still shows them — the cover photo usually is inside the book
+ * as well — and stay there until they are placed once more.
  */
 export function updateImageState<P extends PagesOf & Pick<BookProject, 'images'>>(
   before: PagesOf | null,
   after: P,
   templates: readonly PageTemplate[],
+  { takenOut = false }: { takenOut?: boolean } = {},
 ): P {
-  const placedBefore = before ? placedImageIds(before, templates) : new Set<string>();
-  const placedAfter = placedImageIds(after, templates);
+  const placedBefore = before ? placementCounts(before, templates) : new Map<string, number>();
+  const placedAfter = placementCounts(after, templates);
   let changed = false;
   const images = after.images.map((img) => {
-    const used = placedAfter.has(img.id);
-    const pending = !used && (before ? placedBefore.has(img.id) || img.pending === true : false);
+    const was = placedBefore.get(img.id) ?? 0;
+    const is = placedAfter.get(img.id) ?? 0;
+    const used = is > 0;
+    let pending = before !== null && img.pending === true;
+    if (is > was) pending = false;
+    else if (is < was && (!used || takenOut)) pending = true;
     if (img.used === used && (img.pending === true) === pending) return img;
     changed = true;
     const next = { ...img, used };
@@ -45,6 +59,28 @@ export function updateImageState<P extends PagesOf & Pick<BookProject, 'images'>
     return next;
   });
   return changed ? { ...after, images } : after;
+}
+
+/**
+ * Image slot that takes a photo dropped on (or tapped onto) `slotId` — `null`: the page beside
+ * the slots. An image slot takes it itself. Texts cannot hold photos, but often lie on top of one
+ * (title on the cover photo) or next to it (chapter page): then the image slot below the point
+ * takes it, else the nearest free one, else the nearest. `point` in percent of the page, default
+ * the centre of the slot. Null if the layout has no image slots.
+ */
+export function imageSlotForDrop(template: PageTemplate, page: Page, slotId: string | null, point?: Position): SlotDefinition | null {
+  const hit = template.slots.find((s) => s.id === slotId);
+  if (hit?.type === 'image') return hit;
+  const imageSlots = template.slots.filter((s) => s.type === 'image');
+  const at = point ?? (hit ? { x: hit.x + hit.width / 2, y: hit.y + hit.height / 2 } : { x: 50, y: 50 });
+  const distance = (s: SlotDefinition) =>
+    Math.hypot(Math.max(s.x - at.x, 0, at.x - (s.x + s.width)), Math.max(s.y - at.y, 0, at.y - (s.y + s.height)));
+  // later slots are drawn on top
+  const below = [...imageSlots].reverse().find((s) => distance(s) === 0);
+  if (below) return below;
+  const filled = new Set(page.content.flatMap((c) => (c.type === 'image' && c.imageId ? [c.slotId] : [])));
+  const free = imageSlots.filter((s) => !filled.has(s.id));
+  return [...(free.length > 0 ? free : imageSlots)].sort((a, b) => distance(a) - distance(b))[0] ?? null;
 }
 
 /** Take images out of the tray (they stay in the project under „Verfügbare Bilder“) */

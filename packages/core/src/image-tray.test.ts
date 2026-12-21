@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { clearPending, placedImageIds, remapPageContent, updateImageState } from './image-tray.js';
+import { clearPending, imageSlotForDrop, placedImageIds, remapPageContent, updateImageState } from './image-tray.js';
 import type { AnySlotContent, BookProject, Page, PageTemplate, ProjectImage, SlotType } from './index.js';
 
 const tpl = (id: string, ...slots: [string, SlotType][]): PageTemplate => ({
@@ -54,6 +54,47 @@ describe('updateImageState', () => {
   it('returns the same object when nothing changes', () => {
     const p = project([page('two', im('top', 'a'))], [img('a', { used: true })]);
     expect(updateImageState(p, p, templates)).toBe(p);
+  });
+});
+
+describe('updateImageState: photo shown on several pages (cover photo inside the book)', () => {
+  const twice = project([page('two', im('top', 'a'), im('bottom', 'a'))], [img('a', { used: true })]);
+  const once = { ...twice, pages: [page('two', im('top', 'a'))] };
+
+  it('goes to the tray when taken off a page, and leaves it when placed once more', () => {
+    const out = updateImageState(twice, once, templates, { takenOut: true });
+    expect(state(out)).toEqual({ a: 'used+tray' });
+    expect(state(updateImageState(out, out, templates))).toEqual({ a: 'used+tray' });
+    expect(state(updateImageState(out, { ...out, pages: twice.pages }, templates))).toEqual({ a: 'used' });
+  });
+
+  it('stays out of the tray for other edits (deleting a duplicated page)', () => {
+    expect(state(updateImageState(twice, once, templates))).toEqual({ a: 'used' });
+  });
+});
+
+describe('imageSlotForDrop', () => {
+  const slot = (id: string, type: SlotType, x: number, y: number, width: number, height: number) => ({ id, type, x, y, width, height });
+  const cover: PageTemplate = { ...tpl('cover'), slots: [slot('image', 'image', 0, 0, 100, 100), slot('title', 'text', 50, 8, 40, 10)] };
+  const chapter: PageTemplate = { ...tpl('chapter'), slots: [slot('main', 'image', 8, 8, 84, 62), slot('title', 'text', 8, 74, 84, 8)] };
+  const pair: PageTemplate = {
+    ...tpl('pair'),
+    slots: [slot('left', 'image', 0, 0, 45, 80), slot('right', 'image', 55, 0, 45, 80), slot('text', 'text', 0, 85, 100, 10)],
+  };
+
+  it('finds the photo below a title and next to a caption', () => {
+    expect(imageSlotForDrop(cover, page('cover'), 'title')?.id).toBe('image');
+    expect(imageSlotForDrop(chapter, page('chapter', im('main', 'a')), 'title')?.id).toBe('main');
+    expect(imageSlotForDrop(chapter, page('chapter'), null, { x: 1, y: 99 })?.id).toBe('main');
+  });
+
+  it('prefers a free slot, then the nearest one; an image slot takes the photo itself', () => {
+    const at = { x: 10, y: 90 };
+    expect(imageSlotForDrop(pair, page('pair'), 'text', at)?.id).toBe('left');
+    expect(imageSlotForDrop(pair, page('pair', im('left', 'a')), 'text', at)?.id).toBe('right');
+    expect(imageSlotForDrop(pair, page('pair', im('left', 'a'), im('right', 'b')), 'text', at)?.id).toBe('left');
+    expect(imageSlotForDrop(pair, page('pair'), 'right', at)?.id).toBe('right');
+    expect(imageSlotForDrop(tpl('t', ['x', 'text']), page('t'), 'x')).toBeNull();
   });
 });
 

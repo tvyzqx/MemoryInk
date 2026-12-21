@@ -67,11 +67,14 @@ export function useKeyboardShortcuts() {
       // Ctrl+E: Export
       if (mod && e.key === 'e') {
         e.preventDefault();
-        if (state.project?.pages.length) {
+        if (!state.pageOverviewOpen && state.project?.pages.length) {
           state.setStep('export');
         }
         return;
       }
+
+      // the page overview covers the editor: only undo/redo (above) work there
+      if (state.pageOverviewOpen) return;
 
       // Skip remaining shortcuts when editing text
       if (isEditing) return;

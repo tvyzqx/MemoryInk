@@ -322,7 +322,10 @@ export interface ProjectImage {
   metadata: ImageMetadata;
   /** Whether image is used in the book */
   used: boolean;
-  /** Taken out of the book and not placed again yet — shown in the tray „Zum Einsetzen“ */
+  /**
+   * Taken off a page and not placed again yet — shown in the tray „Zum Einsetzen“. Can be set
+   * together with `used` when another page still shows the image.
+   */
   pending?: boolean;
   /** User-assigned group/category */
   group?: string;

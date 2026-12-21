@@ -7,6 +7,7 @@ import { EditorCanvas, PlacingBanner, SlotToolbars, UndoRedo, ViewControls } fro
 import { PageActions, PageList } from './Sidebar';
 import { ImagePanel, LayoutPanel } from './ImageSidebar';
 import { BookPreview } from './BookPreview';
+import { PageOverview } from './PageOverview';
 import { SyncStatus } from './SyncStatus';
 
 type SheetId = 'pages' | 'photos' | 'layout' | 'edit' | 'view';
@@ -159,7 +160,7 @@ export function MobileEditor() {
           <div className="m-sheet-body">
             {sheet === 'pages' && (
               <>
-                <PageList strip />
+                <PageList layout="strip" />
                 <PageActions compact />
               </>
             )}
@@ -201,6 +202,7 @@ export function MobileEditor() {
       </nav>
 
       {bookPreviewOpen && <BookPreview onClose={() => setBookPreviewOpen(false)} />}
+      <PageOverview />
     </div>
   );
 }

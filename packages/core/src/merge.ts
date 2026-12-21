@@ -267,8 +267,14 @@ function mergeImages(m: Merger, base: Doc | null, local: Doc, remote: Doc, refer
       const image: ProjectImage = { ...plain(winner), metadata: plain(metadata), used };
       if (group === undefined) delete image.group;
       else image.group = group;
-      // tray „Zum Einsetzen“: kept while either side has it and the merged pages don't use the image
-      if (!referenced.has(id) && (li.pending || ri.pending)) image.pending = true;
+      // tray „Zum Einsetzen“: kept while either side has it and the merged pages don't use the
+      // image. Marked although another page showed it (cover photo inside the book): follows the
+      // side that changed the mark
+      const [lp, rp] = referenced.has(id)
+        ? [li.pending === true && li.used, ri.pending === true && ri.used]
+        : [li.pending === true, ri.pending === true];
+      const marked = lp === rp ? lp : hasBase ? (lp !== (bi.pending === true) ? lp : rp) : winner === li ? lp : rp;
+      if (referenced.has(id) ? marked : lp || rp) image.pending = true;
       else delete image.pending;
       merged.set(id, image);
     } else {

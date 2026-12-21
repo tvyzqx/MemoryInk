@@ -1,5 +1,5 @@
 import { useAppStore } from '../store';
-import { SlotView, SLOT_DRAG_TYPE, parseSlotDrag } from './SlotView';
+import { SlotView, SLOT_DRAG_TYPE, pagePoint, parseSlotDrag } from './SlotView';
 import { PageGuides } from './PageGuides';
 import { coverGuideInfo } from '../utils/cover-guides';
 import {
@@ -41,8 +41,7 @@ export function PageCanvas({ selection, selected, inSpread = false, side, fill =
   const pageTemplates = useAppStore((s) => s.pageTemplates);
   const showGuides = useAppStore((s) => s.showGuides);
   const exportSettings = useAppStore((s) => s.exportSettings);
-  const setSlotImage = useAppStore((s) => s.setSlotImage);
-  const moveSlotImage = useAppStore((s) => s.moveSlotImage);
+  const dropPhoto = useAppStore((s) => s.dropPhoto);
   const setActiveSlotId = useAppStore((s) => s.setActiveSlotId);
   const setSelectedPageIndex = useAppStore((s) => s.setSelectedPageIndex);
 
@@ -77,23 +76,16 @@ export function PageCanvas({ selection, selected, inSpread = false, side, fill =
     }
   };
 
-  const handleDrop = (slotId: string) => (e: React.DragEvent) => {
+  /** `slotId` null: dropped beside the slots */
+  const handleDrop = (slotId: string | null) => (e: React.DragEvent) => {
     e.preventDefault();
+    e.stopPropagation();
     const fromSlot = parseSlotDrag(e.dataTransfer.getData(SLOT_DRAG_TYPE));
-    if (fromSlot) {
-      const target = template.slots.find((sl) => sl.id === slotId);
-      if (target?.type === 'image') {
-        moveSlotImage(fromSlot, { pageIndex, slotId });
-        selectThisPage();
-        setActiveSlotId(slotId);
-      }
-      return;
-    }
     const imageId = e.dataTransfer.getData('imageId');
-    if (imageId) {
-      setSlotImage(pageIndex, slotId, imageId);
-      selectThisPage();
-    }
+    // an image pulled out of its slot and dropped beside the slots stays where it was
+    if (fromSlot ? slotId === null : !imageId) return;
+    selectThisPage();
+    dropPhoto(fromSlot ? { kind: 'slot', ...fromSlot } : { kind: 'image', imageId }, pageIndex, slotId, pagePoint(e));
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -123,6 +115,8 @@ export function PageCanvas({ selection, selected, inSpread = false, side, fill =
             ? `calc(600px * ${pageMm.width / pageMm.height})`
             : undefined,
       }}
+      onDragOver={handleDragOver}
+      onDrop={handleDrop(null)}
       onClick={() => {
         selectThisPage();
         setActiveSlotId(null);

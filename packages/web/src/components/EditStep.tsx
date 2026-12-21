@@ -3,7 +3,9 @@ import { TextToolbar } from './TextToolbar';
 import { ImageToolbar } from './ImageToolbar';
 import { BookPreview } from './BookPreview';
 import { PageCanvas } from './PageCanvas';
+import { SLOT_DRAG_TYPE, parseSlotDrag } from './SlotView';
 import {
+  BACK_COVER_PAGE_INDEX,
   getPageAt,
   pageBackground,
   selectionLabel,
@@ -266,6 +268,8 @@ export function EditorCanvas({ fill = false }: { fill?: boolean }) {
   const selectedPageIndex = useAppStore((s) => s.selectedPageIndex);
   const showSpreads = useAppStore((s) => s.showSpreads);
   const ensureBackCover = useAppStore((s) => s.ensureBackCover);
+  const placeInto = useAppStore((s) => s.placeInto);
+  const dropPhoto = useAppStore((s) => s.dropPhoto);
   const setSelectedPageIndex = useAppStore((s) => s.setSelectedPageIndex);
   const exportSettings = useAppStore((s) => s.exportSettings);
   if (!project) return null;
@@ -291,6 +295,17 @@ export function EditorCanvas({ fill = false }: { fill?: boolean }) {
           onClick={() => {
             ensureBackCover();
             setSelectedPageIndex(-1);
+            // a picked photo goes straight onto the new back cover
+            placeInto(BACK_COVER_PAGE_INDEX, null);
+          }}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            const fromSlot = parseSlotDrag(e.dataTransfer.getData(SLOT_DRAG_TYPE));
+            const imageId = e.dataTransfer.getData('imageId');
+            if (!fromSlot && !imageId) return;
+            setSelectedPageIndex(-1);
+            dropPhoto(fromSlot ? { kind: 'slot', ...fromSlot } : { kind: 'image', imageId }, BACK_COVER_PAGE_INDEX, null);
           }}
         >
           + Rückseite gestalten

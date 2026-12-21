@@ -66,8 +66,9 @@ export function ImagePanel({ onPicked }: { onPicked?: (placed: boolean) => void 
     onPicked?.(placed);
   };
 
-  // taken out of the book and not placed again: their own tray, so they are not forgotten
-  const pendingImages = project.images.filter((img) => !img.used && img.pending);
+  // taken off a page and not placed again: their own tray, so they are not forgotten (another
+  // page may still show the photo, e.g. one of the cover)
+  const pendingImages = project.images.filter((img) => img.pending);
   const unusedImages = project.images.filter((img) => !img.used && !img.pending);
   const usedImages = project.images.filter((img) => img.used);
   const hint = (
@@ -93,8 +94,15 @@ export function ImagePanel({ onPicked }: { onPicked?: (placed: boolean) => void 
               Zurücklegen
             </button>
           </div>
-          <p className="sidebar-hint">Aus dem Buch genommen — auf einen Bildplatz ziehen oder antippen.</p>
-          <VirtualImageGrid images={pendingImages} maxVisible={30} draggable onPick={pick} pickedId={pickedId} onRemove={remove} />
+          <p className="sidebar-hint">Von einer Seite genommen — auf einen Bildplatz ziehen oder antippen.</p>
+          <VirtualImageGrid
+            images={pendingImages}
+            maxVisible={30}
+            draggable
+            onPick={pick}
+            pickedId={pickedId}
+            onRemove={(id) => (pendingImages.find((img) => img.id === id)?.used ? removePlaced(id) : remove(id))}
+          />
         </section>
       )}
 
@@ -156,6 +164,8 @@ export function DistributePanel() {
     };
     return {
       notInBook: project.images.filter((img) => !placed.has(img.id)).length,
+      // the tray can hold photos another page still shows
+      placeable: project.images.filter((img) => img.pending || !placed.has(img.id)).length,
       freeOnPage: free(getPageAt(project, selectionToPageIndex(selectedPageIndex))),
       freeInBook: project.pages.reduce((sum, page) => sum + free(page), 0),
       chapters: new Set(project.pages.flatMap((p) => (p.chapterId ? [p.chapterId] : []))).size,
@@ -176,7 +186,7 @@ export function DistributePanel() {
           type="button"
           className="btn btn-secondary"
           data-testid="fill-page"
-          disabled={counts.freeOnPage === 0 || counts.notInBook === 0}
+          disabled={counts.freeOnPage === 0 || counts.placeable === 0}
           onClick={() => setMessage(placedMessage(fillEmptySlots({ pageIndex })))}
           title="Freie Bildplätze dieser Seite mit Fotos füllen, die noch nicht im Buch sind – zuerst „Zum Einsetzen“, zeitlich passend zur Seite"
         >
@@ -186,7 +196,7 @@ export function DistributePanel() {
           type="button"
           className="btn btn-secondary"
           data-testid="fill-book"
-          disabled={counts.freeInBook === 0 || counts.notInBook === 0}
+          disabled={counts.freeInBook === 0 || counts.placeable === 0}
           onClick={() => setMessage(placedMessage(fillEmptySlots('book')))}
           title="Alle freien Bildplätze im Buch mit Fotos füllen, die noch nicht im Buch sind"
         >
