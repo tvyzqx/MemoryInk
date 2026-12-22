@@ -18,6 +18,11 @@ describe('layoutText (CSS pre-wrap + break-word)', () => {
     expect(layout.lines.map((l) => l.width)).toEqual([7, 3]);
   });
 
+  it('counts spaces at the end of a paragraph for the alignment (as far as they fit)', () => {
+    expect(layoutText('Titel ', 20, mono).lines.map((l) => l.width)).toEqual([6]);
+    expect(layoutText('Titel   \nzwei', 7, mono).lines.map((l) => l.width)).toEqual([7, 4]);
+  });
+
   it('keeps line feeds, empty lines and leading spaces', () => {
     expect(lineTexts('eins\n\n  zwei\r\ndrei', 20)).toEqual(['eins', '', '  zwei', 'drei']);
   });

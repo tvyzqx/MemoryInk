@@ -4,7 +4,9 @@
 //
 // Pure, no Node APIs — runs on the server and in the browser. Mirrors the CSS the editor
 // uses for text slots (see html.ts textCss):
-//   white-space: pre-wrap      → line feeds break, spaces are kept, trailing spaces hang
+//   white-space: pre-wrap      → line feeds break, spaces are kept; spaces before an automatic
+//                                line break hang (do not count for the alignment), spaces at the
+//                                end of a paragraph count as far as they fit (as in Blink/WebKit)
 //   overflow-wrap: break-word  → a word longer than the line is broken between characters
 //   text-align, line-height, flex centring (vertical-align)
 // Break opportunities: after spaces, and after a hyphen, dash or slash that follows a letter
@@ -26,7 +28,7 @@ export interface TextRun {
 
 export interface TextLine {
   runs: TextRun[];
-  /** Width without the trailing (hanging) spaces — used for alignment */
+  /** Width used for the alignment: without hanging spaces */
   width: number;
 }
 
@@ -112,8 +114,9 @@ export function layoutText(text: string, maxWidth: number, measurer: TextMeasure
     let content = 0;
     let hasWord = false;
 
-    const pushLine = () => {
-      lines.push({ runs: mergeRuns(runs), width: content });
+    /** `end`: last line of the paragraph — its trailing spaces count as far as they fit */
+    const pushLine = (end = false) => {
+      lines.push({ runs: mergeRuns(runs), width: end ? Math.max(content, Math.min(full, maxWidth)) : content });
       runs = [];
       full = 0;
       content = 0;
@@ -149,7 +152,7 @@ export function layoutText(text: string, maxWidth: number, measurer: TextMeasure
         hasWord = true;
       }
     }
-    pushLine();
+    pushLine(true);
   }
 
   return { lines, missing: [...missing], tooWide };
