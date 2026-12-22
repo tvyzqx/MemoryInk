@@ -1,4 +1,3 @@
-import * as zlib from 'node:zlib';
 import { PDFDocument, PDFName, PDFRawStream, PDFRef, decodePDFRawStream } from 'pdf-lib';
 
 // ============================================
@@ -16,6 +15,19 @@ import { PDFDocument, PDFName, PDFRawStream, PDFRef, decodePDFRawStream } from '
 const NEUTRAL_RGB = /(^|[\s\]>)])((?:\d*\.)?\d+)\s+\2\s+\2\s+(rg|RG)(?=[\s[<(/]|$)/g;
 /** PDFKit's form: `/DeviceRGB cs r g b scn` (stroke: CS/SCN) with three identical components */
 const NEUTRAL_RGB_SCN = /(^|[\s\]>)])\/DeviceRGB\s+(cs|CS)\s+((?:\d*\.)?\d+)\s+\3\s+\3\s+(scn|SCN)(?=[\s[<(/]|$)/g;
+
+/** Bytes ↔ string one to one (TextDecoder('latin1') would be windows-1252) */
+function latin1Decode(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 8192) out += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return out;
+}
+
+function latin1Encode(text: string): Uint8Array {
+  const out = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
+  return out;
+}
 
 export function grayNeutralOperators(content: string): { content: string; count: number } {
   let count = 0;
@@ -58,7 +70,7 @@ export async function grayNeutralColors(pdfBytes: Uint8Array): Promise<{ pdf: Ui
     if (!(stream instanceof PDFRawStream)) continue;
     let text: string;
     try {
-      text = Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1');
+      text = latin1Decode(decodePDFRawStream(stream).decode());
     } catch {
       continue; // unknown filter: leave as it is
     }
@@ -68,7 +80,8 @@ export async function grayNeutralColors(pdfBytes: Uint8Array): Promise<{ pdf: Ui
     const dict = stream.dict.clone(doc.context);
     dict.set(PDFName.of('Filter'), PDFName.of('FlateDecode'));
     dict.delete(PDFName.of('DecodeParms'));
-    doc.context.assign(ref, PDFRawStream.of(dict, zlib.deflateSync(Buffer.from(content, 'latin1'))));
+    const deflated = doc.context.flateStream(latin1Encode(content));
+    doc.context.assign(ref, PDFRawStream.of(dict, deflated.contents));
   }
 
   if (total === 0) return { pdf: pdfBytes, count: 0 };

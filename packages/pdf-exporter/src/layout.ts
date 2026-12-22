@@ -25,8 +25,10 @@ import {
   IMAGE_ROTATIONS,
   type ImageFilter,
   type ImageRotation,
+  type PaperStock,
+  type SpineModel,
 } from '@memoryink/core';
-import type { ImagePreparer } from './images.js';
+import type { ImagePreparation } from './image-types.js';
 
 // ============================================
 // Render model — what ends up on a printed page
@@ -73,7 +75,9 @@ export interface RenderPage {
 export interface LayoutContext {
   project: BookProject;
   templates: Map<string, PageTemplate>;
-  preparer: ImagePreparer;
+  preparer: ImagePreparation;
+  /** Source of an image for the preparer; null = missing (default: local file path) */
+  resolveImage?: (project: BookProject, imageId: string) => string | null;
   issues: PreflightIssue[];
   cropMarks: boolean;
   minEffectiveDpi: number;
@@ -124,7 +128,7 @@ async function layoutSlots(
         continue;
       }
 
-      const sourcePath = resolveImagePath(ctx.project, ic.imageId);
+      const sourcePath = (ctx.resolveImage ?? resolveImagePath)(ctx.project, ic.imageId);
       if (!sourcePath) {
         ctx.issues.push({
           severity: 'error',
@@ -241,7 +245,7 @@ async function layoutMaster(
       if (!ctx.issues.some((i) => i.code === issue.code && i.message === issue.message)) ctx.issues.push(issue);
     };
     const imageId = master.backgroundImageId;
-    const sourcePath = resolveImagePath(ctx.project, imageId);
+    const sourcePath = (ctx.resolveImage ?? resolveImagePath)(ctx.project, imageId);
     const placement = placeSlot({ x: 0, y: 0, width: 100, height: 100, type: 'image' }, area, bleed, edges);
     if (!sourcePath) {
       report({ severity: 'error', code: 'IMAGE_MISSING', message: `${where}: Datei des Hintergrundbilds wurde nicht gefunden.`, imageId });
@@ -374,11 +378,11 @@ export async function layoutSpread(
 }
 
 export interface CoverOptions {
-  paperStock?: import('@memoryink/core').PaperStock;
+  paperStock?: PaperStock;
   coverType?: 'softcover' | 'hardcover';
   spineWidthMm?: number;
   coverWrapMm?: number;
-  spineModel?: import('@memoryink/core').SpineModel;
+  spineModel?: SpineModel;
   panelExtraMm?: number;
   spineText?: string;
 }

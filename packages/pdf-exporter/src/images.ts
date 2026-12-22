@@ -8,10 +8,11 @@ import {
   imageDpiInRect,
   pixelsFor,
   type ImageFilter,
-  type ImageFit,
-  type ImageRotation,
   type MmRect,
 } from '@memoryink/core';
+import type { ImagePreparation, PrepareImageInput, PreparedImage } from './image-types.js';
+
+export type { ImagePreparation, PrepareImageInput, PreparedImage } from './image-types.js';
 
 // ============================================
 // Image preparation for print
@@ -27,33 +28,11 @@ import {
 // This keeps the PDF small, makes the effective resolution measurable and
 // avoids Chromium having to decode 50 MP originals.
 
-export interface PrepareImageInput {
-  sourcePath: string;
-  designRect: MmRect;
-  printRect: MmRect;
-  fit: ImageFit;
-  zoom?: number;
-  panX?: number;
-  panY?: number;
-  rotation?: ImageRotation;
-  flipX?: boolean;
-  filter?: ImageFilter;
-  /** Mix with a page colour (master background): `opacity` 0–1 of the image — no transparency in the PDF */
-  blend?: { color: string; opacity: number };
+/** Input plus the settings of the export run */
+interface PrepareJob extends PrepareImageInput {
   dpi: number;
   quality: number;
   outDir: string;
-}
-
-export interface PreparedImage {
-  path: string;
-  /** Output pixel size */
-  width: number;
-  height: number;
-  /** Effective print resolution of the source material */
-  effectiveDpi: number;
-  /** CSS object-fit to use when placing the prepared image */
-  objectFit: 'fill' | 'contain';
 }
 
 /** Oriented pixel dimensions (EXIF orientation 5–8 swaps width/height) */
@@ -74,7 +53,7 @@ export async function getOrientedSize(
  * Prepares images for one export run. Identical requests (same image, crop and
  * size) are only processed once.
  */
-export class ImagePreparer {
+export class ImagePreparer implements ImagePreparation {
   private readonly cache = new Map<string, Promise<PreparedImage>>();
 
   constructor(
@@ -83,8 +62,8 @@ export class ImagePreparer {
     private readonly quality: number,
   ) {}
 
-  prepare(input: Omit<PrepareImageInput, 'dpi' | 'quality' | 'outDir'>): Promise<PreparedImage> {
-    const full: PrepareImageInput = { ...input, dpi: this.dpi, quality: this.quality, outDir: this.outDir };
+  prepare(input: PrepareImageInput): Promise<PreparedImage> {
+    const full: PrepareJob = { ...input, dpi: this.dpi, quality: this.quality, outDir: this.outDir };
     const key = crypto
       .createHash('sha1')
       .update(
@@ -151,7 +130,7 @@ function rawInfo(info: sharp.OutputInfo): sharp.Raw {
   return { width: info.width, height: info.height, channels: info.channels as 1 | 2 | 3 | 4 };
 }
 
-async function doPrepare(input: PrepareImageInput, key: string): Promise<PreparedImage> {
+async function doPrepare(input: PrepareJob, key: string): Promise<PreparedImage> {
   const src = await openSource(input);
   const { width: srcW, height: srcH } = src;
   const outPath = path.join(input.outDir, `img-${key}.jpg`);
