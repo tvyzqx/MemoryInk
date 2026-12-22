@@ -30,6 +30,8 @@ import { pageSize, renderDocument } from './html.js';
 import { applyPageBoxes } from './boxes.js';
 import { grayNeutralColors } from './neutral-gray.js';
 import { fontCssForPages, prepareLocalFonts } from './fonts.js';
+import { renderPagesWithPdfkit, type MissingGlyphs } from './pdfkit-render.js';
+import { fileImageSource, nodeFontSource } from './font-source-node.js';
 import {
   convertToCmyk,
   effectivePdfXVersion,
@@ -204,7 +206,29 @@ function measureOverflow(): { page: string; slotId: string }[] {
     .map((box) => ({ page: box.dataset.page ?? '', slotId: box.dataset.slot ?? '' }));
 }
 
+/** Which renderer draws the pages: PDFKit (default) or Chromium (MEMORYINK_RENDERER=chrome) */
+export type PdfRenderer = 'pdfkit' | 'chrome';
+
+export function pdfRenderer(): PdfRenderer {
+  return process.env.MEMORYINK_RENDERER === 'chrome' ? 'chrome' : 'pdfkit';
+}
+
 async function renderPdf(
+  pages: RenderPage[],
+  title: string,
+  workDir: string,
+  name: string,
+  missing?: MissingGlyphs[],
+): Promise<{ pdf: Uint8Array; overflow: TextOverflow[] }> {
+  if (pdfRenderer() === 'pdfkit') {
+    const rendered = await renderPagesWithPdfkit(pages, { title, fonts: nodeFontSource, images: fileImageSource });
+    missing?.push(...rendered.missing);
+    return { pdf: rendered.pdf, overflow: rendered.overflow };
+  }
+  return renderPdfInChromium(pages, title, workDir, name);
+}
+
+async function renderPdfInChromium(
   pages: RenderPage[],
   title: string,
   workDir: string,
@@ -258,11 +282,13 @@ interface WriteOptions {
   name: 'cover' | 'content';
   cmyk: { profile: CmykProfile; pdfx: string | null } | null;
   quality: number;
+  /** Collects characters no bundled font has (PDFKit renderer) */
+  missing?: MissingGlyphs[];
 }
 
 async function writePdf(opts: WriteOptions, onProgress?: ExportOptions['onProgress']): Promise<TextOverflow[]> {
   onProgress?.({ step: 'render', part: opts.name });
-  const { pdf: rgb, overflow } = await renderPdf(opts.pages, opts.title, opts.workDir, opts.name);
+  const { pdf: rgb, overflow } = await renderPdf(opts.pages, opts.title, opts.workDir, opts.name, opts.missing);
   const geometries: PageGeometry[] = opts.pages.map((p) => p.geometry);
   const boxed = await applyPageBoxes(rgb, geometries, {
     title: opts.title,
@@ -471,6 +497,7 @@ export async function exportToPdf(
     const result: ExportResult = { pageCount: 0, reportPath, report };
 
     const overflow: TextOverflow[] = [];
+    const missing: MissingGlyphs[] = [];
     if (opts.proof) {
       const note = `KORREKTURABZUG – nicht für den Druck · ${title} · ${new Date().toLocaleDateString('de-DE')}`;
       const groups: RenderPage[][] = [];
@@ -490,7 +517,7 @@ export async function exportToPdf(
       const merged = await PDFDocument.create();
       merged.setTitle(`${title} – Korrekturabzug`);
       for (const [i, pages] of groups.entries()) {
-        const rendered = await renderPdf(pages, `${title} – Korrekturabzug`, workDir, `proof-${i}`);
+        const rendered = await renderPdf(pages, `${title} – Korrekturabzug`, workDir, `proof-${i}`, missing);
         overflow.push(...rendered.overflow);
         const doc = await PDFDocument.load(rendered.pdf);
         for (const page of await merged.copyPages(doc, doc.getPageIndices())) merged.addPage(page);
@@ -513,6 +540,7 @@ export async function exportToPdf(
         name: 'cover',
         cmyk,
         quality: opts.quality,
+        missing,
       }, options.onProgress));
       result.coverPath = coverPath;
       result.pageCount += 1;
@@ -529,13 +557,28 @@ export async function exportToPdf(
         name: 'content',
         cmyk,
         quality: opts.quality,
+        missing,
       }, options.onProgress));
       result.contentPath = contentPath;
       result.pageCount += contentPages.length;
     }
 
+    // ---- Measured while rendering: characters missing in the fonts ---------
+    for (const m of missing) {
+      const where = m.page === undefined ? 'Masterseite' : m.page === 'cover' ? 'Umschlag' : `Seite ${m.page}`;
+      const chars = m.chars.slice(0, 8).map((c) => `„${c}“`).join(', ');
+      report.issues.push({
+        severity: 'warning',
+        code: 'TEXT_GLYPH_MISSING',
+        message: `${where}: Zeichen ${chars} gibt es in der Schrift nicht — sie werden als Kästchen gedruckt.`,
+        page: m.page,
+        pageId: typeof m.page === 'number' ? project.pages[m.page - 1]?.id : undefined,
+        slotId: m.slotId,
+      });
+    }
+
     // ---- Measured while rendering: texts that do not fit their box --------
-    if (overflow.length > 0) {
+    if (overflow.length > 0 || missing.length > 0) {
       for (const o of overflow) {
         report.issues.push({
           severity: 'warning',

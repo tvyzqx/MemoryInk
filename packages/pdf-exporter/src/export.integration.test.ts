@@ -281,7 +281,8 @@ describe.skipIf(!chromeAvailable)('exportToPdf (integration)', () => {
       };
       // back panel (no blue back cover photo), spine and front panel: all the one red photo
       expect(red(0.25, 0.5)).toBe(true);
-      expect(red(0.5, 0.5)).toBe(true);
+      // spine above its text (the spine text sits in the middle)
+      expect(red(0.5, 0.15)).toBe(true);
       expect(red(0.75, 0.5)).toBe(true);
       // the photo bleeds on the outer edges, too
       expect(red(0.002, 0.5)).toBe(true);
@@ -458,10 +459,9 @@ describe.skipIf(!chromeAvailable)('exportToPdf (integration)', () => {
       expect(fonts.length, v.name).toBeGreaterThan(0);
       expect(fonts.filter((f) => f.type === 'Type3'), v.name).toEqual([]);
       expect(fonts.every((f) => f.embedded), v.name).toBe(true);
-      // latin and latin-ext subsets (Ł) of the bundled Lato Bold Italic
-      expect(fonts.map((f) => f.name), v.name).toEqual(
-        expect.arrayContaining([expect.stringMatching(/^Lato-BoldItalic-latin$/), expect.stringMatching(/^Lato-BoldItalic-latin-ext$/)]),
-      );
+      // the bundled Lato Bold Italic (latin and latin-ext subsets for „Ł“), no other font
+      expect(fonts.map((f) => f.name), v.name).toEqual(expect.arrayContaining([expect.stringMatching(/^Lato-BoldItalic/)]));
+      expect(fonts.every((f) => /^Lato-BoldItalic/.test(f.name ?? '')), v.name).toBe(true);
       if (gsAvailable) {
         // text stays extractable (ToUnicode survives)
         const { execFileSync } = await import('node:child_process');

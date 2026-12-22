@@ -531,6 +531,7 @@ export type PreflightCode =
   | 'TEXT_EMPTY'
   | 'TEXT_TOO_SMALL'
   | 'TEXT_OVERFLOW'
+  | 'TEXT_GLYPH_MISSING'
   | 'IMAGE_DUPLICATE'
   | 'PAGE_COUNT_ODD';
 

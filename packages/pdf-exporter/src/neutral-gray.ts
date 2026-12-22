@@ -14,13 +14,22 @@ import { PDFDocument, PDFName, PDFRawStream, PDFRef, decodePDFRawStream } from '
 
 /** `r g b rg|RG` with three identical components → `v g|G` */
 const NEUTRAL_RGB = /(^|[\s\]>)])((?:\d*\.)?\d+)\s+\2\s+\2\s+(rg|RG)(?=[\s[<(/]|$)/g;
+/** PDFKit's form: `/DeviceRGB cs r g b scn` (stroke: CS/SCN) with three identical components */
+const NEUTRAL_RGB_SCN = /(^|[\s\]>)])\/DeviceRGB\s+(cs|CS)\s+((?:\d*\.)?\d+)\s+\3\s+\3\s+(scn|SCN)(?=[\s[<(/]|$)/g;
 
 export function grayNeutralOperators(content: string): { content: string; count: number } {
   let count = 0;
-  const out = content.replace(NEUTRAL_RGB, (_m, pre: string, v: string, op: string) => {
-    count++;
-    return `${pre}${v} ${op === 'rg' ? 'g' : 'G'}`;
-  });
+  const out = content
+    .replace(NEUTRAL_RGB, (_m, pre: string, v: string, op: string) => {
+      count++;
+      return `${pre}${v} ${op === 'rg' ? 'g' : 'G'}`;
+    })
+    .replace(NEUTRAL_RGB_SCN, (m, pre: string, cs: string, v: string, scn: string) => {
+      // only matching pairs (cs…scn / CS…SCN): fill and stroke colour spaces are separate
+      if ((cs === 'cs') !== (scn === 'scn')) return m;
+      count++;
+      return `${pre}${v} ${cs === 'cs' ? 'g' : 'G'}`;
+    });
   return { content: out, count };
 }
 
