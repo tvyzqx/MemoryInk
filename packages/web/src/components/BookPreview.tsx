@@ -77,6 +77,8 @@ export function PageView({
                   zoom={ic.zoom}
                   panX={ic.panX}
                   panY={ic.panY}
+                  cropX={ic.cropX}
+                  cropY={ic.cropY}
                   rotation={ic.rotation}
                   flipX={ic.flipX}
                   filter={ic.filter}

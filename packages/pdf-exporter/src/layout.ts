@@ -152,6 +152,8 @@ async function layoutSlots(
           zoom: ic.zoom,
           panX: ic.panX,
           panY: ic.panY,
+          cropX: ic.cropX,
+          cropY: ic.cropY,
           rotation: IMAGE_ROTATIONS.includes(ic.rotation as ImageRotation) ? ic.rotation : undefined,
           flipX: ic.flipX === true,
           filter: IMAGE_FILTERS.includes(ic.filter as ImageFilter) ? ic.filter : undefined,

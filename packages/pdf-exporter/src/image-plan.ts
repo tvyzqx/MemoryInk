@@ -49,7 +49,7 @@ export function planImage(srcW: number, srcH: number, input: PrepareImageInput, 
   }
 
   // cover (default)
-  const crop = computeCoverCrop(srcW, srcH, designRect, printRect, input.zoom, input.panX, input.panY);
+  const crop = computeCoverCrop(srcW, srcH, designRect, printRect, input.zoom, input.panX, input.panY, input.cropX, input.cropY);
   return {
     crop,
     width: Math.min(crop.width, pixelsFor(printRect.width, dpi)),
@@ -90,6 +90,8 @@ export function prepareKey(input: PrepareImageInput): string {
     input.zoom ?? 1,
     input.panX ?? 0.5,
     input.panY ?? 0.5,
+    input.cropX ?? 0.5,
+    input.cropY ?? 0.5,
     input.rotation ?? 0,
     input.flipX ?? false,
     input.filter ?? null,

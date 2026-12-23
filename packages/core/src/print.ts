@@ -11,7 +11,7 @@
 //
 // All values in millimetres, origin top-left of the media box.
 
-import type { SlotDefinition, Size, PaperStock, ImageFit, SpineModel } from './index.js';
+import type { ImageSlotContent, SlotDefinition, Size, PaperStock, ImageFit, SpineModel } from './index.js';
 import { convertUnit, calculateSpine, PRINT_SERVICE_PRESETS, spineWidthFromModel } from './index.js';
 
 export interface MmRect {
@@ -198,12 +198,14 @@ export function computeCoverCrop(
   zoom = 1,
   panX = 0.5,
   panY = 0.5,
+  cropX = 0.5,
+  cropY = 0.5,
 ): PixelRect {
   const z = Math.max(1, zoom);
   const designAspect = designRect.width / designRect.height;
   const srcAspect = srcWidth / srcHeight;
 
-  // Base cover window (zoom 1), centered
+  // Base cover window (zoom 1), placed by cropX/cropY (default: centered)
   let baseW: number;
   let baseH: number;
   if (srcAspect > designAspect) {
@@ -213,8 +215,8 @@ export function computeCoverCrop(
     baseW = srcWidth;
     baseH = srcWidth / designAspect;
   }
-  const baseLeft = (srcWidth - baseW) / 2;
-  const baseTop = (srcHeight - baseH) / 2;
+  const baseLeft = (srcWidth - baseW) * clamp01(cropX);
+  const baseTop = (srcHeight - baseH) * clamp01(cropY);
 
   // Zoomed window inside the base window
   const winW = baseW / z;
@@ -276,8 +278,26 @@ export function coverImageTransform(
 }
 
 /**
+ * `object-position` (percent) of the unrotated image in the editor for `cropX`/`cropY`, which
+ * refer to the image as shown (rotated clockwise, then mirrored).
+ */
+export function imageObjectPosition(cropX = 0.5, cropY = 0.5, rotation = 0, flipX = false): { x: number; y: number } {
+  const x = flipX ? 1 - clamp01(cropX) : clamp01(cropX);
+  const y = clamp01(cropY);
+  const [px, py] =
+    rotation === 90 ? [y, 1 - x] : rotation === 180 ? [1 - x, 1 - y] : rotation === 270 ? [1 - y, x] : [x, y];
+  return { x: px * 100, y: py * 100 };
+}
+
+/** The image with its settings, but framed afresh: whole "cover" window, centred */
+export function resetFraming(content: ImageSlotContent): ImageSlotContent {
+  const { cropX: _x, cropY: _y, ...rest } = content;
+  return { ...rest, zoom: 1, panX: 0.5, panY: 0.5 };
+}
+
+/**
  * Source window the editor shows in a slot of `slotWidth × slotHeight` (any unit):
- * models the browser — object-fit: cover centres the scaled image in the slot, the
+ * models the browser — object-fit: cover scales the image, object-position places it (`imageObjectPosition`), the
  * transform of `coverImageTransform` scales around the centre after translating.
  * Independent of `computeCoverCrop` on purpose (tests compare both).
  */
@@ -289,12 +309,14 @@ export function editorCoverWindow(
   zoom = 1,
   panX = 0.5,
   panY = 0.5,
+  cropX = 0.5,
+  cropY = 0.5,
 ): PixelRect {
   const t = coverImageTransform(zoom, panX, panY);
-  // object-fit: cover → scale factor (slot units per source pixel), image centred
+  // object-fit: cover → scale factor (slot units per source pixel), object-position: cropX cropY
   const s = Math.max(slotWidth / srcWidth, slotHeight / srcHeight);
-  const offX = (srcWidth * s - slotWidth) / 2;
-  const offY = (srcHeight * s - slotHeight) / 2;
+  const offX = (srcWidth * s - slotWidth) * clamp01(cropX);
+  const offY = (srcHeight * s - slotHeight) * clamp01(cropY);
   // visible part of the element box: centre moved by -translate, size / scale
   const w = slotWidth / t.scale;
   const h = slotHeight / t.scale;

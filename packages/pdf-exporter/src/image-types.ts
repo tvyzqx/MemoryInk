@@ -13,6 +13,8 @@ export interface PrepareImageInput {
   zoom?: number;
   panX?: number;
   panY?: number;
+  cropX?: number;
+  cropY?: number;
   rotation?: ImageRotation;
   flipX?: boolean;
   filter?: ImageFilter;

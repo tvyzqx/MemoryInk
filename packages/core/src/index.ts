@@ -208,9 +208,15 @@ export interface ImageSlotContent extends SlotContent {
   imageId: string;
   /** Override fit mode */
   fit?: ImageFit;
-  /** Pan offset (0-1, where 0.5 is centered) */
+  /** Pan offset within the zoomed "cover" window (0-1, where 0.5 is centered) */
   panX?: number;
   panY?: number;
+  /**
+   * "cover": which part of the image fills the slot at zoom 1 (0 = left/top edge of the image,
+   * 1 = right/bottom edge; missing = centred). Moves the window over the part `cover` cuts off.
+   */
+  cropX?: number;
+  cropY?: number;
   /** Zoom level (1 = fit, >1 = zoom in) */
   zoom?: number;
   /** Clockwise rotation of the image (after EXIF orientation); zoom/pan refer to the rotated image */

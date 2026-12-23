@@ -2,7 +2,7 @@
 // Touch gestures: pinch zoom, swipe, fitting the page into the screen
 // ============================================
 
-import { panByDrag, withZoom, type ZoomPan } from './zoom-pan';
+import { panByDrag, withZoom, type Overhang, type ZoomPan } from './zoom-pan';
 
 export interface Point {
   x: number;
@@ -27,10 +27,11 @@ export function pinchZoomPan(
   currentDistance: number,
   move: { dx: number; dy: number },
   box: { width: number; height: number },
+  over: Overhang,
 ): ZoomPan {
   if (startDistance <= 0 || currentDistance <= 0) return start;
-  const zoomed = withZoom(start, (start.zoom * currentDistance) / startDistance);
-  return panByDrag(zoomed, move.dx, move.dy, box.width, box.height);
+  const zoomed = withZoom(start, (start.zoom * currentDistance) / startDistance, over);
+  return panByDrag(zoomed, move.dx, move.dy, box.width, box.height, over);
 }
 
 /** Minimum horizontal travel of a swipe (px) */

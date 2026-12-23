@@ -3,12 +3,12 @@ import { SlotView, SLOT_DRAG_TYPE, pagePoint, parseSlotDrag } from './SlotView';
 import { PageGuides } from './PageGuides';
 import { MasterLayer } from './MasterLayer';
 import { coverGuideInfo } from '../utils/cover-guides';
+import { pageSizeMm } from '../utils/slot-framing';
 import {
   getPageAt,
   masterFor,
   pageBackground,
   selectionToPageIndex,
-  sizeToMm,
   effectiveMargins,
   coverGeometryFor,
   coverSpecFor,
@@ -62,11 +62,7 @@ export function PageCanvas({ selection, selected, inSpread = false, side, fill =
   const coverSpec = isCover ? coverSpecFor(exportSettings, presetFor(exportSettings)) : null;
   // cover as one surface: back panel | spine | front panel on one canvas
   const surface = pageIndex === COVER_PAGE_INDEX && project.coverSpread === true && coverGeo ? coverGeo : null;
-  const pageMm = surface
-    ? { width: surface.trimWidth, height: surface.trimHeight }
-    : coverGeo
-      ? { width: coverGeo.frontPanel.width, height: coverGeo.frontPanel.height }
-      : sizeToMm(project.size);
+  const pageMm = pageSizeMm(project, exportSettings, pageIndex);
   const bleedMm = coverGeo ? coverGeo.wrap : project.bleed;
   const coverGuides = coverGeo && coverSpec ? coverGuideInfo(coverGeo, coverSpec, exportSettings.coverWrapMm, margins.edge) : null;
   // content pages: bound side

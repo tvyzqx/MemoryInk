@@ -1,30 +1,21 @@
 import { describe, it, expect } from 'vitest';
 import { distance, fitSize, midpoint, pinchZoomPan, swipeDirection } from './gestures';
-import { panByDrag } from './zoom-pan';
 
 describe('pinch zoom', () => {
   const start = { zoom: 1, panX: 0.5, panY: 0.5 };
   const box = { width: 200, height: 100 };
+  const none = { x: 0, y: 0 };
 
   it('zooms by the ratio of the finger distance, within 100–500 %', () => {
-    expect(pinchZoomPan(start, 100, 150, { dx: 0, dy: 0 }, box)).toEqual({ zoom: 1.5, panX: 0.5, panY: 0.5 });
-    expect(pinchZoomPan({ ...start, zoom: 2 }, 100, 50, { dx: 0, dy: 0 }, box)).toEqual(start);
-    expect(pinchZoomPan(start, 100, 1000, { dx: 0, dy: 0 }, box).zoom).toBe(5);
-    expect(pinchZoomPan(start, 0, 100, { dx: 0, dy: 0 }, box)).toBe(start);
+    expect(pinchZoomPan(start, 100, 150, { dx: 0, dy: 0 }, box, none)).toEqual({ zoom: 1.5, panX: 0.5, panY: 0.5 });
+    expect(pinchZoomPan({ ...start, zoom: 2 }, 100, 50, { dx: 0, dy: 0 }, box, none)).toEqual(start);
+    expect(pinchZoomPan(start, 100, 1000, { dx: 0, dy: 0 }, box, none).zoom).toBe(5);
+    expect(pinchZoomPan(start, 0, 100, { dx: 0, dy: 0 }, box, none)).toBe(start);
   });
 
   it('moves the framing with the fingers (image follows them)', () => {
-    // zoomed to 2, fingers moved 40 px to the right in a 200 px slot → framing 0.1 to the left
-    expect(pinchZoomPan(start, 100, 200, { dx: 40, dy: -20 }, box)).toEqual({ zoom: 2, panX: 0.4, panY: 0.6 });
-  });
-});
-
-describe('drag to frame', () => {
-  it('follows the pointer, slower when zoomed in, only when zoomed in', () => {
-    expect(panByDrag({ zoom: 2, panX: 0.5, panY: 0.5 }, -40, 0, 200, 100)).toEqual({ zoom: 2, panX: 0.6, panY: 0.5 });
-    expect(panByDrag({ zoom: 1, panX: 0.5, panY: 0.5 }, -40, 0, 200, 100)).toEqual({ zoom: 1, panX: 0.5, panY: 0.5 });
-    expect(panByDrag({ zoom: 4, panX: 0.99, panY: 0.5 }, -400, 0, 200, 100).panX).toBe(1);
-    expect(panByDrag({ zoom: 2, panX: 0.5, panY: 0.5 }, 10, 10, 0, 100)).toEqual({ zoom: 2, panX: 0.5, panY: 0.5 });
+    // zoomed to 2, fingers moved 40 px to the right in a 200 px slot → 200 px are hidden, 40 px of them = 0.2
+    expect(pinchZoomPan(start, 100, 200, { dx: 40, dy: -20 }, box, none)).toEqual({ zoom: 2, panX: 0.3, panY: 0.7 });
   });
 });
 

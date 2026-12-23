@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { coverImageTransform, type ImageFilter, type ImageFit, type ImageRotation } from '@memoryink/core';
+import { coverImageTransform, imageObjectPosition, type ImageFilter, type ImageFit, type ImageRotation } from '@memoryink/core';
 
 interface SlotImageProps {
   src: string;
@@ -9,6 +9,8 @@ interface SlotImageProps {
   zoom?: number;
   panX?: number;
   panY?: number;
+  cropX?: number;
+  cropY?: number;
   rotation?: ImageRotation;
   flipX?: boolean;
   filter?: ImageFilter;
@@ -18,14 +20,15 @@ interface SlotImageProps {
  * An image in a slot exactly as the export prints it: fit, zoom/pan (cover only),
  * rotation, mirroring and colour filter. Fills its (positioned, clipping) parent.
  *
- * The outer box carries zoom/pan in the coordinates of the displayed image
+ * `cropX`/`cropY` choose the part that `cover` shows (`object-position`). The outer box carries zoom/pan in the coordinates of the displayed image
  * (`coverImageTransform`, the formula the export uses); inside it the image is
  * rotated/mirrored. For 90°/270° the image box has the swapped proportions of the
  * slot, so that object-fit works on the unrotated image and the rotated result
  * covers the slot.
  */
-export function SlotImage({ src, fit, slotAspect, zoom = 1, panX = 0.5, panY = 0.5, rotation = 0, flipX = false, filter }: SlotImageProps) {
+export function SlotImage({ src, fit, slotAspect, zoom = 1, panX = 0.5, panY = 0.5, cropX, cropY, rotation = 0, flipX = false, filter }: SlotImageProps) {
   const t = coverImageTransform(fit === 'cover' ? zoom : 1, panX, panY);
+  const position = imageObjectPosition(cropX, cropY, rotation, flipX);
   const quarter = rotation === 90 || rotation === 270;
   const aspect = slotAspect > 0 && Number.isFinite(slotAspect) ? slotAspect : 1;
   const turn = `${flipX ? 'scaleX(-1) ' : ''}${rotation ? `rotate(${rotation}deg)` : ''}`.trim();
@@ -58,7 +61,7 @@ export function SlotImage({ src, fit, slotAspect, zoom = 1, panX = 0.5, panY = 0
         alt=""
         draggable={false}
         data-testid="slot-image"
-        style={{ ...img, objectFit: fit, display: 'block', maxWidth: 'none', userSelect: 'none' }}
+        style={{ ...img, objectFit: fit, objectPosition: fit === 'cover' ? `${position.x}% ${position.y}%` : undefined, display: 'block', maxWidth: 'none', userSelect: 'none' }}
       />
     </div>
   );

@@ -236,7 +236,7 @@ export function SlotToolbars() {
   return (
     <ImageToolbar
       pageIndex={pageIndex}
-      slotId={activeSlot.id}
+      slot={activeSlot}
       content={activeImageContent}
       slotFit={activeSlot.imageFit}
       others={otherImages}

@@ -39,6 +39,7 @@ import {
   placedImageIds,
   selectionOrder,
   selectionToPageIndex,
+  resetFraming,
   BACK_COVER_PAGE_INDEX,
   COVER_PAGE_INDEX,
   DEFAULT_COVER_SPREAD_TEMPLATE,
@@ -59,6 +60,7 @@ import {
   type StoredImage,
 } from './local-db.js';
 import { sha256Hex } from '../utils/hash.js';
+import { framingContent } from '../utils/zoom-pan.js';
 import {
   CHAPTER_TEMPLATE_ID,
   fillPageSlots,
@@ -413,6 +415,7 @@ export interface AppState {
    */
   moveSlotImage: (from: { pageIndex: number; slotId: string }, to: { pageIndex: number; slotId: string }) => void;
   setSlotText: (pageIndex: number, slotId: string, text: string) => void;
+  /** Framing (`ZoomPan`): `panX`/`panY` over the whole image, also the part "cover" cuts off */
   setSlotZoomPan: (pageIndex: number, slotId: string, zoom: number, panX: number, panY: number) => void;
   /** Rotation, mirroring and colour filter of an image slot (0 / false / undefined remove the field) */
   setSlotImageEdits: (pageIndex: number, slotId: string, edits: ImageEdits) => void;
@@ -639,6 +642,8 @@ function afterRemoval(state: Pick<AppState, 'selectedPageIndex'>, removed: numbe
 // ============================================
 
 /** Apply rotation/mirror/filter/fit changes (0, false and undefined remove the field) */
+const framingFields = (c: ImageSlotContent) => [c.zoom ?? 1, c.panX ?? 0.5, c.panY ?? 0.5, c.cropX ?? 0.5, c.cropY ?? 0.5];
+
 function applyImageEdits(current: ImageSlotContent, edits: ImageEdits): ImageSlotContent {
   const next: ImageSlotContent = { ...current };
   if ('rotation' in edits) {
@@ -1417,7 +1422,7 @@ export const useAppStore = create<AppState>()(
         pushHistory(state.project);
 
         // the image keeps its own settings, the framing starts fresh in the new slot
-        const moved = (c: ImageSlotContent, slotId: string): ImageSlotContent => ({ ...c, slotId, zoom: 1, panX: 0.5, panY: 0.5 });
+        const moved = (c: ImageSlotContent, slotId: string): ImageSlotContent => resetFraming({ ...c, slotId });
         const swapIn = target?.imageId ? moved(target, from.slotId) : null;
         let project = state.project;
         // target first, then source (same page: work on the updated page)
@@ -1600,11 +1605,14 @@ export const useAppStore = create<AppState>()(
         const page = getPageAt(state.project, pageIndex);
         if (!page) return state;
         const current = page.content.find((c) => c.slotId === slotId);
-        if (current?.type !== 'image' || (current.zoom === zoom && current.panX === panX && current.panY === panY)) return state;
+        if (current?.type !== 'image') return state;
+        const { cropX: _x, cropY: _y, ...rest } = current;
+        const next: ImageSlotContent = { ...rest, ...framingContent({ zoom, panX, panY }) };
+        if (JSON.stringify(framingFields(next)) === JSON.stringify(framingFields(current))) return state;
         // a continuous gesture (dragging, wheel, held key) is one undo step
         pushHistoryCoalesced(state.project, `zoompan:${page.id}:${slotId}`);
         const content = page.content.map((c) =>
-          c.slotId === slotId && c.type === 'image' ? { ...c, zoom, panX, panY } : c,
+          c.slotId === slotId && c.type === 'image' ? next : c,
         );
         return {
           project: { ...setPageAt(state.project, pageIndex, { ...page, content }), updatedAt: new Date() },

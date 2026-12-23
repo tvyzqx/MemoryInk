@@ -314,6 +314,29 @@ describe('editor cover window = export crop', () => {
     expect(Math.abs(ed.height - exp.height)).toBeLessThanOrEqual(1);
   });
 
+  const cropCases: [number, number, number, number, number, number, number, number, number][] = [
+    // srcW, srcH, slotW, slotH, zoom, panX, panY, cropX, cropY
+    [3000, 2000, 100, 141, 1, 0.5, 0.5, 0, 0.5],
+    [3000, 2000, 100, 141, 1, 0.5, 0.5, 1, 0.5],
+    [2000, 3000, 160, 90, 1, 0.5, 0.5, 0.5, 0.1],
+    [2000, 3000, 160, 90, 1.7, 0.2, 0.2, 0.2, 0.2],
+    [4032, 3024, 80, 200, 3.2, 1, 1, 1, 1],
+  ];
+  it.each(cropCases)('%i×%i in %i×%i mm, zoom %f, pan %f/%f, crop %f/%f', (sw, sh, w, h, z, px, py, cx, cy) => {
+    const rect = { x: 0, y: 0, width: w, height: h };
+    const exp = computeCoverCrop(sw, sh, rect, rect, z, px, py, cx, cy);
+    const ed = editorCoverWindow(sw, sh, w, h, z, px, py, cx, cy);
+    for (const side of ['left', 'top', 'width', 'height'] as const) expect(Math.abs(ed[side] - exp[side])).toBeLessThanOrEqual(1);
+  });
+
+  it('crop 0 and 1 reach the edges of the image', () => {
+    const rect = { x: 0, y: 0, width: 100, height: 100 };
+    expect(computeCoverCrop(3000, 2000, rect, rect, 1, 0.5, 0.5, 0)).toEqual({ left: 0, top: 0, width: 2000, height: 2000 });
+    expect(computeCoverCrop(3000, 2000, rect, rect, 1, 0.5, 0.5, 1)).toEqual({ left: 1000, top: 0, width: 2000, height: 2000 });
+    const zoomed = computeCoverCrop(3000, 2000, rect, rect, 2, 1, 1, 1, 1);
+    expect([zoomed.left + zoomed.width, zoomed.top + zoomed.height]).toEqual([3000, 2000]);
+  });
+
   it('no translation without zoom, pan clamped', () => {
     expect(coverImageTransform(1, 0, 1)).toEqual({ scale: 1, translateX: 0, translateY: 0 });
     expect(coverImageTransform(2, -3, 7)).toEqual({ scale: 2, translateX: 25, translateY: -25 });

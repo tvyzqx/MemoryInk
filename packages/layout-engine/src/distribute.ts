@@ -1,6 +1,7 @@
 import {
   getImageOrientation,
   remapPageContent,
+  resetFraming,
   type AnySlotContent,
   type ImageOrientation,
   type ImageSlotContent,
@@ -121,7 +122,7 @@ function matchItems(slots: SlotDefinition[], items: Item[], size: PageSize): Map
 /** Slot content for an item: unchanged in its own slot, else the edits stay and the framing starts fresh */
 function contentFor(item: Item, slotId: string, pageId: string | undefined): ImageSlotContent {
   if (item.content && item.content.slotId === slotId && item.pageId === pageId) return item.content;
-  if (item.content) return { ...item.content, slotId, zoom: 1, panX: 0.5, panY: 0.5 };
+  if (item.content) return resetFraming({ ...item.content, slotId });
   return { slotId, type: 'image', imageId: item.img.id, panX: 0.5, panY: 0.5, zoom: 1 };
 }
 

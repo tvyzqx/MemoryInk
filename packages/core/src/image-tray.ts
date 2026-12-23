@@ -1,6 +1,7 @@
 import type { AnySlotContent, BookProject, ImageSlotContent, Page, PageTemplate, Position, SlotDefinition } from './index.js';
 import { masterImageIds } from './masters.js';
 import { allPages } from './pages.js';
+import { resetFraming } from './print.js';
 
 type PagesOf = Pick<BookProject, 'cover' | 'backCover' | 'pages' | 'masters'>;
 
@@ -139,7 +140,7 @@ export function remapPageContent(page: Page, from: PageTemplate | undefined, to:
       taken.add(slot.id);
       result.push(
         c.type === 'image'
-          ? ({ ...(c as ImageSlotContent), slotId: slot.id, zoom: 1, panX: 0.5, panY: 0.5 } as ImageSlotContent)
+          ? resetFraming({ ...(c as ImageSlotContent), slotId: slot.id })
           : { ...c, slotId: slot.id },
       );
     } else if (c.type === 'text') leftoverText.push(c);

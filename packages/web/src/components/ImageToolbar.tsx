@@ -1,10 +1,11 @@
-import type { ImageFilter, ImageFit, ImageRotation, ImageSlotContent } from '@memoryink/core';
-import { MAX_ZOOM, MIN_ZOOM, isCentred, withZoom, zoomPanOf, type ZoomPan } from '../utils/zoom-pan';
+import type { ImageFilter, ImageFit, ImageRotation, ImageSlotContent, SlotDefinition } from '@memoryink/core';
+import { MAX_ZOOM, MIN_ZOOM, canFrame, isCentred, withZoom, zoomPanOf, type ZoomPan } from '../utils/zoom-pan';
+import { slotOverhang } from '../utils/slot-framing';
 import { useAppStore, type ImageEdits } from '../store';
 
 interface ImageToolbarProps {
   pageIndex: number;
-  slotId: string;
+  slot: SlotDefinition;
   content: ImageSlotContent;
   /** Fit of the template slot (default when the content has no own fit) */
   slotFit?: ImageFit;
@@ -26,9 +27,14 @@ const FILTERS: { value: ImageFilter | ''; label: string }[] = [
 ];
 
 /** Rotate, mirror and tone the image of the active slot (applied the same way in the PDF) */
-export function ImageToolbar({ pageIndex, slotId, content, slotFit, others = [] }: ImageToolbarProps) {
+export function ImageToolbar({ pageIndex, slot, content, slotFit, others = [] }: ImageToolbarProps) {
   const setSlotsImageEdits = useAppStore((s) => s.setSlotsImageEdits);
   const setSlotZoomPan = useAppStore((s) => s.setSlotZoomPan);
+  const setPlacing = useAppStore((s) => s.setPlacing);
+  const project = useAppStore((s) => s.project);
+  const exportSettings = useAppStore((s) => s.exportSettings);
+  const slotId = slot.id;
+  const over = project ? slotOverhang(project, exportSettings, pageIndex, slot, content) : { x: 0, y: 0 };
   const rotation = content.rotation ?? 0;
   const all = [{ slotId, content, slotFit }, ...others];
   const multiple = others.length > 0;
@@ -45,11 +51,10 @@ export function ImageToolbar({ pageIndex, slotId, content, slotFit, others = [] 
   // 'fill' is only offered where a template (or an older project) uses it
   const fits = fit === 'fill' || defaultFit === 'fill' ? [...FITS, FILL] : FITS;
 
-  const zoomPan = zoomPanOf(content);
+  const zoomPan = zoomPanOf(content, over);
   const apply = (next: ZoomPan) => setSlotZoomPan(pageIndex, slotId, next.zoom, next.panX, next.panY);
-  // back at 100 %: centre again (same as the mouse wheel)
-  const setZoom = (next: number) => apply(withZoom(zoomPan, next));
-  const canCentre = fit === 'cover' && !multiple && zoom > 1 && !isCentred(zoomPan);
+  const setZoom = (next: number) => apply(withZoom(zoomPan, next, over));
+  const canCentre = fit === 'cover' && !multiple && canFrame(zoom, over) && !isCentred(zoomPan);
   const edited = all.some((s) => (s.content.rotation ?? 0) !== 0 || s.content.flipX || s.content.filter);
 
   return (
@@ -123,7 +128,7 @@ export function ImageToolbar({ pageIndex, slotId, content, slotFit, others = [] 
           multiple
             ? 'Zoom gilt je Bild — nur bei einem ausgewählten Bild'
             : fit === 'cover'
-              ? 'Zoom (auch per Mausrad oder Tasten + / − / 0); Ausschnitt mit der Maus oder den Pfeiltasten verschieben'
+              ? 'Zoom (auch per Mausrad oder Tasten + / − / 0); Ausschnitt durch Ziehen am Bild oder mit den Pfeiltasten verschieben'
               : 'Zoom nur bei „Füllen“'
         }
       >
@@ -171,6 +176,17 @@ export function ImageToolbar({ pageIndex, slotId, content, slotFit, others = [] 
         ))}
       </select>
       <span className="text-toolbar-separator" />
+      {/* dragging the selected image moves its framing: swapping gets its own button */}
+      <button
+        className="text-toolbar-btn image-swap"
+        data-testid="image-swap"
+        title="Bild in einen anderen Bildplatz setzen oder mit ihm tauschen: danach den Platz anklicken"
+        onClick={() => setPlacing({ kind: 'slot', pageIndex, slotId })}
+        disabled={multiple}
+        style={{ width: 'auto', padding: '0 0.5rem', fontSize: '0.75rem' }}
+      >
+        Tauschen
+      </button>
       {/* always takes its space (hidden while unedited): the toolbar must not change its width
           and wrapping from image to image */}
       <button

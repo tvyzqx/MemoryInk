@@ -1,5 +1,5 @@
 import { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
-import { ZOOM_STEP, panByDrag, withZoom, type ZoomPan } from '../utils/zoom-pan';
+import { CENTRED, ZOOM_STEP, canFrame, overhangOf, panByDrag, withZoom, zoomPanOf, type ZoomPan } from '../utils/zoom-pan';
 import { distance, midpoint, pinchZoomPan, type Point } from '../utils/gestures';
 import {
   BACK_COVER_EDGES,
@@ -42,6 +42,9 @@ export function parseSlotDrag(data: string): { pageIndex: number; slotId: string
   }
 }
 
+/** Movement (px) from which a pressed pointer drags */
+const DRAG_THRESHOLD = 3;
+
 interface SlotViewProps {
   slot: SlotDefinition;
   image: ProjectImage | null;
@@ -81,16 +84,20 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
   const [isPanning, setIsPanning] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [dropHover, setDropHover] = useState(false);
-  const panStart = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
 
   const imageContent = content?.type === 'image' ? content as ImageSlotContent : null;
   const textContent = content?.type === 'text' ? content as TextSlotContent : null;
-  const zoom = imageContent?.zoom ?? 1;
-  const panX = imageContent?.panX ?? 0.5;
-  const panY = imageContent?.panY ?? 0.5;
+  const slotAspect = (slot.width * pageMm.width) / (slot.height * pageMm.height);
   // Same fit as the export: content override, then template, then cover.
   // Zoom/pan only apply to cover (the export ignores them for contain/fill).
   const fit = imageContent?.fit ?? slot.imageFit ?? 'cover';
+
+  // What "cover" cuts off and the framing across the whole image
+  const over = useMemo(
+    () => overhangOf(image?.metadata.width ?? 0, image?.metadata.height ?? 0, imageContent?.rotation, slotAspect),
+    [image?.metadata.width, image?.metadata.height, imageContent?.rotation, slotAspect],
+  );
+  const { zoom, panX, panY } = zoomPanOf(imageContent ?? {}, over);
 
   // Effective print resolution — same computation as the export preflight
   // (a slot rotation of 90°/270° swaps the proportions the slot sees)
@@ -233,36 +240,16 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
     e.preventDefault();
     e.stopPropagation();
 
-    const next = withZoom({ zoom, panX, panY }, zoom + (e.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP));
+    const next = withZoom({ zoom, panX, panY }, zoom + (e.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP), over);
     setSlotZoomPan(pageIndex, slot.id, next.zoom, next.panX, next.panY);
-  }, [image, slot.type, slot.id, fit, zoom, panX, panY, pageIndex, setSlotZoomPan]);
+  }, [image, slot.type, slot.id, fit, zoom, panX, panY, over, pageIndex, setSlotZoomPan]);
 
-  const handleMouseDown = useCallback((e: React.MouseEvent) => {
-    if (slot.type !== 'image' || !isActive || zoom <= 1) return;
-    e.preventDefault();
-    setIsPanning(true);
-    panStart.current = { x: e.clientX, y: e.clientY, panX, panY };
-  }, [slot.type, isActive, zoom, panX, panY]);
-
-  const handleMouseMove = useCallback((e: React.MouseEvent) => {
-    if (!isPanning || !panStart.current || !containerRef.current) return;
-
-    const rect = containerRef.current.getBoundingClientRect();
-    const start = panStart.current;
-    const next = panByDrag({ zoom, panX: start.panX, panY: start.panY }, e.clientX - start.x, e.clientY - start.y, rect.width, rect.height);
-    setSlotZoomPan(pageIndex, slot.id, next.zoom, next.panX, next.panY);
-  }, [isPanning, zoom, pageIndex, slot.id, setSlotZoomPan]);
-
-  const handleMouseUp = useCallback(() => {
-    setIsPanning(false);
-    panStart.current = null;
-  }, []);
-
-  // Touch: one finger moves the framing (when zoomed in), two fingers pinch to zoom.
-  // Only on the selected image of a "Füllen" slot — elsewhere the touches swipe or select.
+  // Framing: the mouse or one finger moves the selected image of a "Füllen" slot, two fingers
+  // pinch to zoom. On other images the touches swipe or select, the mouse drags to another slot.
   const zoomable = slot.type === 'image' && !!image && isActive && fit === 'cover';
+  const movable = zoomable && canFrame(zoom, over);
   const touches = useRef(new Map<number, Point>());
-  const gesture = useRef<{ start: ZoomPan; from: Point; startDistance: number } | null>(null);
+  const gesture = useRef<{ start: ZoomPan; from: Point; startDistance: number; moving: boolean } | null>(null);
 
   /** (Re)start the gesture from the current fingers: one finger pans, two pinch */
   const beginGesture = useCallback((current: ZoomPan) => {
@@ -273,49 +260,62 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
     }
     const [a, b] = pts as [Point, Point | undefined];
     gesture.current = b
-      ? { start: current, from: midpoint(a, b), startDistance: distance(a, b) }
-      : { start: current, from: a, startDistance: 0 };
+      ? { start: current, from: midpoint(a, b), startDistance: distance(a, b), moving: true }
+      : { start: current, from: a, startDistance: 0, moving: false };
   }, []);
 
   const handlePointerDown = useCallback((e: React.PointerEvent) => {
-    if (e.pointerType === 'mouse' || !zoomable) return;
+    if (!zoomable) return;
+    // Shift/Ctrl-click selects several images
+    if (e.pointerType === 'mouse' && (!movable || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey)) return;
     e.stopPropagation(); // no swipe to the next page
     e.currentTarget.setPointerCapture?.(e.pointerId);
     touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     beginGesture({ zoom, panX, panY });
-  }, [zoomable, zoom, panX, panY, beginGesture]);
+  }, [zoomable, movable, zoom, panX, panY, beginGesture]);
 
   const handlePointerMove = useCallback((e: React.PointerEvent) => {
-    if (e.pointerType === 'mouse' || !touches.current.has(e.pointerId) || !gesture.current || !containerRef.current) return;
+    if (!touches.current.has(e.pointerId) || !gesture.current || !containerRef.current) return;
     touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const pts = [...touches.current.values()];
     const g = gesture.current;
-    const rect = containerRef.current.getBoundingClientRect();
-    const box = { width: rect.width, height: rect.height };
+    const box = { width: containerRef.current.offsetWidth, height: containerRef.current.offsetHeight };
+    // movement along the edges of a tilted slot
+    const angle = (-(slot.rotation ?? 0) * Math.PI) / 180;
+    const along = (dx: number, dy: number) => ({
+      dx: dx * Math.cos(angle) - dy * Math.sin(angle),
+      dy: dx * Math.sin(angle) + dy * Math.cos(angle),
+    });
     let next: ZoomPan;
     if (pts.length >= 2 && g.startDistance > 0) {
       const mid = midpoint(pts[0]!, pts[1]!);
-      next = pinchZoomPan(g.start, g.startDistance, distance(pts[0]!, pts[1]!), { dx: mid.x - g.from.x, dy: mid.y - g.from.y }, box);
+      next = pinchZoomPan(g.start, g.startDistance, distance(pts[0]!, pts[1]!), along(mid.x - g.from.x, mid.y - g.from.y), box, over);
     } else {
-      next = panByDrag(g.start, pts[0]!.x - g.from.x, pts[0]!.y - g.from.y, box.width, box.height);
+      // a click with a slightly moving pointer is no drag
+      if (!g.moving && distance(pts[0]!, g.from) < DRAG_THRESHOLD) return;
+      if (!g.moving) setIsPanning(true);
+      g.moving = true;
+      const { dx, dy } = along(pts[0]!.x - g.from.x, pts[0]!.y - g.from.y);
+      next = panByDrag(g.start, dx, dy, box.width, box.height, over);
     }
     setSlotZoomPan(pageIndex, slot.id, next.zoom, next.panX, next.panY);
-  }, [pageIndex, slot.id, setSlotZoomPan]);
+  }, [pageIndex, slot.id, slot.rotation, over, setSlotZoomPan]);
 
   const handlePointerEnd = useCallback((e: React.PointerEvent) => {
     if (!touches.current.delete(e.pointerId)) return;
+    setIsPanning(false);
     // a finger lifted: continue with the remaining one from the current framing
     beginGesture({ zoom, panX, panY });
   }, [zoom, panX, panY, beginGesture]);
 
   const handleReset = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
-    setSlotZoomPan(pageIndex, slot.id, 1, 0.5, 0.5);
+    setSlotZoomPan(pageIndex, slot.id, CENTRED.zoom, CENTRED.panX, CENTRED.panY);
   }, [pageIndex, slot.id, setSlotZoomPan]);
 
 
-  // An image can be dragged to another slot — except while it is being panned
-  const canDrag = slot.type === 'image' && !!image && !(isActive && fit === 'cover' && zoom > 1);
+  // An image can be dragged to another slot — unless dragging moves its framing
+  const canDrag = slot.type === 'image' && !!image && !movable;
   const handleDragStart = useCallback(
     (e: React.DragEvent) => {
       e.dataTransfer.setData(SLOT_DRAG_TYPE, JSON.stringify({ pageIndex, slotId: slot.id }));
@@ -326,7 +326,7 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
 
   const getCursor = () => {
     if (slot.type === 'text') return isEditing ? 'text' : 'pointer';
-    if (isActive && zoom > 1) return isPanning ? 'grabbing' : 'grab';
+    if (movable) return isPanning ? 'grabbing' : 'grab';
     return 'pointer';
   };
 
@@ -367,10 +367,8 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
       onWheel={handleWheel}
-      onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
-      onMouseLeave={handleMouseUp}
+      // no text selection while the image is dragged
+      onMouseDown={movable ? (e) => e.preventDefault() : undefined}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerEnd}
@@ -386,10 +384,12 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
         <SlotImage
           src={image.metadata.path}
           fit={fit}
-          slotAspect={(slot.width * pageMm.width) / (slot.height * pageMm.height)}
-          zoom={zoom}
-          panX={panX}
-          panY={panY}
+          slotAspect={slotAspect}
+          zoom={imageContent?.zoom}
+          panX={imageContent?.panX}
+          panY={imageContent?.panY}
+          cropX={imageContent?.cropX}
+          cropY={imageContent?.cropY}
           rotation={imageContent?.rotation}
           flipX={imageContent?.flipX}
           filter={imageContent?.filter}
@@ -468,8 +468,8 @@ export function SlotView({ slot, image, content, pageIndex, onDrop, onDragOver, 
 
       {isActive && slot.type === 'image' && fit === 'cover' && zoom <= 1 && image && (
         <div className="slot-zoom-hint">
-          <span className="hint-fine">Scrollen zum Zoomen</span>
-          <span className="hint-coarse">Mit zwei Fingern zoomen</span>
+          <span className="hint-fine">{movable ? 'Ziehen: Ausschnitt · Scrollen: Zoom' : 'Scrollen zum Zoomen'}</span>
+          <span className="hint-coarse">{movable ? 'Schieben: Ausschnitt · zwei Finger: Zoom' : 'Mit zwei Fingern zoomen'}</span>
         </div>
       )}
     </div>

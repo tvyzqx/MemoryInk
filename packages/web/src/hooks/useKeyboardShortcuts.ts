@@ -1,31 +1,32 @@
 import { getPageAt, selectionToPageIndex, type ImageSlotContent } from '@memoryink/core';
 import { useEffect } from 'react';
 import { useAppStore, type AppState } from '../store';
-import { PAN_STEP, PAN_STEP_FINE, ZOOM_STEP, panBy, withZoom, zoomPanOf, type ZoomPan } from '../utils/zoom-pan';
+import { PAN_STEP, PAN_STEP_FINE, ZOOM_STEP, CENTRED, canFrame, panBy, withZoom, zoomPanOf, type Overhang, type ZoomPan } from '../utils/zoom-pan';
+import { slotOverhang } from '../utils/slot-framing';
 
 /** The single selected image slot of the page if its image can be zoomed ("Füllen") */
-function zoomableSlot(state: AppState): { pageIndex: number; slotId: string; content: ImageSlotContent } | null {
+function zoomableSlot(state: AppState): { pageIndex: number; slotId: string; content: ImageSlotContent; over: Overhang } | null {
   if (state.step !== 'edit' || !state.project || !state.activeSlotId || state.extraSlotIds.length > 0) return null;
   const pageIndex = selectionToPageIndex(state.selectedPageIndex);
   const page = getPageAt(state.project, pageIndex);
   const content = page?.content.find((c) => c.slotId === state.activeSlotId);
   if (!page || content?.type !== 'image' || !content.imageId) return null;
-  const slotFit = state.pageTemplates.find((t) => t.id === page.templateId)?.slots.find((s) => s.id === content.slotId)?.imageFit;
-  if ((content.fit ?? slotFit ?? 'cover') !== 'cover') return null;
-  return { pageIndex, slotId: content.slotId, content };
+  const slot = state.pageTemplates.find((t) => t.id === page.templateId)?.slots.find((s) => s.id === content.slotId);
+  if (!slot || (content.fit ?? slot.imageFit ?? 'cover') !== 'cover') return null;
+  return { pageIndex, slotId: content.slotId, content, over: slotOverhang(state.project, state.exportSettings, pageIndex, slot, content) };
 }
 
-/** Zoom keys (+ / − / 0) and arrow keys (framing, when zoomed in) for the selected image */
-function zoomPanKey(e: KeyboardEvent, current: ZoomPan): ZoomPan | null {
+/** Zoom keys (+ / − / 0) and arrow keys (framing, when part of the image is hidden) for the selected image */
+function zoomPanKey(e: KeyboardEvent, current: ZoomPan, over: Overhang): ZoomPan | null {
   if (e.ctrlKey || e.metaKey || e.altKey) return null;
-  if (e.key === '+' || e.key === '=') return withZoom(current, current.zoom + ZOOM_STEP);
-  if (e.key === '-') return withZoom(current, current.zoom - ZOOM_STEP);
-  if (e.key === '0') return withZoom(current, 1);
-  if (current.zoom <= 1 || !e.key.startsWith('Arrow')) return null;
+  if (e.key === '+' || e.key === '=') return withZoom(current, current.zoom + ZOOM_STEP, over);
+  if (e.key === '-') return withZoom(current, current.zoom - ZOOM_STEP, over);
+  if (e.key === '0') return CENTRED;
+  if (!canFrame(current.zoom, over) || !e.key.startsWith('Arrow')) return null;
   const step = e.shiftKey ? PAN_STEP_FINE : PAN_STEP;
   const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
   const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
-  return panBy(current, dx, dy);
+  return panBy(current, dx, dy, over);
 }
 
 export function useKeyboardShortcuts() {
@@ -126,7 +127,7 @@ export function useKeyboardShortcuts() {
       // Selected image: zoom with + / − / 0, move the framing with the arrow keys
       const zoomable = zoomableSlot(state);
       if (zoomable) {
-        const next = zoomPanKey(e, zoomPanOf(zoomable.content));
+        const next = zoomPanKey(e, zoomPanOf(zoomable.content, zoomable.over), zoomable.over);
         if (next) {
           e.preventDefault();
           state.setSlotZoomPan(zoomable.pageIndex, zoomable.slotId, next.zoom, next.panX, next.panY);

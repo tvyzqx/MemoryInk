@@ -59,6 +59,14 @@ describe('moveSlotImage', () => {
     expect(slot(0, 'a')!.imageId).toBe('i1');
   });
 
+  it('starts with a centred framing in the new slot', () => {
+    state().setSlotZoomPan(0, 'b', 1, 0, 0.5);
+    expect(slot(0, 'b')!.cropX).toBe(0);
+    state().moveSlotImage({ pageIndex: 0, slotId: 'b' }, { pageIndex: 1, slotId: 'a' });
+    expect(slot(1, 'a')).toEqual({ slotId: 'a', type: 'image', imageId: 'i2', zoom: 1, panX: 0.5, panY: 0.5 });
+    expect(slot(1, 'a')).not.toHaveProperty('cropX');
+  });
+
   it('moves to an empty slot on another page (the source becomes empty)', () => {
     state().moveSlotImage({ pageIndex: 0, slotId: 'b' }, { pageIndex: 1, slotId: 'a' });
     expect(slot(1, 'a')!.imageId).toBe('i2');
@@ -267,8 +275,14 @@ describe('zoom and framing in the undo history', () => {
     state().undo();
     expect(slot(0, 'b')).toMatchObject({ zoom: 1.5, panX: 0.3, panY: 0.3 });
     expect(state().canUndo()).toBe(false);
+    // the framing covers the whole image, also the part "cover" cuts off
+    state().setSlotZoomPan(0, 'b', 1.5, 0.3, 0.5);
+    expect(slot(0, 'b')).toMatchObject({ zoom: 1.5, panX: 0.3, cropX: 0.3, panY: 0.5 });
+    expect(slot(0, 'b')).not.toHaveProperty('cropY');
+    state().undo();
     // unchanged values: no undo step
-    state().setSlotZoomPan(0, 'b', 1.5, 0.3, 0.3);
+    state().setSlotZoomPan(0, 'b', 1.5, 0.5, 0.5);
+    state().undo();
     expect(state().canUndo()).toBe(false);
   });
 

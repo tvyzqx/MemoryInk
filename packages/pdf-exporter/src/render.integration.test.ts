@@ -349,6 +349,23 @@ describe.skipIf(!chromeAvailable || !gsAvailable)('PDF comparison (Ghostscript r
     expect(dist(at(r, 180, 140), sp.tl!)).toBeLessThan(6);
   }, 120_000);
 
+  it('framing at 100 %: the part "cover" cuts off can be moved into the slot', async () => {
+    const cropped: BookProject = {
+      ...project,
+      pages: [
+        { id: 'c1', templateId: 'cmp', content: [{ slotId: 'zoom', type: 'image', imageId: 'quad', zoom: 1, panX: 0.2, panY: 0.5, cropX: 0.2 }] },
+        { id: 'c2', templateId: 'cmp', content: [{ slotId: 'zoom', type: 'image', imageId: 'quad', cropY: 0.2, rotation: 90, flipX: true }] },
+      ],
+    };
+    const res = await exportToPdf(cropped, templates, path.join(dir, 'crop'), { target: 'content', includeCropMarks: true });
+    // slot (10,90)-(90,170); 800 of 1600 px hidden, 160 of them on the left → middle of the image at 640 / 800
+    const a = await renderPage(res.contentPath!, 1);
+    expect(Math.abs(edge(a, PALETTE, { y: 110 }, [40, 89], 'tl', 'tr')! - 74)).toBeLessThan(0.3);
+    // transposed image: the same from the top
+    const b = await renderPage(res.contentPath!, 2);
+    expect(Math.abs(edge(b, PALETTE, { x: 30 }, [100, 169], 'tl', 'tr')! - 154)).toBeLessThan(0.3);
+  }, 120_000);
+
   it('proof (Korrekturabzug): one RGB PDF, cover + spreads in trim size, note only below the page', async () => {
     const res = await exportToPdf(project, templates, path.join(dir, 'proof'), {
       proof: true,
