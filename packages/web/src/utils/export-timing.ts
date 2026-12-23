@@ -3,7 +3,8 @@
  * localStorage of this device; exports of other sizes are scaled by the number of pages.
  */
 
-export type ExportKind = 'print' | 'proof';
+/** `-device`: made on this device, otherwise on the server */
+export type ExportKind = 'print' | 'proof' | 'print-device' | 'proof-device';
 
 interface Timing {
   ms: number;

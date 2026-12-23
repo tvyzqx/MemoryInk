@@ -273,7 +273,13 @@ function drawCropMarks(doc: Doc, page: RenderPage): void {
 
 /** Render pages into one PDF (pages may differ in size) */
 export async function renderPagesWithPdfkit(pages: RenderPage[], opts: PdfkitRenderOptions): Promise<PdfkitRenderResult> {
-  const doc = new PDFDocument({ autoFirstPage: false, pdfVersion: '1.4', info: { Title: opts.title, Creator: 'MemoryInk' } });
+  const doc = new PDFDocument({
+    autoFirstPage: false,
+    pdfVersion: '1.4',
+    info: { Title: opts.title, Creator: 'MemoryInk' },
+    // no initial Helvetica: never used, and the browser build of PDFKit does not include it
+    font: null as unknown as string,
+  });
   const chunks: Uint8Array[] = [];
   doc.on('data', (chunk: Uint8Array) => chunks.push(chunk));
   const ended = new Promise<void>((resolve, reject) => {

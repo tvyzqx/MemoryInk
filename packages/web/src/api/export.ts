@@ -24,6 +24,8 @@ export interface ExportResult {
     /** Proof PDF (Korrekturabzug) — only for `proof: true` */
     proof?: string | null;
   };
+  /** Set for exports made on this device: the URLs are object URLs and carry no file name */
+  fileNames?: { cover?: string; content?: string; proof?: string; report: string };
 }
 
 /** Step of a running export on the server (mirrors ExportStepProgress in pdf-exporter) */
@@ -37,6 +39,8 @@ export type ExportProgress =
   /** Images collected and uploaded (local export) */
   | { phase: 'upload'; done: number; total: number }
   | { phase: 'queued'; position: number }
+  /** Images cropped and scaled (export on this device) */
+  | { phase: 'images'; done: number; total: number }
   | { phase: 'render'; step?: ServerExportStep };
 
 /** The user cancelled the export („Abbrechen“) */
@@ -210,6 +214,45 @@ export async function waitForExportJob(
 }
 
 /**
+ * Originals of the images used in the book. Previews of synced projects are never exported;
+ * images without an original are left out — the preflight reports them as IMAGE_MISSING.
+ */
+export async function* originalImages(
+  project: BookProject,
+  signal?: AbortSignal,
+): AsyncGenerator<{ id: string; blob: Blob; filename: string }> {
+  const used = usedImageIds(project);
+
+  // 1. Local originals from IndexedDB
+  const stored = await getProjectImageBlobs(project.id);
+  const attached = new Set<string>();
+  const previews = new Set(stored.filter((img) => img.preview).map((img) => img.id));
+  for (const img of stored) {
+    checkCancelled(signal);
+    if (!used.has(img.id) || img.preview) continue;
+    attached.add(img.id);
+    yield { id: img.id, blob: img.blob, filename: img.filename };
+  }
+
+  // 2. Remote images (immich, Google Photos, Dropbox, WebDAV …)
+  for (const image of project.images) {
+    // An image with a preview only shows the preview's object URL — reported as missing instead
+    if (!used.has(image.id) || attached.has(image.id) || previews.has(image.id)) continue;
+    checkCancelled(signal);
+    const url = image.metadata.path;
+    if (!url || !/^(https?:|blob:|data:)/.test(url)) continue;
+    let blob: Blob | null = null;
+    try {
+      const res = isApiUrl(url) ? await apiFetch(url, { signal }) : await fetch(url, { credentials: 'include', signal });
+      if (res.ok) blob = await res.blob();
+    } catch {
+      checkCancelled(signal);
+    }
+    if (blob) yield { id: image.id, blob, filename: image.metadata.filename };
+  }
+}
+
+/**
  * Export a project to print-ready PDFs (local-first flow).
  * Creates an upload on the server, sends the used image blobs in packages below the proxy
  * limit, then starts the export job with project JSON, settings and the used templates.
@@ -253,35 +296,7 @@ export async function exportProject(
       batchCount++;
     };
 
-    // 1. Local originals from IndexedDB (previews of synced projects are never exported)
-    const stored = await getProjectImageBlobs(project.id);
-    const attached = new Set<string>();
-    const previews = new Set(stored.filter((img) => img.preview).map((img) => img.id));
-    for (const img of stored) {
-      checkCancelled(signal);
-      if (!used.has(img.id) || img.preview) continue;
-      await add(img.id, img.blob, img.filename);
-      attached.add(img.id);
-    }
-
-    // 2. Remote images (immich, Google Photos, Dropbox, WebDAV …)
-    for (const image of project.images) {
-      // An image with a preview only shows the preview's object URL — reported as missing instead
-      if (!used.has(image.id) || attached.has(image.id) || previews.has(image.id)) continue;
-      checkCancelled(signal);
-      const url = image.metadata.path;
-      if (!url || !/^(https?:|blob:|data:)/.test(url)) continue;
-      try {
-        const res = isApiUrl(url) ? await apiFetch(url, { signal }) : await fetch(url, { credentials: 'include', signal });
-        if (res.ok) {
-          await add(image.id, await res.blob(), image.metadata.filename);
-          attached.add(image.id);
-        }
-      } catch {
-        checkCancelled(signal);
-        // Reported by the server preflight as IMAGE_MISSING
-      }
-    }
+    for await (const { id, blob, filename } of originalImages(project, signal)) await add(id, blob, filename);
     await flush();
     // images that could not be read count as handled (the preflight reports them)
     onProgress?.({ phase: 'upload', done: total, total });
@@ -335,8 +350,9 @@ export async function exportProjectOnServer(
   return waitForExportJob(job, onProgress, signal);
 }
 
-/** Absolute download URL for a path returned by the API */
+/** Absolute download URL for a path returned by the API (object URLs stay as they are) */
 export function getDownloadUrl(path: string): string {
+  if (path.startsWith('blob:')) return path;
   return `${API_BASE}${path}`;
 }
 

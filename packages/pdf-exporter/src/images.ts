@@ -1,15 +1,8 @@
 import sharp from 'sharp';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
-import {
-  IMAGE_FILTER_MATRICES,
-  computeCoverCrop,
-  effectiveDpi,
-  imageDpiInRect,
-  pixelsFor,
-  type ImageFilter,
-  type MmRect,
-} from '@memoryink/core';
+import { IMAGE_FILTER_MATRICES, type ImageFilter } from '@memoryink/core';
+import { hexToRgb, jpegQualityFor, planImage, prepareKey } from './image-plan.js';
 import type { ImagePreparation, PrepareImageInput, PreparedImage } from './image-types.js';
 
 export type { ImagePreparation, PrepareImageInput, PreparedImage } from './image-types.js';
@@ -64,25 +57,7 @@ export class ImagePreparer implements ImagePreparation {
 
   prepare(input: PrepareImageInput): Promise<PreparedImage> {
     const full: PrepareJob = { ...input, dpi: this.dpi, quality: this.quality, outDir: this.outDir };
-    const key = crypto
-      .createHash('sha1')
-      .update(
-        JSON.stringify([
-          full.sourcePath,
-          round(full.designRect),
-          round(full.printRect),
-          full.fit,
-          full.zoom ?? 1,
-          full.panX ?? 0.5,
-          full.panY ?? 0.5,
-          full.rotation ?? 0,
-          full.flipX ?? false,
-          full.filter ?? null,
-          full.blend ?? null,
-        ]),
-      )
-      .digest('hex')
-      .slice(0, 16);
+    const key = crypto.createHash('sha1').update(prepareKey(full)).digest('hex').slice(0, 16);
 
     let pending = this.cache.get(key);
     if (!pending) {
@@ -132,44 +107,19 @@ function rawInfo(info: sharp.OutputInfo): sharp.Raw {
 
 async function doPrepare(input: PrepareJob, key: string): Promise<PreparedImage> {
   const src = await openSource(input);
-  const { width: srcW, height: srcH } = src;
   const outPath = path.join(input.outDir, `img-${key}.jpg`);
-  const { printRect } = input;
-  const out = (pipeline: sharp.Sharp) => finish(pipeline, outPath, input.quality, input.filter, input.blend);
+  const plan = planImage(src.width, src.height, input, input.dpi);
 
-  if (input.fit === 'contain') {
-    const scale = Math.min(printRect.width / srcW, printRect.height / srcH); // mm per px
-    const dpi = imageDpiInRect(srcW, srcH, 'contain', input.designRect, printRect);
-    const targetW = Math.min(srcW, pixelsFor(srcW * scale, input.dpi));
-    const targetH = Math.min(srcH, pixelsFor(srcH * scale, input.dpi));
-    const info = await out(src.open().resize(targetW, targetH, { fit: 'fill' }));
-    return { path: outPath, width: info.width, height: info.height, effectiveDpi: dpi, objectFit: 'contain' };
-  }
-
-  if (input.fit === 'fill') {
-    const dpi = imageDpiInRect(srcW, srcH, 'fill', input.designRect, printRect);
-    const targetW = Math.min(srcW, pixelsFor(printRect.width, input.dpi));
-    const targetH = Math.min(srcH, pixelsFor(printRect.height, input.dpi));
-    const info = await out(src.open().resize(targetW, targetH, { fit: 'fill' }));
-    return { path: outPath, width: info.width, height: info.height, effectiveDpi: dpi, objectFit: 'fill' };
-  }
-
-  // cover (default)
-  const crop = computeCoverCrop(
-    srcW,
-    srcH,
-    input.designRect,
-    printRect,
-    input.zoom,
-    input.panX,
-    input.panY,
+  const whole = input.fit === 'contain' || input.fit === 'fill';
+  const part = whole ? src.open() : src.open().extract(plan.crop);
+  const info = await finish(
+    part.resize(plan.width, plan.height, { fit: 'fill' }),
+    outPath,
+    input.quality,
+    input.filter,
+    input.blend,
   );
-  const dpi = effectiveDpi(crop.width, printRect.width);
-  const targetW = Math.min(crop.width, pixelsFor(printRect.width, input.dpi));
-  const targetH = Math.min(crop.height, pixelsFor(printRect.height, input.dpi));
-
-  const info = await out(src.open().extract(crop).resize(targetW, targetH, { fit: 'fill' }));
-  return { path: outPath, width: info.width, height: info.height, effectiveDpi: dpi, objectFit: 'fill' };
+  return { path: outPath, width: info.width, height: info.height, effectiveDpi: plan.effectiveDpi, objectFit: plan.objectFit };
 }
 
 async function finish(
@@ -179,7 +129,7 @@ async function finish(
   filter?: ImageFilter,
   blend?: { color: string; opacity: number },
 ): Promise<sharp.OutputInfo> {
-  const jpeg = { quality: Math.min(100, Math.max(50, quality)), chromaSubsampling: '4:4:4', mozjpeg: false } as const;
+  const jpeg = { quality: jpegQualityFor(quality), chromaSubsampling: '4:4:4', mozjpeg: false } as const;
   const rgb = pipeline.flatten({ background: '#ffffff' }).toColourspace('srgb');
   if (blend && blend.opacity < 1) {
     // the same mix as CSS opacity over the page colour
@@ -196,16 +146,4 @@ async function finish(
   // Colour matrix on the final sRGB pixels — the same values CSS grayscale()/sepia() use
   const { data, info } = await rgb.raw().toBuffer({ resolveWithObject: true });
   return sharp(data, { raw: rawInfo(info) }).recomb(matrix).jpeg(jpeg).toFile(outPath);
-}
-
-/** `#rgb` / `#rrggbb` (anything else: white) */
-function hexToRgb(color: string): { r: number; g: number; b: number } {
-  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(color);
-  const hex = short ? short.slice(1).map((c) => c + c).join('') : (/^#([0-9a-f]{6})$/i.exec(color)?.[1] ?? 'ffffff');
-  const v = parseInt(hex, 16);
-  return { r: v >> 16, g: (v >> 8) & 255, b: v & 255 };
-}
-
-function round(r: MmRect): number[] {
-  return [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 1000) / 1000);
 }

@@ -32,6 +32,15 @@ import {
 import { AuthRequiredError, getSession, logout, type AuthMode, type SessionInfo } from '../api/client';
 import { LoginDialog } from './LoginDialog';
 import { useSyncStore, syncNow, ensureOriginals } from '../sync/runtime';
+import {
+  exportProjectLocally,
+  localExportSupported,
+  localFormatSupported,
+  readExportPlace,
+  revokeLocalResult,
+  storeExportPlace,
+  type ExportPlace,
+} from '../export/local-export';
 import { estimateExportMs, formatDuration, recordExportDuration, type ExportKind } from '../utils/export-timing';
 
 const selectStyle = {
@@ -102,6 +111,8 @@ function progressLabel(p: ExportProgress | null): string {
       return 'Mit der Cloud abgleichen…';
     case 'upload':
       return p.total > 0 ? `Bilder hochladen (${p.done}/${p.total})…` : 'Hochladen…';
+    case 'images':
+      return p.total > 0 ? `Bilder werden vorbereitet (${p.done}/${p.total})…` : 'Seiten werden gesetzt…';
     case 'queued':
       return p.position > 1 ? `In der Warteschlange (Platz ${p.position})…` : 'In der Warteschlange…';
     case 'render':
@@ -155,6 +166,11 @@ export function ExportStep() {
   const [cancelled, setCancelled] = useState(false);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [result, setResult] = useState<ExportResult | null>(null);
+  // object URLs of an export made on this device: free them with the next result and on leaving
+  useEffect(() => () => revokeLocalResult(result), [result]);
+  /** Where the PDF is made */
+  const [place, setPlace] = useState<ExportPlace>(readExportPlace);
+  const onDevice = place === 'device';
   const [error, setError] = useState<string | null>(null);
   const [errorIssues, setErrorIssues] = useState<PreflightIssue[]>([]);
   /** The last request was a proof (continues after a login) */
@@ -248,7 +264,7 @@ export function ExportStep() {
 
   const handleExport = (proof = false) => {
     pendingProof.current = proof;
-    if (needsLogin) {
+    if (needsLogin && !onDevice) {
       setLoginMode(session.authMode);
       return;
     }
@@ -263,6 +279,15 @@ export function ExportStep() {
   const exportAnyProject = async (proof: boolean, signal: AbortSignal): Promise<ExportResult> => {
     // the proof flag is a one-off request option, not stored with the project
     const settings = proof ? { ...exportSettings, proof: true } : exportSettings;
+    if (onDevice) {
+      // originals that are only previews here are downloaded; without a connection the report names them
+      if (useSyncStore.getState().syncedIds.includes(project.id)) {
+        setProgress({ phase: 'images', done: 0, total: usedImageIds(project).size });
+        await ensureOriginals(project.id, usedImageIds(project)).catch(() => undefined);
+        if (signal.aborted) throw new ExportCancelledError();
+      }
+      return exportProjectLocally(project, settings, pageTemplates, setProgress, signal);
+    }
     if (useSyncStore.getState().syncedIds.includes(project.id)) {
       setProgress({ phase: 'sync' });
       const info = await syncNow(project.id);
@@ -280,7 +305,7 @@ export function ExportStep() {
     pendingProof.current = proof;
     const controller = new AbortController();
     abortRef.current = controller;
-    const kind: ExportKind = proof ? 'proof' : 'print';
+    const kind: ExportKind = `${proof ? 'proof' : 'print'}${onDevice ? '-device' : ''}`;
     const pages = pdfPagesForEstimate(proof);
     const startedAt = Date.now();
     setNow(startedAt);
@@ -314,6 +339,13 @@ export function ExportStep() {
       setProgress(null);
     }
   };
+
+  const choosePlace = (next: ExportPlace) => {
+    setPlace(next);
+    storeExportPlace(next);
+  };
+  /** The chosen format cannot be made on this device (the proof can) */
+  const formatNeedsServer = onDevice && !localFormatSupported(exportSettings);
 
   const applyPreset = (presetId: string) => {
     const p = PRINT_SERVICE_PRESETS.find((x) => x.id === presetId);
@@ -396,9 +428,41 @@ export function ExportStep() {
             ))}
           </div>
           <p style={hintStyle}>{activeFormat.hint}</p>
-          {capabilityHint(activeFormat.conformance, capabilities) && (
+          {!onDevice && capabilityHint(activeFormat.conformance, capabilities) && (
             <p style={{ ...hintStyle, color: SEVERITY_COLOR.warning }} data-testid="format-capability-hint">
               {capabilityHint(activeFormat.conformance, capabilities)}
+            </p>
+          )}
+        </div>
+
+        {/* Ort */}
+        <div style={{ marginBottom: 'var(--spacing-lg)' }} data-testid="export-place">
+          <label className="section-title">PDF erstellen</label>
+          <div style={{ display: 'flex', gap: 'var(--spacing-sm)', flexWrap: 'wrap' }}>
+            {(['server', 'device'] as const).map((p) => (
+              <button
+                key={p}
+                type="button"
+                className={`btn ${place === p ? 'btn-primary' : 'btn-secondary'}`}
+                aria-pressed={place === p}
+                onClick={() => choosePlace(p)}
+                disabled={isExporting || (p === 'device' && !localExportSupported())}
+              >
+                {p === 'server' ? 'Auf dem Server' : 'Auf diesem Gerät'}
+              </button>
+            ))}
+          </div>
+          <p style={hintStyle}>
+            {!localExportSupported()
+              ? 'Dieser Browser kann keine PDFs auf dem Gerät erstellen.'
+              : onDevice
+                ? 'Das PDF entsteht im Browser, es werden keine Bilder hochgeladen. Seite währenddessen geöffnet lassen.'
+                : 'Bilder, die noch nicht auf dem Server liegen, werden für den Export hochgeladen.'}
+          </p>
+          {formatNeedsServer && (
+            <p style={{ ...hintStyle, color: SEVERITY_COLOR.warning }} data-testid="export-place-hint">
+              {activeFormat.conformance === 'none' ? 'CMYK' : activeFormat.label} geht nur auf dem Server. Auf diesem Gerät sind
+              „PDF (RGB)“ und der Korrekturabzug möglich.
             </p>
           )}
         </div>
@@ -827,22 +891,22 @@ export function ExportStep() {
             </div>
             <div style={{ display: 'flex', gap: 'var(--spacing-sm)', flexWrap: 'wrap', marginBottom: 'var(--spacing-sm)' }}>
               {result.downloadUrls.proof && (
-                <a className="btn btn-secondary" href={getDownloadUrl(result.downloadUrls.proof)} download>
+                <a className="btn btn-secondary" href={getDownloadUrl(result.downloadUrls.proof)} download={result.fileNames?.proof ?? ''}>
                   ⬇ Korrekturabzug
                 </a>
               )}
               {result.downloadUrls.cover && (
-                <a className="btn btn-secondary" href={getDownloadUrl(result.downloadUrls.cover)} download>
+                <a className="btn btn-secondary" href={getDownloadUrl(result.downloadUrls.cover)} download={result.fileNames?.cover ?? ''}>
                   ⬇ Umschlag
                 </a>
               )}
               {result.downloadUrls.content && (
-                <a className="btn btn-secondary" href={getDownloadUrl(result.downloadUrls.content)} download>
+                <a className="btn btn-secondary" href={getDownloadUrl(result.downloadUrls.content)} download={result.fileNames?.content ?? ''}>
                   ⬇ Innenteil
                 </a>
               )}
               {result.downloadUrls.report && (
-                <a className="btn btn-secondary" href={getDownloadUrl(result.downloadUrls.report)} download>
+                <a className="btn btn-secondary" href={getDownloadUrl(result.downloadUrls.report)} download={result.fileNames?.report ?? ''}>
                   ⬇ Prüfbericht
                 </a>
               )}
@@ -850,8 +914,10 @@ export function ExportStep() {
             <div style={hintStyle}>
               {result.report.colorSpace}
               {result.report.pdfx ? ` · ${result.report.pdfx}` : ''}
-              {result.report.iccProfile ? ` · ${result.report.iccProfile}` : ''} · {result.report.dpi} dpi · Downloads
-              bleiben ca. 30 Minuten verfügbar.
+              {result.report.iccProfile ? ` · ${result.report.iccProfile}` : ''} · {result.report.dpi} dpi ·{' '}
+              {result.fileNames
+                ? 'Auf diesem Gerät erstellt — bitte herunterladen, bevor du diesen Schritt verlässt.'
+                : 'Downloads bleiben ca. 30 Minuten verfügbar.'}
             </div>
             {partitionIgnored(result.report.issues, project.ignoredIssues).shown.length > 0 && (
               <IssueList issues={partitionIgnored(result.report.issues, project.ignoredIssues).shown} onIgnore={ignoreGroup} />
@@ -918,9 +984,9 @@ export function ExportStep() {
               <span style={hintStyle}>
                 {running.estimateMs !== null
                   ? now - running.startedAt > running.estimateMs
-                    ? 'Dauert länger als beim letzten Mal — der Server arbeitet noch.'
+                    ? `Dauert länger als beim letzten Mal — ${onDevice ? 'das Gerät' : 'der Server'} arbeitet noch.`
                     : 'Schätzung nach dem letzten Export auf diesem Gerät.'
-                  : 'Der Server arbeitet noch — beim ersten Export gibt es noch keine Schätzung.'}
+                  : `${onDevice ? 'Das Gerät' : 'Der Server'} arbeitet noch — beim ersten Export gibt es noch keine Schätzung.`}
               </span>
               <button type="button" className="btn btn-secondary" onClick={cancelExport} data-testid="export-cancel">
                 Abbrechen
@@ -942,8 +1008,8 @@ export function ExportStep() {
           >
             Korrekturabzug
           </button>
-          <button className="btn btn-primary" onClick={() => handleExport(false)} disabled={isExporting} style={{ flex: 1 }}>
-            {isExporting ? progressLabel(progress) : needsLogin ? 'Anmelden und exportieren' : 'PDF exportieren'}
+          <button className="btn btn-primary" onClick={() => handleExport(false)} disabled={isExporting || formatNeedsServer} style={{ flex: 1 }}>
+            {isExporting ? progressLabel(progress) : needsLogin && !onDevice ? 'Anmelden und exportieren' : 'PDF exportieren'}
           </button>
         </div>
       </div>
