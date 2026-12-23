@@ -7,6 +7,8 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
+      // registered in utils/app-update.ts, which also reloads open pages
+      injectRegister: null,
       includeAssets: ['favicon.svg'],
       manifest: {
         name: 'MemoryInk – Fotobuch Ersteller',

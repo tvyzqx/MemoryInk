@@ -270,6 +270,8 @@ export interface AppState {
   /** Why photos of the last file import are missing (null: none) — shown on every step */
   importError: string | null;
   setImportError: (message: string | null) => void;
+  /** A new version of the app is stored and runs after a reload (utils/app-update.ts) */
+  updateReady: boolean;
   /**
    * Take imported photos out of the project, also from the pages they are placed on (undoable;
    * the files are deleted when the project is closed or opened).
@@ -829,6 +831,7 @@ export const useAppStore = create<AppState>()(
     importProgress: null,
     importError: null,
     setImportError: (importError) => set({ importError }),
+    updateReady: false,
 
     addImagesWithFiles: async (files: File[]) => {
       const state = get();
