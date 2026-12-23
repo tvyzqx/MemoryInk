@@ -247,6 +247,13 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* narrow phones: the active step is marked by its colour only */
+@media (max-width: 429px) {
+  .header-step.active .header-step-short {
+    display: none !important;
+  }
+}
+
 /* Dialogs: never larger than the visible screen (keyboard included) */
 .modal-backdrop {
   position: fixed;
@@ -1448,6 +1455,22 @@ button.album-card {
     padding: env(safe-area-inset-top) var(--spacing-sm) 0;
     gap: var(--spacing-xs);
     min-height: 52px;
+    /* rare long states (cloud error, deleted in the cloud) go to a second line instead of overlapping */
+    flex-wrap: wrap;
+  }
+
+  /* icons only: they fit beside the four steps on 360 px */
+  .header .account-menu > .btn,
+  .header [data-testid='sync-enable'] {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 0.35rem;
+    justify-content: center;
+  }
+
+  /* „Nur lokal“ has no details, the button beside it says the same */
+  .header .sync-status-button[data-phase='off'] {
+    display: none;
   }
 
   .header-project,
@@ -1465,7 +1488,7 @@ button.album-card {
   .header-steps {
     margin-left: 0;
     gap: 4px;
-    flex: 1;
+    flex: none;
   }
 
   .header-step {

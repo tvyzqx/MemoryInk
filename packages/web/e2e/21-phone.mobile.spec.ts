@@ -65,6 +65,70 @@ test.describe('Smartphone', () => {
     await expect(page.getByRole('button', { name: 'PDF exportieren' })).toBeInViewport();
   });
 
+  for (const width of [360, 375, 390, 430]) {
+    test(`Kopfzeile ohne Überlagerung, nicht angemeldet (${width} px)`, async ({ page }) => {
+      await page.route('**/session', async (route) => {
+        const origin = (await route.request().headerValue('origin')) ?? '*';
+        await route.fulfill({
+          json: { authMode: 'token', authenticated: false },
+          headers: { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' },
+        });
+      });
+      await page.setViewportSize({ width, height: 780 });
+      await page.goto('/');
+      await page.locator('input[type="file"]').first().setInputFiles(writeTestImages(tmpDir, 1, `header-${width}`));
+      await expect(page.getByRole('heading', { name: 'Buch-Template auswählen' })).toBeVisible();
+      await expect(page.getByTestId('account-login')).toBeVisible();
+      await expect(page.getByTestId('sync-enable')).toBeVisible();
+
+      const boxes = await page.locator('.header button:visible').evaluateAll((buttons) =>
+        buttons.map((b) => {
+          const r = b.getBoundingClientRect();
+          return { name: b.getAttribute('aria-label') ?? b.textContent, left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+        }),
+      );
+      expect(boxes.length).toBe(7);
+      for (const [i, a] of boxes.entries()) {
+        expect(a.left, a.name!).toBeGreaterThanOrEqual(0);
+        expect(a.right, a.name!).toBeLessThanOrEqual(width);
+        for (const b of boxes.slice(i + 1)) {
+          const apart = a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+          expect(apart, `${a.name} / ${b.name}`).toBe(true);
+        }
+      }
+      // one line
+      expect((await page.locator('.header').boundingBox())!.height).toBeLessThanOrEqual(60);
+    });
+  }
+
+  test('Fotoauswahl: geschlossene Datenbankverbindung kostet keine Bilder, echte Fehler werden gezeigt', async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { failWrites: number };
+      w.failWrites = 0;
+      const original = IDBDatabase.prototype.transaction;
+      IDBDatabase.prototype.transaction = function (this: IDBDatabase, ...args: Parameters<IDBDatabase['transaction']>) {
+        if (args[0] === 'images' && args[1] === 'readwrite' && w.failWrites > 0) {
+          w.failWrites--;
+          throw new DOMException('The database connection is closing.', 'InvalidStateError');
+        }
+        return original.apply(this, args);
+      };
+    });
+    await page.goto('/');
+    await page.evaluate(() => ((window as unknown as { failWrites: number }).failWrites = 1));
+    await page.locator('input[type="file"]').first().setInputFiles(writeTestImages(tmpDir, 2, 'closed'));
+    await expect(page.getByRole('button', { name: /Layout generieren/i })).toBeEnabled();
+    await expect(page.getByTestId('import-error')).toHaveCount(0);
+
+    await page.locator('.header-step').first().tap();
+    await expect(page.getByText('2 Bilder importiert')).toBeVisible();
+    await page.evaluate(() => ((window as unknown as { failWrites: number }).failWrites = 1000));
+    await page.locator('input[type="file"]').first().setInputFiles(writeTestImages(tmpDir, 1, 'lost'));
+    await expect(page.getByTestId('import-error')).toContainText('konnte nicht gespeichert werden');
+    await page.getByRole('button', { name: 'Meldung schließen' }).tap();
+    await expect(page.getByTestId('import-error')).toHaveCount(0);
+  });
+
   test('Editor: Seite im Vollbild, Filmstreifen, Foto antippen und Platz antippen', async ({ page }) => {
     await goToEditStep(page, tmpDir, 6);
     const stage = page.getByTestId('m-stage');

@@ -102,9 +102,9 @@ export function SyncStatus() {
       </button>
 
       {phase === 'off' && (
-        <button className="btn btn-secondary" data-testid="sync-enable" onClick={() => void start()} disabled={busy} aria-label="In der Cloud sichern">
+        <button className="btn btn-secondary" data-testid="sync-enable" onClick={() => void start()} disabled={busy} aria-label="In der Cloud sichern" title="In der Cloud sichern">
           <span className="label-long">In der Cloud sichern</span>
-          <span className="label-short" aria-hidden="true">Sichern</span>
+          <span className="label-short" aria-hidden="true">☁↑</span>
         </button>
       )}
       {phase === 'error' && (

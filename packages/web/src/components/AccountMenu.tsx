@@ -58,8 +58,9 @@ export function AccountMenu() {
     if (session.authMode !== 'token') return null;
     return (
       <div className="account-menu">
-        <button type="button" className="btn btn-secondary" data-testid="account-login" onClick={() => setLoginOpen(true)}>
-          Anmelden
+        <button type="button" className="btn btn-secondary" data-testid="account-login" onClick={() => setLoginOpen(true)} aria-label="Anmelden" title="Anmelden">
+          <span className="label-long">Anmelden</span>
+          <span className="label-short" aria-hidden="true">👤</span>
         </button>
         {loginOpen && (
           <LoginDialog
