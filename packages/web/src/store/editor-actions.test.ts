@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { BookProject, ImageSlotContent } from '@memoryink/core';
-import { useAppStore } from './index';
+import { hasDesignedPages, useAppStore } from './index';
 
 function project(): BookProject {
   const img = (id: string) => ({
@@ -499,7 +499,26 @@ describe('tap to place (touch instead of drag & drop)', () => {
     state().placeInto(1, 'a');
     expect(slot(1, 'a')!.imageId).toBe('i3');
     expect(state().placing).toBeNull();
+    // on to the next empty slot: the next photo must not replace this one
+    expect(state().activeSlotId).toBe('b');
+  });
+
+  it('fills one empty slot after the other, then nothing is selected', () => {
+    useAppStore.setState({ selectedPageIndex: 2, activeSlotId: 'b' });
+    expect(state().pickImage('i1')).toBe(true);
     expect(state().activeSlotId).toBe('a');
+    expect(state().pickImage('i2')).toBe(true);
+    expect(state().activeSlotId).toBeNull();
+    expect([slot(1, 'a')!.imageId, slot(1, 'b')!.imageId]).toEqual(['i2', 'i1']);
+    expect(state().pickImage('i3')).toBe(false);
+  });
+
+  it('keeps the slot selected when its photo is replaced', () => {
+    useAppStore.setState({ activeSlotId: 'a' });
+    state().pickImage('i2');
+    state().pickImage('i3');
+    expect(state().activeSlotId).toBe('a');
+    expect(slot(0, 'a')!.imageId).toBe('i3');
   });
 
   it('puts the photo straight into the selected image slot', () => {
@@ -637,5 +656,69 @@ describe('master pages', () => {
     expect(state().project!.masters![0]).toEqual({ id, name: 'Master 1', from: 1, backgroundImageId: 'i1' });
     state().removeImages(['i1']);
     expect(state().project!.masters![0]).toEqual({ id, name: 'Master 1', from: 1 });
+  });
+});
+
+describe('undo shows the page it changed', () => {
+  it('goes to the changed page, stays when the current one changed', () => {
+    state().setSlotImage(1, 'a', 'i1');
+    useAppStore.setState({ selectedPageIndex: 0, activeSlotId: 'a' });
+    state().undo();
+    expect(state().selectedPageIndex).toBe(2);
+    expect(state().activeSlotId).toBeNull();
+    state().redo();
+    expect(state().selectedPageIndex).toBe(2);
+    useAppStore.setState({ activeSlotId: 'a' });
+    state().undo();
+    expect(state().activeSlotId).toBe('a');
+  });
+
+  it('never leaves a page selected that is gone', () => {
+    state().addPage(2, 't');
+    useAppStore.setState({ selectedPageIndex: 3 });
+    state().undo();
+    expect(state().selectedPageIndex).toBe(2);
+    state().ensureBackCover();
+    useAppStore.setState({ selectedPageIndex: -1 });
+    state().undo();
+    expect(state().selectedPageIndex).toBe(0);
+  });
+
+  it('stays on the page when only book settings changed', () => {
+    state().setProjectBleed(5);
+    state().undo();
+    expect(state().selectedPageIndex).toBe(1);
+  });
+});
+
+describe('applyGeneratedLayout', () => {
+  const layout = () => ({
+    bookTemplateId: 'other',
+    size: { width: 300, height: 200, unit: 'mm' as const },
+    bleed: 3,
+    fonts: [],
+    cover: { id: 'c2', templateId: 't', content: [] },
+    backCover: undefined,
+    pages: [{ id: 'n1', templateId: 't', content: [{ slotId: 'a', type: 'image' as const, imageId: 'i2' }] }],
+    usedImageIds: ['i2'],
+  });
+
+  it('is one undo step that brings the whole designed book back', () => {
+    const before = structuredClone(state().project!);
+    expect(hasDesignedPages(state().project!)).toBe(true);
+    state().applyGeneratedLayout(layout());
+    expect(state().project!.pages.map((p) => p.id)).toEqual(['n1']);
+    expect(state().project!.images.map((i) => i.used)).toEqual([false, true, false]);
+    state().undo();
+    expect(state().project!.pages).toEqual(before.pages);
+    expect(state().project!.cover).toEqual(before.cover);
+    expect(state().project!.size).toEqual(before.size);
+  });
+
+  it('counts as designed only after an edit', () => {
+    state().applyGeneratedLayout(layout());
+    expect(hasDesignedPages(state().project!)).toBe(false);
+    state().setSlotImage(0, 'a', 'i1');
+    expect(hasDesignedPages(state().project!)).toBe(true);
   });
 });

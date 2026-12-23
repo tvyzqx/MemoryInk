@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { generateBookLayout, groupIntoChapters, type ChapterMode } from '@memoryink/layout-engine';
-import { useAppStore, syncOwnTemplates } from '../store';
+import { useAppStore, hasDesignedPages } from '../store';
 import { PageTemplatePreview } from './PageTemplatePreview';
 import { autoLayoutCandidates, readExcludedAutoTemplates, writeExcludedAutoTemplates } from '../utils/auto-templates';
 
@@ -32,6 +32,7 @@ export function TemplateStep() {
     setStep,
     importProgress,
     openTemplateEditor,
+    applyGeneratedLayout,
   } = useAppStore();
   const ownBookIds = useMemo(() => new Set(customBookTemplates.map((t) => t.id)), [customBookTemplates]);
   const selectedTemplate =
@@ -76,6 +77,14 @@ export function TemplateStep() {
   const handleGenerateLayout = () => {
     if (!project || !selectedTemplate) return;
 
+    if (
+      hasDesignedPages(project) &&
+      !window.confirm(
+        'Das Buch neu aufbauen? Alle Seiten samt Umschlag werden ersetzt, deine Texte, Ausschnitte und Layouts gehen dabei verloren. „Rückgängig“ holt sie zurück.',
+      )
+    )
+      return;
+
     const pageTemplateMap = new Map(pageTemplates.map((t) => [t.id, t]));
     const { cover, backCover, pages, usedImageIds } = generateBookLayout({
       images: project.images,
@@ -87,28 +96,16 @@ export function TemplateStep() {
       extraAutoTemplates: ownSelected,
       ...(chapterMode && { chapters: chapterMode }),
     });
-    const used = new Set(usedImageIds);
-
-    useAppStore.setState((state) => ({
-      project: state.project
-        ? syncOwnTemplates({
-            ...state.project,
-            bookTemplateId: selectedTemplate.id,
-            size: selectedTemplate.defaultSize,
-            bleed: selectedTemplate.bleed,
-            fonts: selectedTemplate.fonts ?? state.project.fonts,
-            cover,
-            backCover,
-            pages,
-            // a new layout starts with an empty tray „Zum Einsetzen“
-            images: state.project.images.map(({ pending: _pending, ...img }) => ({ ...img, used: used.has(img.id) })),
-            updatedAt: new Date(),
-          })
-        : null,
-      selectedPageIndex: 0,
-      activeSlotId: null,
-      extraSlotIds: [],
-    }));
+    applyGeneratedLayout({
+      bookTemplateId: selectedTemplate.id,
+      size: selectedTemplate.defaultSize,
+      bleed: selectedTemplate.bleed,
+      fonts: selectedTemplate.fonts ?? project.fonts,
+      cover,
+      backCover,
+      pages,
+      usedImageIds,
+    });
 
     setStep('edit');
   };

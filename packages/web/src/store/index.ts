@@ -120,11 +120,64 @@ function keepUnversioned(snapshot: BookProject, current: BookProject): BookProje
   };
 }
 
+function hasImage(page: Page | undefined, slotId: string): boolean {
+  return !!page?.content.some((c) => c.slotId === slotId && c.type === 'image' && c.imageId);
+}
+
+/** The next image slot without a photo after `slotId` (from the end back to the first one) */
+function nextEmptySlot(state: Pick<AppState, 'project' | 'pageTemplates'>, pageIndex: number, slotId: string): string | null {
+  const page = state.project ? getPageAt(state.project, pageIndex) : undefined;
+  const slots = state.pageTemplates.find((t) => t.id === page?.templateId)?.slots.filter((s) => s.type === 'image') ?? [];
+  const at = slots.findIndex((s) => s.id === slotId);
+  return [...slots.slice(at + 1), ...slots.slice(0, at + 1)].find((s) => !hasImage(page, s.id))?.id ?? null;
+}
+
 /** Forget the undo history (another project is opened or the project is closed) */
 function clearHistory() {
   history.past = [];
   history.future = [];
   lastCoalescedEdit = null;
+}
+
+/**
+ * Selection after undo/redo: the page that changed, so the step is visible. The current page
+ * stays selected if it changed itself, or if nothing about the pages changed.
+ */
+function selectionAfterHistory(from: BookProject, to: BookProject, selection: number): number {
+  const at = (project: BookProject, sel: number) => getPageAt(project, selectionToPageIndex(sel));
+  const differs = (sel: number) => JSON.stringify(at(from, sel)) !== JSON.stringify(at(to, sel));
+  const last = Math.max(from.pages.length, to.pages.length);
+  const candidates = [0, ...Array.from({ length: last }, (_, i) => i + 1), -1];
+  const target =
+    from.pages.length === to.pages.length && differs(selection) ? selection : (candidates.find(differs) ?? selection);
+  // the page may be gone in the restored state
+  if (target < 0) return to.backCover ? target : 0;
+  return Math.min(target, to.pages.length);
+}
+
+/** State change of undo and redo */
+function historyStep(state: AppState & { project: BookProject }, snapshot: BookProject): Partial<AppState> {
+  // export settings and ignored issues are not part of the undo history
+  const project = keepUnversioned(snapshot, state.project);
+  const selectedPageIndex = selectionAfterHistory(state.project, project, state.selectedPageIndex);
+  return {
+    project,
+    ...(selectedPageIndex !== state.selectedPageIndex && { selectedPageIndex, activeSlotId: null, extraSlotIds: [] }),
+  };
+}
+
+/** Pages of the last generated layout: unchanged references mean nothing was designed since */
+let generatedLayout: Pick<BookProject, 'cover' | 'backCover' | 'pages'> | null = null;
+
+/** The book has pages that were changed since „Layout generieren“ (or in an earlier session) */
+export function hasDesignedPages(project: BookProject): boolean {
+  if (project.pages.length === 0) return false;
+  return !(
+    generatedLayout &&
+    generatedLayout.pages === project.pages &&
+    generatedLayout.cover === project.cover &&
+    generatedLayout.backCover === project.backCover
+  );
 }
 
 // ============================================
@@ -193,6 +246,11 @@ export interface ProjectSummary {
   name: string;
   updatedAt: string;
 }
+
+/** Result of „Layout generieren“ */
+export type GeneratedLayout = Pick<BookProject, 'bookTemplateId' | 'size' | 'bleed' | 'fonts' | 'cover' | 'backCover' | 'pages'> & {
+  usedImageIds: string[];
+};
 
 export interface AppState {
   // Current step in the workflow
@@ -291,6 +349,8 @@ export interface AppState {
   setSelectedPageIndex: (index: number) => void;
   /** pageIndex: -1 = cover, -2 = back cover, 0..n-1 = content page */
   changePageTemplate: (pageIndex: number, templateId: string) => void;
+  /** Replace all pages by a newly generated book layout; undoable */
+  applyGeneratedLayout: (layout: GeneratedLayout) => void;
   /**
    * Fill free image slots of the page (`page`) or of all pages (`book`) with photos not in the
    * book: the tray „Zum Einsetzen“ first, then the other ones, each closest in time to the page.
@@ -1427,6 +1487,25 @@ export const useAppStore = create<AppState>()(
         };
       }),
 
+    applyGeneratedLayout: ({ usedImageIds, ...layout }) =>
+      set((state) => {
+        if (!state.project) return state;
+        if (state.project.pages.length > 0) pushHistory(state.project);
+        const used = new Set(usedImageIds);
+        const project = withTemplates(
+          {
+            ...state.project,
+            ...layout,
+            // a new layout starts with an empty tray „Zum Einsetzen“
+            images: state.project.images.map(({ pending: _pending, ...img }) => ({ ...img, used: used.has(img.id) })),
+            updatedAt: new Date(),
+          },
+          state,
+        );
+        generatedLayout = { cover: project.cover, backCover: project.backCover, pages: project.pages };
+        return { project, selectedPageIndex: 0, activeSlotId: null, extraSlotIds: [] };
+      }),
+
     navigatePage: (delta) => {
       const state = get();
       if (!state.project) return false;
@@ -1450,16 +1529,23 @@ export const useAppStore = create<AppState>()(
       const template = state.pageTemplates.find((t) => t.id === page?.templateId);
       const target = template?.slots.find((sl) => sl.id === state.activeSlotId);
       if (target?.type === 'image' && state.extraSlotIds.length === 0) {
+        // an empty slot was filled: on to the next one. A replaced photo stays selected, so
+        // that several photos can be tried in the same slot.
+        const wasEmpty = !hasImage(page, target.id);
         state.setSlotImage(pageIndex, target.id, imageId);
-        set({ placing: null });
+        set({ placing: null, ...(wasEmpty && { activeSlotId: nextEmptySlot(get(), pageIndex, target.id) }) });
         return true;
       }
       set({ placing: { kind: 'image', imageId } });
       return false;
     },
     placeInto: (pageIndex, slotId, point) => {
-      const { placing } = get();
-      if (placing && get().dropPhoto(placing, pageIndex, slotId, point)) set({ placing: null });
+      const { placing, project } = get();
+      if (!placing || !get().dropPhoto(placing, pageIndex, slotId, point)) return;
+      const filled = get().activeSlotId;
+      const before = project ? getPageAt(project, pageIndex) : undefined;
+      const advance = placing.kind === 'image' && filled !== null && !hasImage(before, filled);
+      set({ placing: null, ...(advance && { activeSlotId: nextEmptySlot(get(), pageIndex, filled) }) });
     },
     dropPhoto: (source, pageIndex, slotId, point) => {
       if (pageIndex === BACK_COVER_PAGE_INDEX) get().ensureBackCover();
@@ -1552,17 +1638,14 @@ export const useAppStore = create<AppState>()(
       set((state) => {
         if (history.past.length === 0 || !state.project) return state;
         history.future.push(structuredClone(state.project));
-        const previous = history.past.pop()!;
-        // export settings and ignored issues are not part of the undo history
-        return { project: keepUnversioned(previous, state.project) };
+        return historyStep({ ...state, project: state.project }, history.past.pop()!);
       }),
 
     redo: () =>
       set((state) => {
         if (history.future.length === 0 || !state.project) return state;
         history.past.push(structuredClone(state.project));
-        const next = history.future.pop()!;
-        return { project: keepUnversioned(next, state.project) };
+        return historyStep({ ...state, project: state.project }, history.future.pop()!);
       }),
 
     canUndo: () => history.past.length > 0,
@@ -1629,11 +1712,6 @@ export function replaceProjectFromSync(project: BookProject, options: { keepHist
     selectedPageIndex: Math.min(state.selectedPageIndex, Math.max(project.pages.length - 1, 0)),
     exportSettings: { ...NEW_PROJECT_EXPORT_SETTINGS, ...project.exportSettings },
   }));
-}
-
-/** Copy own templates the pages use into the project (after a change outside the store actions) */
-export function syncOwnTemplates(project: BookProject): BookProject {
-  return withTemplates(project, useAppStore.getState());
 }
 
 // ============================================
