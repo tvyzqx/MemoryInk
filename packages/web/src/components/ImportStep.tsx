@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { useDropzone } from 'react-dropzone';
+import { useDropzone, type FileRejection } from 'react-dropzone';
 import { useAppStore } from '../store';
 import { ImmichImport } from './ImmichImport';
 import { GooglePhotosImport } from './GooglePhotosImport';
@@ -13,13 +13,19 @@ import { VirtualImageGrid } from './VirtualImageGrid';
 type ImportTab = 'files' | 'immich' | 'google' | 'dropbox' | 'icloud';
 
 export function ImportStep() {
-  const { project, addImagesWithFiles, setStep, bookTemplates, createProject, removeImages } = useAppStore();
+  const { project, addImagesWithFiles, setImportError, setStep, bookTemplates, createProject, removeImages } = useAppStore();
   const [projectName, setProjectName] = useState(DEFAULT_PROJECT_NAME);
   const [activeTab, setActiveTab] = useState<ImportTab>('files');
   const goToTemplates = useCallback(() => setStep('template'), [setStep]);
 
   const onDrop = useCallback(
-    async (acceptedFiles: File[]) => {
+    async (acceptedFiles: File[], rejected: FileRejection[]) => {
+      const skipped = rejected.length
+        ? `Keine unterstützten Bilder: ${rejected.map((r) => r.file.name).slice(0, 3).join(', ')}${rejected.length > 3 ? ' …' : ''}`
+        : null;
+      setImportError(skipped);
+      if (acceptedFiles.length === 0) return;
+
       // Create project if not exists
       if (!project && bookTemplates.length > 0) {
         const firstTemplate = bookTemplates[0];
@@ -30,9 +36,14 @@ export function ImportStep() {
 
       // Store the originals in IndexedDB so the book survives a reload and the
       // export can upload the full-resolution files
-      await addImagesWithFiles(acceptedFiles);
+      try {
+        await addImagesWithFiles(acceptedFiles);
+      } catch (err) {
+        // creating the project already led to the next step: the message is shown there (NoticeBar)
+        setImportError([err instanceof Error ? err.message : String(err), skipped].filter(Boolean).join(' '));
+      }
     },
-    [project, projectName, bookTemplates, createProject, addImagesWithFiles]
+    [project, projectName, bookTemplates, createProject, addImagesWithFiles, setImportError]
   );
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({

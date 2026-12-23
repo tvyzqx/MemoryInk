@@ -65,10 +65,10 @@ function openDb(): Promise<IDBDatabase> {
     request.onsuccess = () => {
       const db = request.result;
       // Another tab wants a newer schema: let it upgrade, reopen on next access
-      db.onversionchange = () => {
-        db.close();
-        dbPromise = null;
-      };
+      db.onversionchange = () => forgetConnection(db);
+      // The browser closed it (iOS does while the page is in the background, e.g. behind the photo picker)
+      db.onclose = () => forgetConnection(db);
+      openConnection = db;
       resolve(db);
     };
     request.onerror = () => reject(request.error);
@@ -79,6 +79,24 @@ function openDb(): Promise<IDBDatabase> {
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
+let openConnection: IDBDatabase | null = null;
+
+/** Drop a connection that is closed or unusable; the next access opens a new one */
+function forgetConnection(db: IDBDatabase): void {
+  db.close();
+  if (openConnection !== db) return; // already replaced
+  openConnection = null;
+  dbPromise = null;
+}
+
+/**
+ * The connection is gone, not the data: „The database connection is closing“ (InvalidStateError)
+ * or, in Safari, „Connection to Indexed Database server lost“ (UnknownError).
+ */
+function isConnectionLost(err: unknown): boolean {
+  const name = (err as { name?: unknown } | null)?.name;
+  return name === 'InvalidStateError' || name === 'UnknownError';
+}
 
 function getDb(): Promise<IDBDatabase> {
   if (!dbPromise) {
@@ -106,7 +124,24 @@ async function tx(
   mode: IDBTransactionMode,
 ): Promise<IDBObjectStore> {
   const db = await getDb();
-  return db.transaction(storeName, mode).objectStore(storeName);
+  try {
+    return db.transaction(storeName, mode).objectStore(storeName);
+  } catch (err) {
+    if (!isConnectionLost(err)) throw err;
+    forgetConnection(db);
+    return (await getDb()).transaction(storeName, mode).objectStore(storeName);
+  }
+}
+
+/** Repeat an access once if the connection breaks while it runs (only for repeatable accesses) */
+async function withReconnect<T>(access: () => Promise<T>): Promise<T> {
+  try {
+    return await access();
+  } catch (err) {
+    if (!isConnectionLost(err)) throw err;
+    if (openConnection) forgetConnection(openConnection);
+    return access();
+  }
 }
 
 function req<T>(request: IDBRequest<T>): Promise<T> {
@@ -133,7 +168,6 @@ export async function saveProject(project: {
   name: string;
   updatedAt: Date;
 }): Promise<void> {
-  const store = await tx(STORE_PROJECTS, 'readwrite');
   const stored: StoredProject = {
     id: project.id,
     name: project.name,
@@ -142,20 +176,18 @@ export async function saveProject(project: {
       : String(project.updatedAt),
     data: JSON.stringify(project),
   };
-  await req(store.put(stored));
+  await withReconnect(async () => req((await tx(STORE_PROJECTS, 'readwrite')).put(stored)));
 }
 
 export async function loadProject(id: string): Promise<StoredProject | null> {
-  const store = await tx(STORE_PROJECTS, 'readonly');
-  const result = await req(store.get(id));
+  const result = await withReconnect(async () => req((await tx(STORE_PROJECTS, 'readonly')).get(id)));
   return result ?? null;
 }
 
 export async function listProjects(): Promise<
   Array<{ id: string; name: string; updatedAt: string }>
 > {
-  const store = await tx(STORE_PROJECTS, 'readonly');
-  const all: StoredProject[] = await req(store.getAll());
+  const all: StoredProject[] = await withReconnect(async () => req((await tx(STORE_PROJECTS, 'readonly')).getAll()));
   return all
     .map((p) => ({ id: p.id, name: p.name, updatedAt: p.updatedAt }))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -198,22 +230,18 @@ export interface StoredImage {
 }
 
 export async function saveImageBlob(image: StoredImage): Promise<void> {
-  const store = await tx(STORE_IMAGES, 'readwrite');
-  await req(store.put(image));
+  await withReconnect(async () => req((await tx(STORE_IMAGES, 'readwrite')).put(image)));
 }
 
 export async function getImageBlob(id: string): Promise<StoredImage | null> {
-  const store = await tx(STORE_IMAGES, 'readonly');
-  const result = await req(store.get(id));
+  const result = await withReconnect(async () => req((await tx(STORE_IMAGES, 'readonly')).get(id)));
   return result ?? null;
 }
 
 export async function getProjectImageBlobs(
   projectId: string,
 ): Promise<StoredImage[]> {
-  const store = await tx(STORE_IMAGES, 'readonly');
-  const index = store.index('projectId');
-  return req(index.getAll(projectId));
+  return withReconnect(async () => req((await tx(STORE_IMAGES, 'readonly')).index('projectId').getAll(projectId)));
 }
 
 export async function deleteImageBlob(id: string): Promise<void> {

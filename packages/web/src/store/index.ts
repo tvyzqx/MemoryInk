@@ -258,6 +258,8 @@ export interface AppState {
    * files no longer in it and clears the undo history. It stays under „Zuletzt bearbeitet“.
    */
   closeProject: () => Promise<void>;
+  /** Save the open project right now; rejects if that fails (before the app reloads itself) */
+  saveOpenProject: () => Promise<void>;
   deleteProject: (id: string) => Promise<void>;
 
   // Images
@@ -265,6 +267,9 @@ export interface AppState {
   addImagesWithFiles: (files: File[]) => Promise<void>;
   /** Progress of a running file import (null when idle) */
   importProgress: { done: number; total: number } | null;
+  /** Why photos of the last file import are missing (null: none) — shown on every step */
+  importError: string | null;
+  setImportError: (message: string | null) => void;
   /**
    * Take imported photos out of the project, also from the pages they are placed on (undoable;
    * the files are deleted when the project is closed or opened).
@@ -780,6 +785,14 @@ export const useAppStore = create<AppState>()(
       await get().loadSavedProjects();
     },
 
+    saveOpenProject: async () => {
+      const project = get().project;
+      if (!project) return;
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = null;
+      await saveProjectLocal(project);
+    },
+
     deleteProject: async (id: string) => {
       // Revoke all object URLs for this project
       const blobs = await getProjectImageBlobs(id);
@@ -814,6 +827,8 @@ export const useAppStore = create<AppState>()(
       }),
 
     importProgress: null,
+    importError: null,
+    setImportError: (importError) => set({ importError }),
 
     addImagesWithFiles: async (files: File[]) => {
       const state = get();
@@ -829,50 +844,58 @@ export const useAppStore = create<AppState>()(
       }));
 
       const newImages: ProjectImage[] = [];
+      const failed: string[] = [];
+      let firstError: unknown;
       try {
         for (const file of files) {
-          const id = generateId();
-          const [dims, exif, sha256] = await Promise.all([
-            getImageDimensions(file),
-            readExif(file),
-            sha256Hex(file),
-          ]);
+          try {
+            const id = generateId();
+            const [dims, exif, sha256] = await Promise.all([
+              getImageDimensions(file),
+              readExif(file),
+              sha256Hex(file),
+            ]);
 
-          // Store blob in IndexedDB
-          const storedImage: StoredImage = {
-            id,
-            projectId,
-            blob: file,
-            filename: file.name,
-            mimeType: file.type,
-            width: dims.width,
-            height: dims.height,
-            sha256,
-          };
-          await saveImageBlob(storedImage);
-
-          // Create object URL for display
-          const objectUrl = URL.createObjectURL(file);
-          setObjectUrl(id, objectUrl);
-
-          newImages.push({
-            id,
-            metadata: {
+            // Store blob in IndexedDB
+            const storedImage: StoredImage = {
+              id,
+              projectId,
+              blob: file,
               filename: file.name,
-              path: objectUrl,
+              mimeType: file.type,
               width: dims.width,
               height: dims.height,
-              fileSize: file.size,
-              mimeType: file.type,
-              exif,
               sha256,
-            },
-            used: false,
-          });
+            };
+            await saveImageBlob(storedImage);
 
-          set((st) =>
-            st.importProgress ? { importProgress: { ...st.importProgress, done: st.importProgress.done + 1 } } : {},
-          );
+            // Create object URL for display
+            const objectUrl = URL.createObjectURL(file);
+            setObjectUrl(id, objectUrl);
+
+            newImages.push({
+              id,
+              metadata: {
+                filename: file.name,
+                path: objectUrl,
+                width: dims.width,
+                height: dims.height,
+                fileSize: file.size,
+                mimeType: file.type,
+                exif,
+                sha256,
+              },
+              used: false,
+            });
+
+            set((st) =>
+              st.importProgress ? { importProgress: { ...st.importProgress, done: st.importProgress.done + 1 } } : {},
+            );
+          } catch (err) {
+            // one unreadable file must not cost the others
+            failed.push(file.name);
+            firstError ??= err;
+          }
         }
       } finally {
         get().addImages(newImages);
@@ -884,6 +907,14 @@ export const useAppStore = create<AppState>()(
             ? { importProgress: null }
             : { importProgress: { ...st.importProgress, done } };
         });
+      }
+      if (failed.length > 0) {
+        const reason = firstError instanceof Error ? firstError.message : String(firstError);
+        throw new Error(
+          files.length === 1
+            ? `Das Bild „${failed[0]}“ konnte nicht gespeichert werden (${reason}).`
+            : `${failed.length} von ${files.length} Bildern konnten nicht gespeichert werden (${reason}).`,
+        );
       }
     },
 

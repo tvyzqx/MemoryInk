@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, beforeEach } from 'vitest';
 import {
   DB_NAME,
   DB_VERSION,
@@ -217,5 +217,52 @@ describe('overwritten units (v3)', () => {
     const list = await listOverwritten<{ n: number }>('p1');
     expect(list).toHaveLength(OVERWRITTEN_LIMIT);
     expect(list.at(-1)!.conflict.n).toBe(5);
+  });
+});
+
+describe('closed connection (iOS closes it in the background)', () => {
+  const originalTransaction = IDBDatabase.prototype.transaction;
+  afterEach(() => {
+    IDBDatabase.prototype.transaction = originalTransaction;
+  });
+
+  /** The next `times` transactions fail like in Safari */
+  function failTransactions(times: number, name = 'InvalidStateError') {
+    let left = times;
+    IDBDatabase.prototype.transaction = function (this: IDBDatabase, ...args: Parameters<IDBDatabase['transaction']>) {
+      if (left-- > 0) throw new DOMException('The database connection is closing.', name);
+      return originalTransaction.apply(this, args);
+    } as IDBDatabase['transaction'];
+  }
+
+  it('opens a new connection and goes on', async () => {
+    await saveImageBlob(image('i1', 'p1', 'eins'));
+    failTransactions(1);
+    await saveImageBlob(image('i2', 'p1', 'zwei'));
+    failTransactions(1);
+    expect((await getProjectImageBlobs('p1')).map((i) => i.id)).toEqual(['i1', 'i2']);
+    failTransactions(1);
+    await putSyncState({ projectId: 'p1', enabled: true, remoteRevision: 0, base: null, lastSyncAt: null, status: 'idle' });
+    expect(await getSyncState('p1')).toMatchObject({ enabled: true });
+  });
+
+  it('really closed connection: all later accesses work, also parallel ones', async () => {
+    let connection: IDBDatabase | null = null;
+    IDBDatabase.prototype.transaction = function (this: IDBDatabase, ...args: Parameters<IDBDatabase['transaction']>) {
+      connection = this;
+      return originalTransaction.apply(this, args);
+    } as IDBDatabase['transaction'];
+    await saveImageBlob(image('i1', 'p1', 'eins'));
+    connection!.close();
+    await Promise.all([saveImageBlob(image('i2', 'p1', 'zwei')), saveImageBlob(image('i3', 'p1', 'drei')), getImageBlob('i1')]);
+    expect(await getProjectImageBlobs('p1')).toHaveLength(3);
+  });
+
+  it('does not hide other errors and does not retry forever', async () => {
+    await saveImageBlob(image('i1', 'p1', 'eins'));
+    failTransactions(1, 'QuotaExceededError');
+    await expect(getImageBlob('i1')).rejects.toMatchObject({ name: 'QuotaExceededError' });
+    failTransactions(100);
+    await expect(getImageBlob('i1')).rejects.toMatchObject({ name: 'InvalidStateError' });
   });
 });

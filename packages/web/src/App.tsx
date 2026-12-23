@@ -12,6 +12,7 @@ import { TemplateEditorStep } from './components/TemplateEditorStep';
 import { BookTemplateEditorStep } from './components/BookTemplateEditorStep';
 import { MasterDialog } from './components/MasterDialog';
 import { MobileEditor } from './components/MobileEditor';
+import { NoticeBar } from './components/NoticeBar';
 import { useIsPhone } from './hooks/useMediaQuery';
 
 export default function App() {
@@ -26,6 +27,7 @@ export default function App() {
       <div className="app app-phone-editor">
         <MobileEditor />
         <MasterDialog />
+        <NoticeBar />
       </div>
     );
   }
@@ -53,6 +55,7 @@ export default function App() {
           <MasterDialog />
         </>
       )}
+      <NoticeBar />
     </div>
   );
 }
