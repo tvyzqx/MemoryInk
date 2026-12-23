@@ -27,12 +27,11 @@ export function readExportPlace(): ExportPlace | null {
 }
 
 /**
- * Where an export runs: as chosen, otherwise on this device whenever it can make the file —
- * that needs neither a login nor an upload.
+ * Where an export runs: as chosen, otherwise on this device if the browser can do it — that
+ * needs neither a login nor an upload.
  */
-export function exportPlaceFor(chosen: ExportPlace | null, settings: Partial<ExportSettings>): ExportPlace {
-  if (!localExportSupported()) return 'server';
-  return chosen ?? (localFormatSupported(settings) ? 'device' : 'server');
+export function exportPlaceFor(chosen: ExportPlace | null): ExportPlace {
+  return localExportSupported() ? (chosen ?? 'device') : 'server';
 }
 
 export function storeExportPlace(place: ExportPlace): void {
@@ -43,12 +42,6 @@ export function storeExportPlace(place: ExportPlace): void {
   }
 }
 
-/** On this device only RGB is possible; proofs are always RGB */
-export function localFormatSupported(settings: Partial<ExportSettings>): boolean {
-  if (settings.proof) return true;
-  return (settings.pdfXConformance ?? 'none') === 'none' && settings.colorProfile !== 'CMYK';
-}
-
 /** The download links are object URLs — free them with revokeLocalResult() */
 export async function exportProjectLocally(
   project: BookProject,
@@ -57,9 +50,6 @@ export async function exportProjectLocally(
   onProgress?: (p: ExportProgress) => void,
   signal?: AbortSignal,
 ): Promise<ExportResult> {
-  if (!localFormatSupported(settings)) {
-    throw new ExportError('CMYK und PDF/X gehen nur auf dem Server. Auf diesem Gerät bitte „PDF (RGB)“ wählen.');
-  }
   const total = usedImageIds(project).size;
   onProgress?.({ phase: 'images', done: 0, total });
   const originals = new Map<string, Blob>();
@@ -67,7 +57,9 @@ export async function exportProjectLocally(
   if (signal?.aborted) throw new ExportCancelledError();
 
   const request: LocalExportRequest = { project, settings, templates: usedTemplates(project, templates), originals };
-  const done = await runWorker(request, total, onProgress, signal);
+  // a phone that locks its screen stops the worker: keep it on while the export runs
+  const wakeLock = await navigator.wakeLock?.request('screen').catch(() => null);
+  const done = await runWorker(request, total, onProgress, signal).finally(() => void wakeLock?.release().catch(() => undefined));
   const url = (name: string | undefined) => (name ? URL.createObjectURL(done.blobs.get(name)!) : null);
   return {
     success: true,
@@ -113,9 +105,12 @@ function runWorker(
         case 'images':
           onProgress?.({ phase: 'images', done: data.done, total });
           break;
+        case 'load':
+          onProgress?.({ phase: 'load' });
+          break;
         case 'step':
           // the layout step prepares the images, their count says more
-          if (data.step.step !== 'layout') onProgress?.({ phase: 'render', step: data.step });
+          onProgress?.(data.step.step === 'layout' ? { phase: 'images', done: 0, total } : { phase: 'render', step: data.step });
           break;
         case 'done':
           end(() => resolve(data));

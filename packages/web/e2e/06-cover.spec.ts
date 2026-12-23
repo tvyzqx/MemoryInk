@@ -66,6 +66,7 @@ test.describe('Umschlag (Cover & Rückseite)', () => {
     test.skip(!process.env.E2E_API, 'Export benötigt laufende API (E2E_API=1)');
     await page.getByRole('button', { name: 'Exportieren →' }).click();
     await page.getByRole('button', { name: 'Nur Umschlag' }).click();
+    await page.getByRole('button', { name: 'Auf dem Server' }).click();
     await page.getByRole('button', { name: 'PDF exportieren' }).click();
     const result = page.getByTestId('export-result');
     await expect(result).toBeVisible({ timeout: 120_000 });

@@ -39,6 +39,7 @@ test.describe('PDF exportieren', () => {
     await expect(page.getByRole('button', { name: 'PDF/X-4', exact: true })).toHaveClass(/btn-primary/);
     await expect(page.getByText(/Transparenzen bleiben erhalten/)).toBeVisible();
     if (process.env.E2E_API) {
+      await page.getByRole('button', { name: 'Auf dem Server' }).click();
       // The local API uses the system Ghostscript (< 10.05 → X-3 fallback, or ≥ 10.05 without hint)
       const caps = await (await page.request.get(`${process.env.E2E_API_URL ?? 'http://localhost:3901'}/export/presets`)).json();
       const hint = page.getByTestId('format-capability-hint');
@@ -113,6 +114,7 @@ test.describe('PDF exportieren', () => {
     test.skip(!process.env.E2E_API, 'benötigt laufende API (E2E_API=1)');
     test.setTimeout(180_000);
     await goToExportStep(page, tmpDir);
+    await page.getByRole('button', { name: 'Auf dem Server' }).click();
     await page.getByRole('button', { name: 'PDF exportieren' }).click();
     const result = page.getByTestId('export-result');
     await expect(result).toBeVisible({ timeout: 150_000 });
@@ -124,6 +126,7 @@ test.describe('PDF exportieren', () => {
     test.setTimeout(180_000);
     await goToExportStep(page, tmpDir, 3);
     await page.getByLabel('Innenseiten').selectOption('spreads');
+    await page.getByRole('button', { name: 'Auf dem Server' }).click();
     await page.getByRole('button', { name: 'PDF exportieren' }).click();
     const result = page.getByTestId('export-result');
     await expect(result).toBeVisible({ timeout: 150_000 });

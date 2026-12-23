@@ -36,7 +36,6 @@ import {
   exportPlaceFor,
   exportProjectLocally,
   localExportSupported,
-  localFormatSupported,
   readExportPlace,
   revokeLocalResult,
   storeExportPlace,
@@ -103,6 +102,9 @@ const SEVERITY_COLOR: Record<PreflightIssue['severity'], string> = {
   info: 'var(--color-text-muted)',
 };
 
+/** From here on a phone may run out of memory (iOS closes the page) */
+const LARGE_BOOK_PAGES = 60;
+
 const PART_LABEL = { cover: 'Umschlag', content: 'Innenteil', proof: 'Korrekturabzug' } as const;
 
 function progressLabel(p: ExportProgress | null): string {
@@ -112,6 +114,8 @@ function progressLabel(p: ExportProgress | null): string {
       return 'Mit der Cloud abgleichen…';
     case 'upload':
       return p.total > 0 ? `Bilder hochladen (${p.done}/${p.total})…` : 'Hochladen…';
+    case 'load':
+      return 'Ghostscript wird geladen…';
     case 'images':
       return p.total > 0 ? `Bilder werden vorbereitet (${p.done}/${p.total})…` : 'Seiten werden gesetzt…';
     case 'queued':
@@ -171,10 +175,8 @@ export function ExportStep() {
   useEffect(() => () => revokeLocalResult(result), [result]);
   /** Where the PDF is made */
   const [chosenPlace, setChosenPlace] = useState<ExportPlace | null>(readExportPlace);
-  const place = exportPlaceFor(chosenPlace, exportSettings);
+  const place = exportPlaceFor(chosenPlace);
   const onDevice = place === 'device';
-  /** The proof is always RGB: without a choice it is made on this device, also for CMYK books */
-  const proofOnDevice = exportPlaceFor(chosenPlace, { ...exportSettings, proof: true }) === 'device';
   const [error, setError] = useState<string | null>(null);
   const [errorIssues, setErrorIssues] = useState<PreflightIssue[]>([]);
   /** The last request was a proof (continues after a login) */
@@ -204,6 +206,8 @@ export function ExportStep() {
       cancelled = true;
     };
   }, []);
+  /** CMYK or PDF/X (the proof is always RGB) */
+  const wantsCmyk = exportSettings.colorProfile === 'CMYK' || (exportSettings.pdfXConformance ?? 'none') !== 'none';
   const needsLogin = session !== null && session.authMode !== 'none' && !session.authenticated;
 
   const coverSpec = coverSpecFor(exportSettings, preset);
@@ -229,6 +233,7 @@ export function ExportStep() {
 
   if (!project || !cover) return null;
 
+  const largeForPhone = project.pages.length > LARGE_BOOK_PAGES && window.matchMedia('(pointer: coarse) and (max-width: 900px)').matches;
   const live = partitionIgnored(liveIssues, project.ignoredIssues);
   const ignoreGroup = (issues: PreflightIssue[]) => ignoreIssues(issues.map(issueKey));
   const pdfPagesForEstimate = (proof: boolean) => (proof ? Math.ceil(project.pages.length / 2) + 1 : project.pages.length + 1);
@@ -268,7 +273,7 @@ export function ExportStep() {
 
   const handleExport = (proof = false) => {
     pendingProof.current = proof;
-    if (needsLogin && !(proof ? proofOnDevice : onDevice)) {
+    if (needsLogin && !onDevice) {
       setLoginMode(session.authMode);
       return;
     }
@@ -283,7 +288,7 @@ export function ExportStep() {
   const exportAnyProject = async (proof: boolean, signal: AbortSignal): Promise<ExportResult> => {
     // the proof flag is a one-off request option, not stored with the project
     const settings = proof ? { ...exportSettings, proof: true } : exportSettings;
-    if (proof ? proofOnDevice : onDevice) {
+    if (onDevice) {
       // originals that are only previews here are downloaded; without a connection the report names them
       if (useSyncStore.getState().syncedIds.includes(project.id)) {
         setProgress({ phase: 'images', done: 0, total: usedImageIds(project).size });
@@ -309,8 +314,7 @@ export function ExportStep() {
     pendingProof.current = proof;
     const controller = new AbortController();
     abortRef.current = controller;
-    const device = proof ? proofOnDevice : onDevice;
-    const kind: ExportKind = `${proof ? 'proof' : 'print'}${device ? '-device' : ''}`;
+    const kind: ExportKind = onDevice ? (proof ? 'proof-device' : wantsCmyk ? 'cmyk-device' : 'print-device') : proof ? 'proof' : 'print';
     const pages = pdfPagesForEstimate(proof);
     const startedAt = Date.now();
     setNow(startedAt);
@@ -349,8 +353,6 @@ export function ExportStep() {
     setChosenPlace(next);
     storeExportPlace(next);
   };
-  /** The chosen format cannot be made on this device (the proof can) */
-  const formatNeedsServer = onDevice && !localFormatSupported(exportSettings);
 
   const applyPreset = (presetId: string) => {
     const p = PRINT_SERVICE_PRESETS.find((x) => x.id === presetId);
@@ -464,16 +466,28 @@ export function ExportStep() {
                 ? 'Ohne Anmeldung und ohne Upload: Das PDF entsteht im Browser. Seite währenddessen geöffnet lassen.'
                 : 'Bilder, die noch nicht auf dem Server liegen, werden für den Export hochgeladen.'}
           </p>
-          {!onDevice && proofOnDevice && (
-            <p style={hintStyle} data-testid="export-proof-place">
-              {activeFormat.conformance === 'none' ? 'CMYK' : activeFormat.label} geht nur auf dem Server. Der Korrekturabzug
-              entsteht auf diesem Gerät, ohne Anmeldung.
+          {onDevice && wantsCmyk && (
+            <p style={hintStyle} data-testid="export-cmyk-device">
+              Für CMYK und PDF/X lädt die App beim ersten Mal ca. 12 MB, danach geht es auch ohne Verbindung. Die Umwandlung dauert je
+              nach Gerät und Seitenzahl mehrere Minuten.
+              {largeForPhone && ' Dieses Buch ist groß für ein Handy: Bricht der Export ab, bitte am Computer exportieren.'}
             </p>
           )}
-          {formatNeedsServer && (
-            <p style={{ ...hintStyle, color: SEVERITY_COLOR.warning }} data-testid="export-place-hint">
-              {activeFormat.conformance === 'none' ? 'CMYK' : activeFormat.label} geht nur auf dem Server. Auf diesem Gerät sind
-              „PDF (RGB)“ und der Korrekturabzug möglich.
+          {onDevice && wantsCmyk && (
+            <p style={hintStyle}>
+              Mit{' '}
+              <a href="https://github.com/okathira/ghostpdl-wasm" target="_blank" rel="noreferrer">
+                Ghostscript
+              </a>{' '}
+              (
+              <a href="/licenses/ghostscript-AGPL-3.0.txt" target="_blank" rel="noreferrer">
+                AGPL 3.0
+              </a>
+              ) und dem Farbprofil ISO Coated v2 der ECI (
+              <a href="/licenses/ISOcoated_v2_eci.txt" target="_blank" rel="noreferrer">
+                Lizenz
+              </a>
+              ).
             </p>
           )}
         </div>
@@ -995,9 +1009,9 @@ export function ExportStep() {
               <span style={hintStyle}>
                 {running.estimateMs !== null
                   ? now - running.startedAt > running.estimateMs
-                    ? `Dauert länger als beim letzten Mal — ${running.kind.endsWith('-device') ? 'das Gerät' : 'der Server'} arbeitet noch.`
+                    ? `Dauert länger als beim letzten Mal — ${onDevice ? 'das Gerät' : 'der Server'} arbeitet noch.`
                     : 'Schätzung nach dem letzten Export auf diesem Gerät.'
-                  : `${running.kind.endsWith('-device') ? 'Das Gerät' : 'Der Server'} arbeitet noch — beim ersten Export gibt es noch keine Schätzung.`}
+                  : `${onDevice ? 'Das Gerät' : 'Der Server'} arbeitet noch — beim ersten Export gibt es noch keine Schätzung.`}
               </span>
               <button type="button" className="btn btn-secondary" onClick={cancelExport} data-testid="export-cancel">
                 Abbrechen
@@ -1019,7 +1033,7 @@ export function ExportStep() {
           >
             Korrekturabzug
           </button>
-          <button className="btn btn-primary" onClick={() => handleExport(false)} disabled={isExporting || formatNeedsServer} style={{ flex: 1 }}>
+          <button className="btn btn-primary" onClick={() => handleExport(false)} disabled={isExporting} style={{ flex: 1 }}>
             {isExporting ? progressLabel(progress) : needsLogin && !onDevice ? 'Anmelden und exportieren' : 'PDF exportieren'}
           </button>
         </div>

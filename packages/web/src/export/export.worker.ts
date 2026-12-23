@@ -1,11 +1,12 @@
 /**
  * Export on this device: the same flow as on the server (runExport) with fonts via fetch, images
- * via canvas and results as Blobs. RGB only — CMYK and PDF/X need Ghostscript (server).
+ * via canvas, CMYK and PDF/X with Ghostscript as WebAssembly, results as Blobs.
  */
 
 import { renderPagesWithPdfkit, runExport, type ExportPlatform } from '@memoryink/pdf-exporter/browser';
 import { CanvasImagePreparer, PreparedImageStore } from './canvas-images.js';
 import { browserFontSource } from './font-source.js';
+import { convertWithWasm, loadGhostscript, WASM_CMYK_PROFILE, WASM_GS_VERSION } from './ghostscript-wasm.js';
 import type { LocalExportMessage, LocalExportRequest } from './messages.js';
 
 const post = (message: LocalExportMessage) => self.postMessage(message);
@@ -30,10 +31,15 @@ async function run({ project, settings, templates, originals }: LocalExportReque
       preparer?.close(); // all images are prepared before the first page is drawn
       return renderPagesWithPdfkit(pages, { title, fonts: browserFontSource, images: prepared });
     },
-    ghostscriptVersion: async () => null,
-    cmykProfile: async () => null,
-    convertAndWrite: async () => {
-      throw new Error('CMYK ist auf diesem Gerät nicht möglich.');
+    async ghostscriptVersion() {
+      // before the slow part: without Ghostscript the export stops here and does not fall back to RGB
+      post({ type: 'load' });
+      await loadGhostscript();
+      return WASM_GS_VERSION;
+    },
+    cmykProfile: async () => WASM_CMYK_PROFILE,
+    async convertAndWrite({ part: _, fileName, ...convert }) {
+      blobs.set(fileName, await convertWithWasm(convert));
     },
     async write(fileName, data) {
       const type = fileName.endsWith('.json') ? 'application/json' : 'application/pdf';

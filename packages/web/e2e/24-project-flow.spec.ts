@@ -114,6 +114,7 @@ test.describe('Projekt wechseln, Bilder entfernen, Export-Komfort, Umschlag als 
       if (req.method() === 'DELETE') return json({ id: 'job-e2e', status: 'cancelled' });
       return json({ id: 'job-e2e', status: 'running', progress: { step: 'convert', part: 'content' } });
     });
+    await page.getByRole('button', { name: 'Auf dem Server' }).click();
     await page.getByRole('button', { name: 'PDF exportieren' }).click();
     const progress = page.getByTestId('export-progress');
     await expect(progress).toBeVisible();

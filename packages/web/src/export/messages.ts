@@ -13,6 +13,8 @@ export interface LocalExportRequest {
 
 export type LocalExportMessage =
   | { type: 'step'; step: ExportStepProgress }
+  /** Ghostscript is loaded (CMYK and PDF/X, a download only the first time) */
+  | { type: 'load' }
   /** Images cropped and scaled so far */
   | { type: 'images'; done: number }
   | {

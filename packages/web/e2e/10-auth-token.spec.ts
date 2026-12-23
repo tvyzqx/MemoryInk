@@ -26,6 +26,7 @@ test.describe('Anmeldung (MEMORYINK_AUTH=token)', () => {
   test('meldet sich mit Token an und exportiert', async ({ page, browser }) => {
     test.setTimeout(180_000);
     await goToExportStep(page, tmpDir);
+    await page.getByRole('button', { name: 'Auf dem Server' }).click();
 
     await expect(page.getByTestId('export-login-status')).toContainText('verlangt eine Anmeldung');
     await page.getByRole('button', { name: 'Anmelden und exportieren' }).click();

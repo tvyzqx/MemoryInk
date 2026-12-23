@@ -40,7 +40,7 @@ export default defineConfig({
       workbox: {
         // woff: fonts for the export on this device, it has to work without a connection (the editor uses woff2)
         globPatterns: ['**/*.{js,css,html,svg,ico,woff2,woff}'],
-        navigateFallbackDenylist: [/^\/api/, /^\/exports/],
+        navigateFallbackDenylist: [/^\/api/, /^\/exports/, /^\/licenses\//],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -65,6 +65,8 @@ export default defineConfig({
     }),
   ],
   worker: { format: 'es' },
+  // ICC profile for CMYK on this device (export/ghostscript-wasm.ts)
+  assetsInclude: ['**/*.icc'],
   server: {
     port: 3000,
   },

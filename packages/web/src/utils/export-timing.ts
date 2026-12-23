@@ -3,8 +3,8 @@
  * localStorage of this device; exports of other sizes are scaled by the number of pages.
  */
 
-/** `-device`: made on this device, otherwise on the server */
-export type ExportKind = 'print' | 'proof' | 'print-device' | 'proof-device';
+/** `-device`: made on this device, otherwise on the server; `cmyk`: CMYK or PDF/X, much slower there */
+export type ExportKind = 'print' | 'proof' | 'print-device' | 'cmyk-device' | 'proof-device';
 
 interface Timing {
   ms: number;

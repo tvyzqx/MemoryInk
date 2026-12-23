@@ -301,6 +301,7 @@ test.describe('Cloud-Sync zwischen zwei Geräten (MEMORYINK_AUTH=token)', () => 
 
     // ---- Export auf B läuft auf dem Server (aus den Originalen), ohne Originale zu laden
     await b.getByRole('button', { name: 'Exportieren →' }).click();
+    await b.getByRole('button', { name: 'Auf dem Server' }).click();
     await b.getByRole('button', { name: 'PDF exportieren' }).click();
     const result = b.getByTestId('export-result');
     await expect(result).toBeVisible({ timeout: 150_000 });

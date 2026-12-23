@@ -133,24 +133,25 @@ interface WriteOptions {
 
 async function writePdf(platform: ExportPlatform, opts: WriteOptions, onProgress?: ExportOptions['onProgress']): Promise<TextOverflow[]> {
   onProgress?.({ step: 'render', part: opts.name });
-  const { pdf: rgb, overflow, missing } = await platform.render(opts.pages, opts.title, opts.name);
+  // one variable for all stages: on a phone only one copy of the book may stay in memory
+  let { pdf, overflow, missing } = await platform.render(opts.pages, opts.title, opts.name);
   opts.missing?.push(...(missing ?? []));
   const geometries: PageGeometry[] = opts.pages.map((p) => p.geometry);
-  const boxed = await applyPageBoxes(rgb, geometries, {
+  pdf = await applyPageBoxes(pdf, geometries, {
     title: opts.title,
     compatible: opts.cmyk !== null,
   });
 
   if (!opts.cmyk) {
-    await platform.write(opts.fileName, boxed);
+    await platform.write(opts.fileName, pdf);
     return overflow;
   }
 
   // black / gray text and lines: black ink only (see neutral-gray.ts)
-  const { pdf: neutral } = await grayNeutralColors(boxed);
+  ({ pdf } = await grayNeutralColors(pdf));
   onProgress?.({ step: 'convert', part: opts.name });
   await platform.convertAndWrite({
-    pdf: neutral,
+    pdf,
     part: opts.name,
     fileName: opts.fileName,
     title: opts.title,

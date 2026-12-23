@@ -84,8 +84,8 @@
 - [x] Beschnitt: Schnittmarken standardmäßig aus (auch beim Wählen einer Druckerei), die PDF-Seite ist damit genau Endformat + eingestellter Beschnitt; Export-Zusammenfassung nennt die Größe. Vorher kamen 10 mm Rand für Schnittmarken dazu, beim Hardcover-Umschlag zusätzlich 15 mm Einschlag (≈ 2,5 cm)
 - [x] Klick auf eine Seite in der Seitenleiste des Exports öffnet sie im Editor
 - [x] Export auf dem Gerät (Web Worker) für „PDF (RGB)“ und Korrekturabzug, Auswahl „Auf dem Server“/„Auf diesem Gerät“
-- [x] Export auf dem Gerät ohne Anmeldung und ohne Verbindung: Vorgabe ist das Gerät, sobald das Format dort möglich ist (Korrekturabzug immer), Schriften liegen im Cache der App
-- [ ] Export auf dem Gerät: CMYK und PDF/X mit Ghostscript als WebAssembly; Hinweise zu Download-Größe, großen Büchern auf dem Handy und AGPL
+- [x] Export auf dem Gerät ohne Anmeldung und ohne Verbindung (Vorgabe), Schriften liegen im Cache der App
+- [x] Export auf dem Gerät: CMYK und PDF/X mit Ghostscript als WebAssembly; Hinweise zu Download-Größe, großen Büchern auf dem Handy und AGPL
 
 ---
 

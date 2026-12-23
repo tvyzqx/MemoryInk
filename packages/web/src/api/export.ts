@@ -39,6 +39,8 @@ export type ExportProgress =
   /** Images collected and uploaded (local export) */
   | { phase: 'upload'; done: number; total: number }
   | { phase: 'queued'; position: number }
+  /** Ghostscript is loaded (CMYK and PDF/X on this device) */
+  | { phase: 'load' }
   /** Images cropped and scaled (export on this device) */
   | { phase: 'images'; done: number; total: number }
   | { phase: 'render'; step?: ServerExportStep };

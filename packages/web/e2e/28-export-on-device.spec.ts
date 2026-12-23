@@ -1,10 +1,12 @@
 import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
+import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import type { BookProject, ExportSettings, PageTemplate, ProjectImage } from '@memoryink/core';
-import { exportToPdf } from '@memoryink/pdf-exporter';
+import { exportToPdf, readFonts, readInfo, readPageBoxes } from '@memoryink/pdf-exporter';
 import { goToExportStep } from './helpers.js';
 
 // ============================================
@@ -117,8 +119,8 @@ test.beforeAll(async () => {
 test.afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 /** Put the project and its originals into IndexedDB and open its export step */
-async function openProject(page: Page, settings: Partial<ExportSettings>, choosePlace = true) {
-  await page.goto('/');
+async function openProject(page: Page, settings: Partial<ExportSettings>, choosePlace = true, url = '/') {
+  await page.goto(url);
   await expect(page.locator('input[type="file"]').first()).toBeAttached();
   const images = project.images
     .filter((i) => i.metadata.path)
@@ -227,11 +229,86 @@ async function expectSamePdf(device: Uint8Array, server: Uint8Array) {
 
 const RGB: Partial<ExportSettings> = { printServiceId: '', target: 'all', coverType: 'hardcover', paperStock: '200gsm', coverWrapMm: 15, coverPanelExtraMm: 5, spineWidthMm: 6, pdfXConformance: 'none', colorProfile: 'sRGB', format: 'pdf', includeCropMarks: true, dpi: 300, quality: 95 };
 
+const CMYK: Partial<ExportSettings> = { ...RGB, pdfXConformance: 'PDF/X-4:2010', colorProfile: 'CMYK', format: 'pdf-x4' };
+
 /** The same export as the server does it */
 async function serverExport(settings: Partial<ExportSettings>) {
-  const out = path.join(dir, settings.proof ? 'proof' : 'print');
+  const out = path.join(dir, settings.proof ? 'proof' : `print-${(settings.pdfXConformance ?? 'none').replace(/\W/g, '')}`);
   const result = await exportToPdf(project, templates, out, settings);
   return { ...result, read: (p: string | undefined) => new Uint8Array(fs.readFileSync(p!)) };
+}
+
+/** Same print data of two Ghostscript builds: boxes, fonts, PDF/X marks, and nearly the same inks */
+async function expectSamePrint(device: Uint8Array, server: Uint8Array) {
+  const [a, b] = await Promise.all([device, server].map((d) => readPageBoxes(d)));
+  expect(a).toEqual(b);
+  const fonts = async (d: Uint8Array) =>
+    (await readFonts(d)).map((f) => ({ ...f, name: f.name.replace(/^[A-Z]{6}\+/, '') })).sort((x, y) => x.name.localeCompare(y.name));
+  expect(await fonts(device)).toEqual(await fonts(server));
+  for (const key of ['Title', 'Trapped', 'GTS_PDFXVersion', 'GTS_PDFXConformance']) {
+    expect(await readInfo(device, key), key).toEqual(await readInfo(server, key));
+  }
+  const texts = [device, server].map((d) => Buffer.from(d).toString('latin1'));
+  expect(texts[0]!.slice(0, 8)).toBe(texts[1]!.slice(0, 8));
+  for (const t of texts) expect(t).not.toContain('/DeviceRGB');
+
+  // rendered inks (CMYK, 50 dpi) of all pages
+  const inks = [device, server].map((d, i) => {
+    const out = fs.mkdtempSync(path.join(dir, 'inks-'));
+    const pdf = path.join(out, `${i}.pdf`);
+    fs.writeFileSync(pdf, d);
+    execFileSync(process.env.GHOSTSCRIPT_PATH!, ['-q', '-dSAFER', '-dBATCH', '-dNOPAUSE', '-sDEVICE=pamcmyk32', '-r50', `-sOutputFile=${out}/%03d.pam`, pdf]);
+    return fs.readdirSync(out).filter((f) => f.endsWith('.pam')).sort().map((f) => fs.readFileSync(path.join(out, f)));
+  });
+  expect(inks[0]!.length).toBe(a!.length);
+  for (const [n, page] of inks[0]!.entries()) {
+    const other = inks[1]![n]!;
+    expect(page.length).toBe(other.length);
+    let sum = 0;
+    for (let i = 0; i < page.length; i++) sum += Math.abs(page[i]! - other[i]!);
+    if (process.env.E2E_VERBOSE) console.log(`Seite ${n + 1}: Ø ${(sum / page.length).toFixed(3)}`);
+    expect(sum / page.length, `Seite ${n + 1}: mittlere Abweichung der Farben`).toBeLessThan(2);
+  }
+}
+
+/**
+ * The built app on a server that can really be switched off: context.setOffline() cuts off the
+ * page only, the service worker and the export worker still reach the network.
+ */
+async function appServer(): Promise<{ url: string; requests: string[]; start(): Promise<void>; stop(): Promise<void> }> {
+  const dist = path.resolve(import.meta.dirname, '../dist');
+  const types: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.woff': 'font/woff', '.woff2': 'font/woff2' };
+  const requests: string[] = [];
+  const server = http.createServer((req, res) => {
+    const name = new URL(req.url!, 'http://x').pathname;
+    requests.push(name);
+    let file = path.join(dist, path.normalize(name));
+    if (!file.startsWith(dist) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dist, 'index.html');
+    res.setHeader('content-type', types[path.extname(file)] ?? 'application/octet-stream');
+    fs.createReadStream(file).pipe(res);
+  });
+  let port = 0;
+  const start = () =>
+    new Promise<void>((resolve) =>
+      server.listen(port, '127.0.0.1', () => {
+        port = (server.address() as { port: number }).port;
+        resolve();
+      }),
+    );
+  const stop = () =>
+    new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+  await start();
+  return { url: `http://127.0.0.1:${port}/`, requests, start, stop };
+}
+
+/** Open the app and wait until the service worker has stored it */
+async function installApp(page: Page, url: string) {
+  await page.goto(url);
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null), { timeout: 30_000 }).toBe(true);
 }
 
 const issueCodes = (report: { issues: { code: string; page?: number | string }[] }) => report.issues.map((i) => `${i.page ?? ''}:${i.code}`).sort();
@@ -265,10 +342,6 @@ test.describe('Export auf diesem Gerät', () => {
     test.setTimeout(180_000);
     const settings: Partial<ExportSettings> = { ...RGB, pdfXConformance: 'PDF/X-4:2010', colorProfile: 'CMYK', format: 'pdf-x4' };
     await openProject(page, settings);
-    // print data in CMYK need the server
-    await expect(page.getByTestId('export-place-hint')).toContainText('PDF/X-4 geht nur auf dem Server');
-    await expect(page.getByRole('button', { name: 'PDF exportieren' })).toBeDisabled();
-
     await page.getByTestId('export-proof').click();
     await expect(page.getByTestId('export-result')).toBeVisible({ timeout: 120_000 });
     const server = await serverExport({ ...settings, proof: true });
@@ -287,7 +360,6 @@ test.describe('Export auf diesem Gerät', () => {
     await goToExportStep(page, dir);
     await expect(page.getByRole('button', { name: 'Auf diesem Gerät' })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: 'Auf dem Server' }).click();
-    await expect(page.getByTestId('export-place-hint')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'PDF exportieren' })).toBeEnabled();
   });
 
@@ -327,31 +399,82 @@ test.describe('Export auf diesem Gerät', () => {
     expect(calls).toEqual([]);
   });
 
-  test('ohne Anmeldung: Korrekturabzug eines CMYK-Buchs, Druckdaten brauchen den Server', async ({ page }) => {
-    test.setTimeout(180_000);
+  test('ohne Anmeldung: nur der Export auf dem Server fragt nach dem Token', async ({ page }) => {
     await serverWithLogin(page);
-    await openProject(page, { ...RGB, pdfXConformance: 'PDF/X-4:2010', colorProfile: 'CMYK', format: 'pdf-x4' }, false);
-    await expect(page.getByRole('button', { name: 'Auf dem Server' })).toHaveAttribute('aria-pressed', 'true');
+    await openProject(page, CMYK, false);
+    await expect(page.getByTestId('export-login-status')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Auf dem Server' }).click();
     await expect(page.getByTestId('export-login-status')).toContainText('verlangt eine Anmeldung');
-    await expect(page.getByTestId('export-proof-place')).toContainText('Korrekturabzug entsteht auf diesem Gerät');
-    await page.getByTestId('export-proof').click();
-    await expect(page.getByTestId('export-result')).toContainText('Auf diesem Gerät erstellt', { timeout: 120_000 });
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-
     await page.getByRole('button', { name: 'Anmelden und exportieren' }).click();
     await expect(page.getByRole('dialog', { name: 'Beim Export-Server anmelden' })).toBeVisible();
   });
 
-  test('ohne Verbindung: Export mit allen Schriften aus dem Cache der App', async ({ page, context }) => {
+  test('ohne Verbindung: Export mit allen Schriften aus dem Cache der App', async ({ page }) => {
     test.setTimeout(180_000);
-    await page.goto('/');
-    await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
-    await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
-    await openProject(page, RGB, false);
-    await context.setOffline(true);
+    const app = await appServer();
+    await installApp(page, app.url);
+    await openProject(page, RGB, false, app.url);
+    await app.stop();
+    app.requests.length = 0;
     await page.getByRole('button', { name: 'PDF exportieren' }).click();
     await expect(page.getByTestId('export-result')).toContainText('Auf diesem Gerät erstellt', { timeout: 120_000 });
     const server = await serverExport(RGB);
     await expectSamePdf((await download(page, 'Innenteil')).data, server.read(server.contentPath));
+    expect(app.requests).toEqual([]);
+  });
+
+  // Ghostscript of the server for the comparison: GHOSTSCRIPT_PATH ≥ 10.05 and the same ICC profile
+  const icc = process.env.MEMORYINK_TEST_CMYK_ICC;
+  for (const [conformance, format] of [['PDF/X-1a:2001', 'pdf-x1a'], ['PDF/X-3:2002', 'pdf-x4'], ['PDF/X-4:2010', 'pdf-x4']] as const) {
+    test(`${conformance} wie vom Server, ohne Anmeldung und Upload`, async ({ page }) => {
+      test.skip(!icc || !process.env.GHOSTSCRIPT_PATH, 'benötigt GHOSTSCRIPT_PATH und MEMORYINK_TEST_CMYK_ICC');
+      test.setTimeout(300_000);
+      process.env.MEMORYINK_CMYK_ICC = icc;
+      const calls = await serverWithLogin(page);
+      const settings: Partial<ExportSettings> = { ...CMYK, pdfXConformance: conformance, format };
+      await openProject(page, settings, false);
+      await expect(page.getByTestId('export-cmyk-device')).toContainText('beim ersten Mal ca. 12 MB');
+      calls.length = 0;
+      await page.getByRole('button', { name: 'PDF exportieren' }).click();
+      await expect(page.getByTestId('export-result')).toContainText('Auf diesem Gerät erstellt', { timeout: 240_000 });
+      expect(calls).toEqual([]);
+
+      const server = await serverExport(settings);
+      const report = JSON.parse((await download(page, 'Prüfbericht')).data.toString('utf-8'));
+      expect(issueCodes(report)).toEqual(issueCodes(server.report));
+      expect([report.colorSpace, report.pdfx, report.iccProfile]).toEqual(['CMYK', conformance, 'ISOcoated_v2_eci.icc']);
+      expect([server.report.colorSpace, server.report.pdfx, server.report.iccProfile]).toEqual([report.colorSpace, report.pdfx, report.iccProfile]);
+      await expectSamePrint((await download(page, 'Umschlag')).data, server.read(server.coverPath));
+      await expectSamePrint((await download(page, 'Innenteil')).data, server.read(server.contentPath));
+    });
+  }
+
+  test('CMYK ohne Verbindung: Ghostscript kommt nach dem ersten Mal aus dem Cache', async ({ page }) => {
+    test.setTimeout(300_000);
+    const app = await appServer();
+    await installApp(page, app.url);
+    await openProject(page, { ...CMYK, target: 'cover' }, false, app.url);
+    const start = page.getByRole('button', { name: 'PDF exportieren' });
+    const result = page.getByTestId('export-result');
+
+    // never loaded: a clear message, no RGB file instead
+    await app.stop();
+    await start.click();
+    await expect(page.getByRole('alert')).toContainText('Beim ersten Mal ist eine Verbindung nötig', { timeout: 60_000 });
+    await expect(result).toHaveCount(0);
+
+    await app.start();
+    app.requests.length = 0;
+    await start.click();
+    await expect(result).toContainText('PDF/X-4', { timeout: 120_000 });
+    expect(app.requests.filter((r) => /\.(wasm|icc)$/.test(r))).toHaveLength(2);
+
+    // from now on without a connection, also after closing the app
+    await app.stop();
+    await page.goto(app.url);
+    await page.getByTestId('saved-projects').getByRole('button', { name: 'Öffnen' }).click();
+    await page.getByRole('button', { name: 'Exportieren →' }).click();
+    await start.click();
+    await expect(result).toContainText('PDF/X-4', { timeout: 120_000 });
   });
 });
