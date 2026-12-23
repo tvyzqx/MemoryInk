@@ -610,4 +610,8 @@ Issues und Pull Requests sind willkommen!
 
 ## Lizenz
 
-MIT
+MemoryInk steht unter der [GNU Affero General Public License 3.0](./LICENSE) (oder später). Ausgenommen sind Teile anderer Urheber mit eigener Lizenz:
+
+- Ghostscript als WebAssembly ([`@okathira/ghostpdl-wasm`](https://github.com/okathira/ghostpdl-wasm)): AGPL 3.0, © Artifex Software
+- Farbprofil `ISOcoated_v2_eci.icc`: © Heidelberger Druckmaschinen AG, [eigene Bedingungen](./packages/web/src/export/icc/LICENSE.txt) (kostenlose, unveränderte Weitergabe zusammen mit dem Lizenztext)
+- Schriften aus `@fontsource`: siehe die Lizenzdateien der Pakete

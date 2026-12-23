@@ -487,7 +487,11 @@ export function ExportStep() {
               <a href="/licenses/ISOcoated_v2_eci.txt" target="_blank" rel="noreferrer">
                 Lizenz
               </a>
-              ).
+              ). MemoryInk ist freie Software:{' '}
+              <a href="https://github.com/tvyzqx/MemoryInk" target="_blank" rel="noreferrer">
+                Quellcode
+              </a>
+              .
             </p>
           )}
         </div>
