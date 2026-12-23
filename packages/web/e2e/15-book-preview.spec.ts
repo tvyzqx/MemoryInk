@@ -61,6 +61,7 @@ test.describe('Blättervorschau und Korrekturabzug', () => {
     test.skip(!process.env.E2E_API, 'Export benötigt laufende API (E2E_API=1)');
     await goToEditStep(page, tmpDir, 2);
     await page.getByRole('button', { name: 'Exportieren →' }).click();
+    await page.getByRole('button', { name: 'Auf dem Server' }).click();
     await page.getByTestId('export-proof').click();
     const result = page.getByTestId('export-result');
     await expect(result).toBeVisible({ timeout: 120_000 });

@@ -117,7 +117,7 @@ test.beforeAll(async () => {
 test.afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 /** Put the project and its originals into IndexedDB and open its export step */
-async function openProject(page: Page, settings: Partial<ExportSettings>) {
+async function openProject(page: Page, settings: Partial<ExportSettings>, choosePlace = true) {
   await page.goto('/');
   await expect(page.locator('input[type="file"]').first()).toBeAttached();
   const images = project.images
@@ -153,7 +153,7 @@ async function openProject(page: Page, settings: Partial<ExportSettings>) {
   await page.getByTestId('saved-projects').getByRole('button', { name: 'Öffnen' }).click();
   await page.getByRole('button', { name: 'Exportieren →' }).click();
   await expect(page.getByRole('heading', { name: 'Druckfertig exportieren' })).toBeVisible();
-  await page.getByRole('button', { name: 'Auf diesem Gerät' }).click();
+  if (choosePlace) await page.getByRole('button', { name: 'Auf diesem Gerät' }).click();
 }
 
 async function download(page: Page, link: string): Promise<{ name: string; data: Buffer }> {
@@ -289,5 +289,69 @@ test.describe('Export auf diesem Gerät', () => {
     await page.getByRole('button', { name: 'Auf dem Server' }).click();
     await expect(page.getByTestId('export-place-hint')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'PDF exportieren' })).toBeEnabled();
+  });
+
+  /** A server that demands a login; returns the requests that are not the plain session/capability checks */
+  async function serverWithLogin(page: Page): Promise<string[]> {
+    const calls: string[] = [];
+    const cors = (origin: string) => ({
+      'access-control-allow-origin': origin,
+      'access-control-allow-credentials': 'true',
+      'access-control-allow-headers': 'x-memoryink-client, content-type',
+      'access-control-allow-methods': 'GET, POST, PUT, DELETE',
+    });
+    await page.route(/^http:\/\/localhost:3001\//, async (route) => {
+      const req = route.request();
+      const headers = cors((await req.headerValue('origin')) ?? '*');
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      const url = new URL(req.url()).pathname;
+      if (url === '/session' && req.method() === 'GET') {
+        return route.fulfill({ status: 200, headers, json: { authMode: 'token', authenticated: false } });
+      }
+      calls.push(`${req.method()} ${url}`);
+      return route.fulfill({ status: 401, headers, json: { authMode: 'token' } });
+    });
+    return calls;
+  }
+
+  test('ohne Anmeldung: Vorgabe ist das Gerät, kein Token nötig', async ({ page }) => {
+    test.setTimeout(180_000);
+    const calls = await serverWithLogin(page);
+    await openProject(page, RGB, false);
+    await expect(page.getByRole('button', { name: 'Auf diesem Gerät' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('export-login-status')).toHaveCount(0);
+    calls.length = 0;
+    await page.getByRole('button', { name: 'PDF exportieren' }).click();
+    await expect(page.getByTestId('export-result')).toContainText('Auf diesem Gerät erstellt', { timeout: 120_000 });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(calls).toEqual([]);
+  });
+
+  test('ohne Anmeldung: Korrekturabzug eines CMYK-Buchs, Druckdaten brauchen den Server', async ({ page }) => {
+    test.setTimeout(180_000);
+    await serverWithLogin(page);
+    await openProject(page, { ...RGB, pdfXConformance: 'PDF/X-4:2010', colorProfile: 'CMYK', format: 'pdf-x4' }, false);
+    await expect(page.getByRole('button', { name: 'Auf dem Server' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('export-login-status')).toContainText('verlangt eine Anmeldung');
+    await expect(page.getByTestId('export-proof-place')).toContainText('Korrekturabzug entsteht auf diesem Gerät');
+    await page.getByTestId('export-proof').click();
+    await expect(page.getByTestId('export-result')).toContainText('Auf diesem Gerät erstellt', { timeout: 120_000 });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Anmelden und exportieren' }).click();
+    await expect(page.getByRole('dialog', { name: 'Beim Export-Server anmelden' })).toBeVisible();
+  });
+
+  test('ohne Verbindung: Export mit allen Schriften aus dem Cache der App', async ({ page, context }) => {
+    test.setTimeout(180_000);
+    await page.goto('/');
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+    await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+    await openProject(page, RGB, false);
+    await context.setOffline(true);
+    await page.getByRole('button', { name: 'PDF exportieren' }).click();
+    await expect(page.getByTestId('export-result')).toContainText('Auf diesem Gerät erstellt', { timeout: 120_000 });
+    const server = await serverExport(RGB);
+    await expectSamePdf((await download(page, 'Innenteil')).data, server.read(server.contentPath));
   });
 });

@@ -16,12 +16,23 @@ export function localExportSupported(): boolean {
   return typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof createImageBitmap !== 'undefined';
 }
 
-export function readExportPlace(): ExportPlace {
+/** The place the user chose on this device; null = not chosen yet */
+export function readExportPlace(): ExportPlace | null {
   try {
-    return localStorage.getItem(PLACE_KEY) === 'device' && localExportSupported() ? 'device' : 'server';
+    const stored = localStorage.getItem(PLACE_KEY);
+    return stored === 'device' || stored === 'server' ? stored : null;
   } catch {
-    return 'server';
+    return null;
   }
+}
+
+/**
+ * Where an export runs: as chosen, otherwise on this device whenever it can make the file —
+ * that needs neither a login nor an upload.
+ */
+export function exportPlaceFor(chosen: ExportPlace | null, settings: Partial<ExportSettings>): ExportPlace {
+  if (!localExportSupported()) return 'server';
+  return chosen ?? (localFormatSupported(settings) ? 'device' : 'server');
 }
 
 export function storeExportPlace(place: ExportPlace): void {

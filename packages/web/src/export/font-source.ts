@@ -1,7 +1,7 @@
 /**
  * The bundled fonts for the export in the browser: the same @fontsource files the server embeds.
  * The CSS (subsets and their unicode ranges) is part of the worker, the WOFF files are only
- * fetched when a text needs them.
+ * fetched when a text needs them — from the cache of the installed app, so also offline.
  */
 
 import type { FontSource } from '@memoryink/pdf-exporter/browser';

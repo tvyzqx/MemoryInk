@@ -38,19 +38,10 @@ export default defineConfig({
         categories: ['photo', 'productivity', 'utilities'],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,ico,woff2}'],
+        // woff: fonts for the export on this device, it has to work without a connection (the editor uses woff2)
+        globPatterns: ['**/*.{js,css,html,svg,ico,woff2,woff}'],
         navigateFallbackDenylist: [/^\/api/, /^\/exports/],
         runtimeCaching: [
-          {
-            // fonts for the export on this device (the editor uses the precached woff2 files)
-            urlPattern: ({ url, sameOrigin }) => sameOrigin && /^\/assets\/.*\.woff$/.test(url.pathname),
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'export-fonts',
-              expiration: { maxEntries: 80, maxAgeSeconds: 60 * 60 * 24 * 365 },
-              cacheableResponse: { statuses: [200], headers: { 'content-type': 'font/woff' } },
-            },
-          },
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
             handler: 'CacheFirst',

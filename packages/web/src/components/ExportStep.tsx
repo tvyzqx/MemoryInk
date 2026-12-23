@@ -33,6 +33,7 @@ import { AuthRequiredError, getSession, logout, type AuthMode, type SessionInfo 
 import { LoginDialog } from './LoginDialog';
 import { useSyncStore, syncNow, ensureOriginals } from '../sync/runtime';
 import {
+  exportPlaceFor,
   exportProjectLocally,
   localExportSupported,
   localFormatSupported,
@@ -169,8 +170,11 @@ export function ExportStep() {
   // object URLs of an export made on this device: free them with the next result and on leaving
   useEffect(() => () => revokeLocalResult(result), [result]);
   /** Where the PDF is made */
-  const [place, setPlace] = useState<ExportPlace>(readExportPlace);
+  const [chosenPlace, setChosenPlace] = useState<ExportPlace | null>(readExportPlace);
+  const place = exportPlaceFor(chosenPlace, exportSettings);
   const onDevice = place === 'device';
+  /** The proof is always RGB: without a choice it is made on this device, also for CMYK books */
+  const proofOnDevice = exportPlaceFor(chosenPlace, { ...exportSettings, proof: true }) === 'device';
   const [error, setError] = useState<string | null>(null);
   const [errorIssues, setErrorIssues] = useState<PreflightIssue[]>([]);
   /** The last request was a proof (continues after a login) */
@@ -264,7 +268,7 @@ export function ExportStep() {
 
   const handleExport = (proof = false) => {
     pendingProof.current = proof;
-    if (needsLogin && !onDevice) {
+    if (needsLogin && !(proof ? proofOnDevice : onDevice)) {
       setLoginMode(session.authMode);
       return;
     }
@@ -279,7 +283,7 @@ export function ExportStep() {
   const exportAnyProject = async (proof: boolean, signal: AbortSignal): Promise<ExportResult> => {
     // the proof flag is a one-off request option, not stored with the project
     const settings = proof ? { ...exportSettings, proof: true } : exportSettings;
-    if (onDevice) {
+    if (proof ? proofOnDevice : onDevice) {
       // originals that are only previews here are downloaded; without a connection the report names them
       if (useSyncStore.getState().syncedIds.includes(project.id)) {
         setProgress({ phase: 'images', done: 0, total: usedImageIds(project).size });
@@ -305,7 +309,8 @@ export function ExportStep() {
     pendingProof.current = proof;
     const controller = new AbortController();
     abortRef.current = controller;
-    const kind: ExportKind = `${proof ? 'proof' : 'print'}${onDevice ? '-device' : ''}`;
+    const device = proof ? proofOnDevice : onDevice;
+    const kind: ExportKind = `${proof ? 'proof' : 'print'}${device ? '-device' : ''}`;
     const pages = pdfPagesForEstimate(proof);
     const startedAt = Date.now();
     setNow(startedAt);
@@ -341,7 +346,7 @@ export function ExportStep() {
   };
 
   const choosePlace = (next: ExportPlace) => {
-    setPlace(next);
+    setChosenPlace(next);
     storeExportPlace(next);
   };
   /** The chosen format cannot be made on this device (the proof can) */
@@ -439,7 +444,7 @@ export function ExportStep() {
         <div style={{ marginBottom: 'var(--spacing-lg)' }} data-testid="export-place">
           <label className="section-title">PDF erstellen</label>
           <div style={{ display: 'flex', gap: 'var(--spacing-sm)', flexWrap: 'wrap' }}>
-            {(['server', 'device'] as const).map((p) => (
+            {(['device', 'server'] as const).map((p) => (
               <button
                 key={p}
                 type="button"
@@ -456,9 +461,15 @@ export function ExportStep() {
             {!localExportSupported()
               ? 'Dieser Browser kann keine PDFs auf dem Gerät erstellen.'
               : onDevice
-                ? 'Das PDF entsteht im Browser, es werden keine Bilder hochgeladen. Seite währenddessen geöffnet lassen.'
+                ? 'Ohne Anmeldung und ohne Upload: Das PDF entsteht im Browser. Seite währenddessen geöffnet lassen.'
                 : 'Bilder, die noch nicht auf dem Server liegen, werden für den Export hochgeladen.'}
           </p>
+          {!onDevice && proofOnDevice && (
+            <p style={hintStyle} data-testid="export-proof-place">
+              {activeFormat.conformance === 'none' ? 'CMYK' : activeFormat.label} geht nur auf dem Server. Der Korrekturabzug
+              entsteht auf diesem Gerät, ohne Anmeldung.
+            </p>
+          )}
           {formatNeedsServer && (
             <p style={{ ...hintStyle, color: SEVERITY_COLOR.warning }} data-testid="export-place-hint">
               {activeFormat.conformance === 'none' ? 'CMYK' : activeFormat.label} geht nur auf dem Server. Auf diesem Gerät sind
@@ -925,7 +936,7 @@ export function ExportStep() {
           </div>
         )}
 
-        {session && session.authMode !== 'none' && (
+        {!onDevice && session && session.authMode !== 'none' && (
           <div data-testid="export-login-status" style={{ ...hintStyle, marginBottom: 'var(--spacing-sm)' }}>
             {session.authenticated ? (
               <>
@@ -984,9 +995,9 @@ export function ExportStep() {
               <span style={hintStyle}>
                 {running.estimateMs !== null
                   ? now - running.startedAt > running.estimateMs
-                    ? `Dauert länger als beim letzten Mal — ${onDevice ? 'das Gerät' : 'der Server'} arbeitet noch.`
+                    ? `Dauert länger als beim letzten Mal — ${running.kind.endsWith('-device') ? 'das Gerät' : 'der Server'} arbeitet noch.`
                     : 'Schätzung nach dem letzten Export auf diesem Gerät.'
-                  : `${onDevice ? 'Das Gerät' : 'Der Server'} arbeitet noch — beim ersten Export gibt es noch keine Schätzung.`}
+                  : `${running.kind.endsWith('-device') ? 'Das Gerät' : 'Der Server'} arbeitet noch — beim ersten Export gibt es noch keine Schätzung.`}
               </span>
               <button type="button" className="btn btn-secondary" onClick={cancelExport} data-testid="export-cancel">
                 Abbrechen
