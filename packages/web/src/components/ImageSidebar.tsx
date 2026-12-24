@@ -6,29 +6,79 @@ import { useAppStore } from '../store';
 import { VirtualImageGrid } from './VirtualImageGrid';
 import { PageTemplatePreview } from './PageTemplatePreview';
 
+/** Is an image slot without a photo selected? Then the next photo tapped goes there. */
+export function useEmptySlotSelected(): boolean {
+  return useAppStore((s) => {
+    if (!s.project || !s.activeSlotId) return false;
+    const page = getPageAt(s.project, selectionToPageIndex(s.selectedPageIndex));
+    const slot = s.pageTemplates.find((t) => t.id === page?.templateId)?.slots.find((sl) => sl.id === s.activeSlotId);
+    return slot?.type === 'image' && !page?.content.some((c) => c.slotId === slot.id && c.type === 'image' && c.imageId);
+  });
+}
+
 /**
- * Right sidebar of the editor: photos and the page layout. On tablets (769–1024 px) it is a
+ * Right sidebar of the editor: photos or the page layout (tabs). On tablets (769–1024 px) it is a
  * drawer opened from the editor bar.
  */
 export function ImageSidebar() {
   const project = useAppStore((s) => s.project);
   const drawerOpen = useAppStore((s) => s.imageDrawerOpen);
   const setDrawerOpen = useAppStore((s) => s.setImageDrawerOpen);
+  const activeSlotId = useAppStore((s) => s.activeSlotId);
+  const emptySlot = useEmptySlotSelected();
+  const [tab, setTab] = useState<'photos' | 'layout'>('photos');
+
+  // an empty image slot was clicked: show the photos for it
+  useEffect(() => {
+    if (emptySlot) setTab('photos');
+  }, [emptySlot, activeSlotId]);
+
   if (!project) return null;
+  const pending = project.images.filter((img) => img.pending).length;
 
   return (
     <aside className={`sidebar sidebar-right${drawerOpen ? ' drawer-open' : ''}`} data-testid="image-sidebar">
-      <button
-        type="button"
-        className="btn btn-secondary drawer-close"
-        onClick={() => setDrawerOpen(false)}
-        aria-label="Fotos und Layout schließen"
-      >
-        ✕
-      </button>
-      {/* tablet drawer: make room for the tap on the slot */}
-      <ImagePanel onPicked={(placed) => !placed && setDrawerOpen(false)} />
-      <div style={{ marginTop: 'var(--spacing-lg)' }}>
+      <div className="sidebar-tabs" role="tablist" aria-label="Fotos und Layout">
+        {(
+          [
+            ['photos', 'Fotos'],
+            ['layout', 'Layout'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            id={`sidebar-tab-${id}`}
+            aria-selected={tab === id}
+            aria-controls={`sidebar-panel-${id}`}
+            className={`sidebar-tab${tab === id ? ' active' : ''}`}
+            data-testid={`sidebar-tab-${id}`}
+            onClick={() => setTab(id)}
+          >
+            {label}
+            {id === 'photos' && pending > 0 && (
+              <span className="sidebar-tab-count" title={`${pending === 1 ? '1 Foto' : `${pending} Fotos`} zum Einsetzen`}>
+                {pending}
+              </span>
+            )}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="btn btn-secondary drawer-close"
+          onClick={() => setDrawerOpen(false)}
+          aria-label="Fotos und Layout schließen"
+        >
+          ✕
+        </button>
+      </div>
+      {/* both stay mounted: opened sections and loaded thumbnails survive a tab change */}
+      <div role="tabpanel" id="sidebar-panel-photos" aria-labelledby="sidebar-tab-photos" hidden={tab !== 'photos'}>
+        {/* tablet drawer: make room for the tap on the slot */}
+        <ImagePanel onPicked={(placed) => !placed && setDrawerOpen(false)} />
+      </div>
+      <div role="tabpanel" id="sidebar-panel-layout" aria-labelledby="sidebar-tab-layout" hidden={tab !== 'layout'}>
         <LayoutPanel />
       </div>
     </aside>
@@ -109,10 +159,13 @@ export function ImagePanel({ onPicked }: { onPicked?: (placed: boolean) => void 
 
       <DistributePanel />
 
-      {/* Photos first: placing them on the page is the main editing action */}
-      <div className="section-title">Verfügbare Bilder ({unusedImages.length})</div>
       <p className="sidebar-hint">{hint}</p>
-      <VirtualImageGrid images={unusedImages} maxVisible={30} draggable onPick={pick} pickedId={pickedId} onRemove={remove} />
+      {unusedImages.length > 0 ? (
+        <>
+          <div className="section-title">Verfügbare Bilder ({unusedImages.length})</div>
+          <VirtualImageGrid images={unusedImages} maxVisible={30} draggable onPick={pick} pickedId={pickedId} onRemove={remove} />
+        </>
+      ) : null}
 
       {usedImages.length > 0 && (
         <>
@@ -136,7 +189,8 @@ export function ImagePanel({ onPicked }: { onPicked?: (placed: boolean) => void 
 
 /**
  * Automatic placement: fill free slots (page / book) with photos not in the book, reflow the
- * photos from the selected page on, append pages for the photos not in the book.
+ * photos from the selected page on, append pages for the photos not in the book. Folded, so that
+ * the photos come first; filling the selected page is offered directly when it is possible.
  */
 export function DistributePanel() {
   const project = useAppStore((s) => s.project);
@@ -181,98 +235,101 @@ export function DistributePanel() {
 
   return (
     <section className="distribute-panel" data-testid="distribute-panel" aria-label="Fotos verteilen">
-      <div className="section-title">Automatisch verteilen</div>
-      <div className="distribute-actions">
+      {counts.freeOnPage > 0 && counts.placeable > 0 && (
         <button
           type="button"
-          className="btn btn-secondary"
+          className="btn btn-secondary distribute-fill"
           data-testid="fill-page"
-          disabled={counts.freeOnPage === 0 || counts.placeable === 0}
           onClick={() => setMessage(placedMessage(fillEmptySlots({ pageIndex })))}
           title="Freie Bildplätze dieser Seite mit Fotos füllen, die noch nicht im Buch sind – zuerst „Zum Einsetzen“, zeitlich passend zur Seite"
         >
-          Leere Plätze füllen{counts.freeOnPage > 0 ? ` (${counts.freeOnPage})` : ''}
+          Leere Plätze dieser Seite füllen ({counts.freeOnPage})
         </button>
-        <button
-          type="button"
-          className="btn btn-secondary"
-          data-testid="fill-book"
-          disabled={counts.freeInBook === 0 || counts.placeable === 0}
-          onClick={() => setMessage(placedMessage(fillEmptySlots('book')))}
-          title="Alle freien Bildplätze im Buch mit Fotos füllen, die noch nicht im Buch sind"
-        >
-          … im ganzen Buch{counts.freeInBook > 0 ? ` (${counts.freeInBook})` : ''}
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary"
-          data-testid="reflow-from-page"
-          disabled={!isContentPage}
-          onClick={() => {
-            reflowFromPage(pageIndex);
-            setMessage('Ab dieser Seite neu verteilt – Rückgängig stellt den alten Stand wieder her.');
-          }}
-          title="Die Fotos ab dieser Seite (und „Zum Einsetzen“) chronologisch neu auf die Layouts verteilen; übrige Fotos bekommen neue Seiten"
-        >
-          Ab hier neu verteilen
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary"
-          data-testid="append-unused"
-          disabled={counts.notInBook === 0}
-          onClick={() => {
-            const n = appendUnusedImages();
-            setMessage(n === 1 ? '1 neue Seite angehängt.' : `${n} neue Seiten angehängt.`);
-          }}
-          title={
-            counts.chapters > 0
-              ? 'Für alle Fotos, die noch nicht im Buch sind, neue Seiten am Ende des zeitlich passenden Kapitels einfügen'
-              : 'Für alle Fotos, die noch nicht im Buch sind, neue Seiten mit passenden Layouts anhängen'
-          }
-        >
-          Unbenutzte anhängen{counts.notInBook > 0 ? ` (${counts.notInBook})` : ''}
-        </button>
-      </div>
-      <div className="section-title distribute-subtitle">
-        Kapitel{counts.chapters > 0 ? ` (${counts.chapters})` : ''}
-      </div>
-      <div className="distribute-actions">
-        {(
-          [
-            ['day', 'Nach Tag', 'ein Kapitel pro Aufnahmetag'],
-            ['place', 'Nach Ort', 'neues Kapitel ab ~25 km Entfernung (GPS)'],
-          ] as const
-        ).map(([mode, label, hint]) => (
-          <button
-            key={mode}
-            type="button"
-            className="btn btn-secondary"
-            data-testid={`chapters-${mode}`}
-            onClick={() => {
-              const n = applyChapters(mode);
-              setMessage(`${n === 1 ? '1 Kapitel' : `${n} Kapitel`} angelegt – Rückgängig stellt den alten Stand wieder her.`);
-            }}
-            title={`Buch in Kapitel gliedern (${hint}): die Seiten nach der Titelseite werden mit Kapitel-Auftaktseiten neu aufgebaut`}
-          >
-            {label}
-          </button>
-        ))}
-        {counts.chapters > 0 && (
+      )}
+      <details className="distribute-more">
+        <summary data-testid="distribute-more">Automatisch verteilen, Kapitel</summary>
+        <div className="distribute-actions">
           <button
             type="button"
             className="btn btn-secondary"
-            data-testid="chapters-dissolve"
-            onClick={() => {
-              applyChapters(null);
-              setMessage('Kapitel aufgelöst – die Seiten bleiben, Fotos werden wieder über Kapitelgrenzen verteilt.');
-            }}
-            title="Die Kapitel-Zuordnung der Seiten entfernen; Seiten und Titel bleiben"
+            data-testid="fill-book"
+            disabled={counts.freeInBook === 0 || counts.placeable === 0}
+            onClick={() => setMessage(placedMessage(fillEmptySlots('book')))}
+            title="Alle freien Bildplätze im Buch mit Fotos füllen, die noch nicht im Buch sind"
           >
-            Kapitel auflösen
+            Leere Plätze im Buch füllen{counts.freeInBook > 0 ? ` (${counts.freeInBook})` : ''}
           </button>
-        )}
-      </div>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            data-testid="reflow-from-page"
+            disabled={!isContentPage}
+            onClick={() => {
+              reflowFromPage(pageIndex);
+              setMessage('Ab dieser Seite neu verteilt – Rückgängig stellt den alten Stand wieder her.');
+            }}
+            title="Die Fotos ab dieser Seite (und „Zum Einsetzen“) chronologisch neu auf die Layouts verteilen; übrige Fotos bekommen neue Seiten"
+          >
+            Ab hier neu verteilen
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            data-testid="append-unused"
+            disabled={counts.notInBook === 0}
+            onClick={() => {
+              const n = appendUnusedImages();
+              setMessage(n === 1 ? '1 neue Seite angehängt.' : `${n} neue Seiten angehängt.`);
+            }}
+            title={
+              counts.chapters > 0
+                ? 'Für alle Fotos, die noch nicht im Buch sind, neue Seiten am Ende des zeitlich passenden Kapitels einfügen'
+                : 'Für alle Fotos, die noch nicht im Buch sind, neue Seiten mit passenden Layouts anhängen'
+            }
+          >
+            Unbenutzte anhängen{counts.notInBook > 0 ? ` (${counts.notInBook})` : ''}
+          </button>
+        </div>
+        <div className="section-title distribute-subtitle">
+          Kapitel{counts.chapters > 0 ? ` (${counts.chapters})` : ''}
+        </div>
+        <div className="distribute-actions">
+          {(
+            [
+              ['day', 'Nach Tag', 'ein Kapitel pro Aufnahmetag'],
+              ['place', 'Nach Ort', 'neues Kapitel ab ~25 km Entfernung (GPS)'],
+            ] as const
+          ).map(([mode, label, hint]) => (
+            <button
+              key={mode}
+              type="button"
+              className="btn btn-secondary"
+              data-testid={`chapters-${mode}`}
+              onClick={() => {
+                const n = applyChapters(mode);
+                setMessage(`${n === 1 ? '1 Kapitel' : `${n} Kapitel`} angelegt – Rückgängig stellt den alten Stand wieder her.`);
+              }}
+              title={`Buch in Kapitel gliedern (${hint}): die Seiten nach der Titelseite werden mit Kapitel-Auftaktseiten neu aufgebaut`}
+            >
+              {label}
+            </button>
+          ))}
+          {counts.chapters > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              data-testid="chapters-dissolve"
+              onClick={() => {
+                applyChapters(null);
+                setMessage('Kapitel aufgelöst – die Seiten bleiben, Fotos werden wieder über Kapitelgrenzen verteilt.');
+              }}
+              title="Die Kapitel-Zuordnung der Seiten entfernen; Seiten und Titel bleiben"
+            >
+              Kapitel auflösen
+            </button>
+          )}
+        </div>
+      </details>
       <p className="sidebar-hint distribute-message" role="status" aria-live="polite">
         {message}
       </p>
@@ -283,6 +340,8 @@ export function DistributePanel() {
 /** Layout of the selected page: switch the page template, edit it or design a new one */
 export function LayoutPanel() {
   const { project, pageTemplates, builtInPageTemplates, selectedPageIndex, changePageTemplate, openTemplateEditor, setCoverSpread } = useAppStore();
+  /** Photo count the layouts are sorted by: kept while the page stays, so the cards do not jump */
+  const [sortedFor, setSortedFor] = useState<{ pageId: string; photos: number } | null>(null);
   if (!project) return null;
 
   const pageIndex = selectionToPageIndex(selectedPageIndex);
@@ -303,6 +362,17 @@ export function LayoutPanel() {
   const surface = isCover && project.coverSpread === true;
   // surface layouts only for the cover in that mode, never for pages
   const layouts = layoutsFor(pageTemplates, project, pageIndex);
+  const imageSlotCount = (t: (typeof layouts)[number]) => t.slots.filter((sl) => sl.type === 'image').length;
+  if (currentPage && sortedFor?.pageId !== currentPage.id) setSortedFor({ pageId: currentPage.id, photos: pagePhotos });
+  const wanted = sortedFor?.photos ?? 0;
+  const matching = wanted > 0 ? layouts.filter((t) => imageSlotCount(t) === wanted) : [];
+  const groups =
+    matching.length > 0 && !surface
+      ? [
+          { title: wanted === 1 ? 'Passend für 1 Foto' : `Passend für ${wanted} Fotos`, layouts: matching },
+          { title: 'Weitere Layouts', layouts: layouts.filter((t) => imageSlotCount(t) !== wanted) },
+        ]
+      : [{ title: surface ? 'Umschlag-Layout' : 'Seiten-Layout', layouts }];
 
   // Template previews in the book's proportions (the cover surface: about 2 pages + spine)
   const previewW = 60;
@@ -310,7 +380,6 @@ export function LayoutPanel() {
 
   return (
     <div className="layout-panel">
-      <div className="section-title">{surface ? 'Umschlag-Layout' : 'Seiten-Layout'}</div>
       {isCover && (
         <label className="cover-surface-toggle" data-testid="cover-spread-toggle">
           <input type="checkbox" checked={surface} onChange={(e) => setCoverSpread(e.target.checked)} />
@@ -322,35 +391,42 @@ export function LayoutPanel() {
           </span>
         </label>
       )}
-      <PageMasterSelect />
-      <p className="sidebar-hint">
-        Zahl = Bildplätze{pagePhotos > 0 ? `; grün umrandet passt genau zu den ${pagePhotos === 1 ? 'einem Foto' : `${pagePhotos} Fotos`} dieser Seite` : ''}.
-        Beim Wechsel werden freie Plätze automatisch gefüllt, überzählige Fotos kommen nach „Zum Einsetzen“.
-      </p>
-      <div className="template-grid template-grid-compact">
-        {layouts.map((template) => {
-          const own = !builtInPageTemplates.some((t) => t.id === template.id);
-          const selected = currentPage?.templateId === template.id;
-          const slots = template.slots.filter((sl) => sl.type === 'image').length;
-          const fits = !selected && pagePhotos > 0 && slots === pagePhotos;
-          return (
-            <div
-              key={template.id}
-              className={`template-card ${selected ? 'selected' : ''} ${own ? 'template-card-own' : ''} ${fits ? 'template-card-fits' : ''}`}
-              data-testid={own ? 'own-template-card' : undefined}
-              data-template-id={template.id}
-              data-fits={fits || undefined}
-              onClick={() => changePageTemplate(pageIndex, template.id)}
-              title={own ? `${template.name} (eigene Vorlage)` : template.name}
-            >
-              <PageTemplatePreview template={template} width={previewW} height={previewH} fluid />
-              <span className="template-slot-count" title={slots === 1 ? '1 Bildplatz' : `${slots} Bildplätze`} aria-hidden="true">
-                {slots}
-              </span>
+      {groups
+        .filter((g) => g.layouts.length > 0)
+        .map((group) => (
+          <div key={group.title} className="layout-group">
+            <div className="section-title">{group.title}</div>
+            <div className="template-grid template-grid-compact">
+              {group.layouts.map((template) => {
+                const own = !builtInPageTemplates.some((t) => t.id === template.id);
+                const selected = currentPage?.templateId === template.id;
+                const slots = imageSlotCount(template);
+                const fits = !selected && pagePhotos > 0 && slots === pagePhotos;
+                return (
+                  <div
+                    key={template.id}
+                    className={`template-card ${selected ? 'selected' : ''} ${own ? 'template-card-own' : ''} ${fits ? 'template-card-fits' : ''}`}
+                    data-testid={own ? 'own-template-card' : undefined}
+                    data-template-id={template.id}
+                    data-fits={fits || undefined}
+                    onClick={() => changePageTemplate(pageIndex, template.id)}
+                    title={own ? `${template.name} (eigene Vorlage)` : template.name}
+                  >
+                    <PageTemplatePreview template={template} width={previewW} height={previewH} fluid />
+                    <span className="template-slot-count" title={slots === 1 ? '1 Bildplatz' : `${slots} Bildplätze`} aria-hidden="true">
+                      {slots}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
-          );
-        })}
-      </div>
+          </div>
+        ))}
+      <p className="sidebar-hint">
+        Die Zahl zeigt die Bildplätze. Beim Wechsel werden freie Plätze automatisch gefüllt, überzählige Fotos kommen nach „Zum
+        Einsetzen“.
+      </p>
+      <PageMasterSelect />
       <div className="sidebar-actions" style={{ display: 'flex', gap: 'var(--spacing-xs)', marginTop: 'var(--spacing-sm)' }}>
         <button
           className="btn btn-secondary"

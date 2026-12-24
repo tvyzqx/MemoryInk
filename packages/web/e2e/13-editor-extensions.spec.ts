@@ -2,17 +2,18 @@ import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import path from 'node:path';
-import { goToEditStep, isolateTemplateLibrary } from './helpers.js';
+import { chooseLayout, goToEditStep, isolateTemplateLibrary, openSidebarTab } from './helpers.js';
 
 /** Content page 1 with the "Zwei Querformat" template and an image in both slots */
 async function pageWithTwoImages(page: Page, dir: string) {
   await goToEditStep(page, dir, 2);
   await page.locator('[data-page="1"]').click();
-  await page.locator('.sidebar-right .template-card[data-template-id="two-landscape"]').click();
+  await chooseLayout(page, 'two-landscape');
   const preview = page.getByTestId('page-preview');
   const slots = preview.locator('.slot-container');
   await expect(slots).toHaveCount(2);
   const thumbs = page.locator('.image-grid .image-thumbnail');
+  await openSidebarTab(page, 'photos');
   for (const i of [0, 1]) {
     await thumbs.nth(i).scrollIntoViewIfNeeded();
     await thumbs.nth(i).dragTo(slots.nth(i));
@@ -275,6 +276,7 @@ test.describe('Editor-Ausbau', () => {
     await goToEditStep(page, tmpDir, 1);
     await page.locator('[data-page="1"]').click();
     // built-in layout of the page → opened as a copy, back to the page editor afterwards
+    await openSidebarTab(page, 'layout');
     await page.getByTestId('edit-page-template').click();
     await expect(page.getByRole('heading', { name: 'Template-Editor' })).toBeVisible();
     await expect(page.getByTestId('template-format')).toContainText('(Projekt)');
@@ -334,6 +336,7 @@ test.describe('Editor-Ausbau', () => {
     await expect(page.getByTestId('page-preview').locator('.slot-container')).toHaveCount(2);
 
     // edit it again: the library lists it, saving updates the page
+    await openSidebarTab(page, 'layout');
     await page.getByTestId('edit-page-template').click();
     await expect(page.locator('input[type="text"]').first()).toHaveValue('Meine Doppelseite');
     await expect(page.getByTestId('template-library-item')).toHaveCount(1);

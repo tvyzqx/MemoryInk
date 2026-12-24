@@ -47,7 +47,7 @@ export default function App() {
       {(step === 'edit' || step === 'export') && (
         <>
           {!isPhone && <Sidebar />}
-          <main className="main-content">
+          <main className={`main-content${step === 'edit' ? ' main-content-edit' : ''}`}>
             {step === 'edit' && <EditStep />}
             {step === 'export' && <ExportStep />}
           </main>

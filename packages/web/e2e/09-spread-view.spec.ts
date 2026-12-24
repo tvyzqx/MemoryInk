@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import path from 'node:path';
-import { goToEditStep } from './helpers.js';
+import { goToEditStep, openSidebarTab } from './helpers.js';
 
 test.describe('Doppelseiten-Ansicht', () => {
   let tmpDir: string;
@@ -74,6 +74,7 @@ test.describe('Doppelseiten-Ansicht', () => {
     await page.getByRole('button', { name: 'Doppelseite' }).click();
     // spread 2 | 3: give page 3 a layout with a caption, then go back to page 2
     await page.locator('[data-page="3"]').click();
+    await openSidebarTab(page, 'layout');
     await page.locator('[title="Bild + Beschriftung"]').first().click(); // templates/pages/image-with-caption.json
     await page.locator('[data-page="2"]').click();
     await expect(page.getByTestId('page-preview')).toHaveAttribute('data-selection', '2');

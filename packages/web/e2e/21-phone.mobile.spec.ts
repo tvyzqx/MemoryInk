@@ -168,6 +168,44 @@ test.describe('Smartphone', () => {
     await expect(slot.getByTestId('slot-image')).toHaveCount(1);
   });
 
+  test('Foto antippen: direkt ersetzen, tauschen, entfernen; Übersicht mit einer Werkzeugzeile', async ({ page }) => {
+    await goToEditStep(page, tmpDir, 6);
+    await page.getByTestId('m-next-page').tap();
+    await page.getByTestId('m-next-page').tap();
+    const preview = page.getByTestId('page-preview');
+    const slot = preview.locator('.slot-container').filter({ has: page.getByTestId('slot-image') }).first();
+    const quick = page.getByTestId('m-quick');
+    await expect(quick).toHaveCount(0);
+    const before = await preview.boundingBox();
+    await slot.tap();
+    await expect(quick).toBeVisible();
+    expect(await preview.boundingBox()).toEqual(before); // the page keeps its place
+
+    // replace: the photos open, the tapped one takes the place
+    const image = preview.getByTestId('slot-image').first();
+    const src = await image.getAttribute('src');
+    await page.getByTestId('m-quick-replace').tap();
+    const photos = page.getByTestId('m-sheet-photos').locator('.image-thumbnail');
+    await expect(photos.first()).toBeInViewport();
+    await photos.last().tap();
+    await expect(image).not.toHaveAttribute('src', src!);
+    await page.getByTestId('m-tab-photos').tap();
+
+    await page.getByTestId('m-quick-swap').tap();
+    await expect(page.getByTestId('placing-banner')).toBeVisible();
+    await expect(quick).toHaveCount(0);
+    await page.getByTestId('placing-cancel').tap();
+    const count = await preview.getByTestId('slot-image').count();
+    await page.getByTestId('m-quick-remove').tap();
+    await expect(preview.getByTestId('slot-image')).toHaveCount(count - 1);
+
+    await page.getByTestId('m-tab-pages').tap();
+    await page.getByTestId('open-page-overview').tap();
+    expect((await page.locator('.page-overview-bar').boundingBox())!.height).toBeLessThan(140);
+    await expectNoHorizontalOverflow(page);
+    await page.getByTestId('page-overview-close').tap();
+  });
+
   test('Text zweimal antippen und schreiben, Bild mit zwei Fingern zoomen', async ({ page }) => {
     await goToEditStep(page, tmpDir, 3);
     // page 1 (title page) has a title text

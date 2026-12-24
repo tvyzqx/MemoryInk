@@ -34,7 +34,9 @@ function Overview() {
   return (
     <div className="page-overview" role="dialog" aria-modal="true" aria-label="Seitenübersicht" data-testid="page-overview">
       <div className="page-overview-bar">
-        <strong>Seitenübersicht ({pageCount} Seiten)</strong>
+        <strong>
+          Seitenübersicht <span className="page-overview-count">({pageCount} Seiten)</span>
+        </strong>
         <PageActions compact />
         <PageMasterSelect />
         <button ref={closeRef} type="button" className="btn btn-primary" data-testid="page-overview-close" onClick={() => setOpen(false)}>

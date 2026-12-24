@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import path from 'node:path';
 import { createTestJpegWithExif } from './fixtures/create-test-image.js';
-import { importImages, isolateTemplateLibrary } from './helpers.js';
+import { importImages, isolateTemplateLibrary, openDistribute } from './helpers.js';
 
 const BERLIN = { latitude: 52.52, longitude: 13.405 };
 const HAMBURG = { latitude: 53.55, longitude: 9.99 };
@@ -55,6 +55,7 @@ test.describe('Kapitel nach Tag und Ort', () => {
     await expect(badges.last()).toHaveAttribute('title', 'Kapitel: Montag, 14. Juli 2025');
 
     const panel = page.getByTestId('distribute-panel');
+    await openDistribute(page);
     await page.getByTestId('chapters-place').click();
     await expect(panel).toContainText('2 Kapitel angelegt');
     await expect(badges).toHaveCount(2);

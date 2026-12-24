@@ -277,7 +277,6 @@ export function EditorCanvas({ fill = false }: { fill?: boolean }) {
   if (!project) return null;
 
   const spread = showSpreads ? spreadFor(selectedPageIndex, project.pages.length, firstPageSide(project)) : null;
-  const portrait = project.size.height > project.size.width;
   // cover spread true to scale: panels as printed (hardcover boards) and the spine width
   const coverGeo = spread?.kind === 'cover' ? coverGeometryFor(project, exportSettings) : null;
   const sideAspect = coverGeo
@@ -324,8 +323,8 @@ export function EditorCanvas({ fill = false }: { fill?: boolean }) {
       className={`page-spread page-spread-${spread.kind}`}
       data-testid="page-spread"
       style={{
-        // two pages side by side; portrait books get a narrower spread
-        maxWidth: fill ? undefined : portrait ? `calc(1000px * ${project.size.width / project.size.height})` : '1000px',
+        // two pages side by side, the whole spread fits into the window
+        maxWidth: fill ? undefined : `calc(var(--editor-page-height) * ${(2 * project.size.width) / project.size.height})`,
       }}
     >
       {renderSide(spread.left, 'left')}

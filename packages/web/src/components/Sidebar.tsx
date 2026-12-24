@@ -414,8 +414,9 @@ export function PageActions({ compact = false }: { compact?: boolean }) {
         className="btn btn-secondary"
         onClick={() => insertPage(onPage ? selectedPageIndex : project.pages.length)}
         title={onPage ? `Leere Seite nach Seite ${selectedPageIndex} einfügen` : 'Leere Seite am Ende anhängen'}
+        aria-label="+ Seite hinzufügen"
       >
-        + Seite hinzufügen
+        {compact ? '+ Seite' : '+ Seite hinzufügen'}
       </button>
 
       {selectedPageIndex < 0 && project.backCover && (

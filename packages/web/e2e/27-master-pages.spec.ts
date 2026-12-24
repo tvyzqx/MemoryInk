@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import path from 'node:path';
-import { goToEditStep, isolateTemplateLibrary } from './helpers.js';
+import { chooseLayout, goToEditStep, isolateTemplateLibrary, openSidebarTab } from './helpers.js';
 
 test.describe('Masterseiten', () => {
   let tmpDir: string;
@@ -21,6 +21,7 @@ test.describe('Masterseiten', () => {
     const sidebar = page.locator('.sidebar').first();
     const preview = page.getByTestId('page-preview');
     await sidebar.locator('[data-page="1"]').click();
+    await openSidebarTab(page, 'layout');
     await page.getByTestId('open-masters').click();
     const dialog = page.getByTestId('master-dialog');
     await dialog.getByTestId('master-add').click();
@@ -43,16 +44,17 @@ test.describe('Masterseiten', () => {
     await expect(preview.getByTestId('master-layer')).toHaveCount(0);
     // a layout with margins: number and title show; full page photo: hidden
     await sidebar.locator('[data-page="3"]').click();
-    await page.locator('.sidebar-right .template-card[data-template-id="center-focus"]').click();
+    await chooseLayout(page, 'center-focus');
     await expect(preview.getByTestId('master-pageNumber')).toHaveText('3');
     await expect(preview.getByTestId('master-bookTitle')).toHaveText('Unser Jahr');
     await expect(preview.getByTestId('master-image')).toHaveCount(1);
     await expect(sidebar.locator('[data-page="3"]').getByTestId('master-layer')).toHaveCount(1);
-    await page.locator('.sidebar-right .template-card[data-template-id="full-bleed"]').click();
+    await chooseLayout(page, 'full-bleed');
     await expect(preview.getByTestId('master-pageNumber')).toHaveCount(0);
-    await page.locator('.sidebar-right .template-card[data-template-id="center-focus"]').click();
+    await chooseLayout(page, 'center-focus');
 
     // exception for this page
+    await openSidebarTab(page, 'layout');
     await page.getByTestId('page-master').selectOption('none');
     await expect(preview.getByTestId('master-layer')).toHaveCount(0);
     await page.getByTestId('page-master').selectOption('auto');

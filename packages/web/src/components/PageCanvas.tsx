@@ -110,11 +110,8 @@ export function PageCanvas({ selection, selected, inSpread = false, side, fill =
         // true page proportions; container queries scale text to print size
         aspectRatio: `${pageMm.width} / ${pageMm.height}`,
         containerType: 'inline-size',
-        maxWidth: fill
-          ? 'none'
-          : !inSpread && pageMm.height > pageMm.width
-            ? `calc(600px * ${pageMm.width / pageMm.height})`
-            : undefined,
+        // the whole page fits into the window
+        maxWidth: fill ? 'none' : inSpread ? undefined : `calc(var(--editor-page-height) * ${pageMm.width / pageMm.height})`,
       }}
       onDragOver={handleDragOver}
       onDrop={handleDrop(null)}

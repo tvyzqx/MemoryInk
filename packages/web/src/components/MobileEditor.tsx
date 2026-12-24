@@ -5,7 +5,7 @@ import { useElementSize } from '../hooks/useElementSize';
 import { fitSize, swipeDirection } from '../utils/gestures';
 import { EditorCanvas, PlacingBanner, SlotToolbars, UndoRedo, ViewControls } from './EditStep';
 import { PageActions, PageList } from './Sidebar';
-import { ImagePanel, LayoutPanel } from './ImageSidebar';
+import { ImagePanel, LayoutPanel, useEmptySlotSelected } from './ImageSidebar';
 import { BookPreview } from './BookPreview';
 import { PageOverview } from './PageOverview';
 import { SyncStatus } from './SyncStatus';
@@ -17,7 +17,7 @@ const SHEETS: { id: SheetId; label: string; icon: string }[] = [
   { id: 'photos', label: 'Fotos', icon: '🖼' },
   { id: 'layout', label: 'Layout', icon: '▦' },
   { id: 'edit', label: 'Bearbeiten', icon: '✎' },
-  { id: 'view', label: 'Ansicht', icon: '◫' },
+  { id: 'view', label: 'Mehr', icon: '⋯' },
 ];
 
 /** Padding around the page inside the stage (px, both sides together) */
@@ -36,6 +36,8 @@ export function MobileEditor() {
   const exportSettings = useAppStore((s) => s.exportSettings);
   const activeSlotId = useAppStore((s) => s.activeSlotId);
   const placing = useAppStore((s) => s.placing);
+  const setPlacing = useAppStore((s) => s.setPlacing);
+  const setSlotImage = useAppStore((s) => s.setSlotImage);
   const setStep = useAppStore((s) => s.setStep);
   const navigatePage = useAppStore((s) => s.navigatePage);
   const setActiveSlotId = useAppStore((s) => s.setActiveSlotId);
@@ -52,7 +54,7 @@ export function MobileEditor() {
   const template = pageTemplates.find((t) => t.id === page?.templateId);
   const activeSlot = template?.slots.find((s) => s.id === activeSlotId);
   const activeImage = page?.content.find((c) => c.slotId === activeSlotId && c.type === 'image') as ImageSlotContent | undefined;
-  const emptyImageSlot = activeSlot?.type === 'image' && !activeImage?.imageId;
+  const emptyImageSlot = useEmptySlotSelected();
 
   // tapping an empty image slot: show the photos, the next tapped photo goes there
   useEffect(() => {
@@ -147,6 +149,28 @@ export function MobileEditor() {
             <EditorCanvas fill />
           </div>
         )}
+        {/* the usual actions of a tapped photo without opening the tools (over the stage: the page keeps its place) */}
+        {activeSlot?.type === 'image' && activeImage?.imageId && !sheet && !placing && (
+          <div className="m-quick" role="toolbar" aria-label="Foto" data-testid="m-quick" onPointerDown={(e) => e.stopPropagation()}>
+            <button type="button" onClick={() => setPlacing({ kind: 'slot', pageIndex, slotId: activeSlot.id })} data-testid="m-quick-swap">
+              Tauschen
+            </button>
+            <button type="button" onClick={() => setSheet('photos')} data-testid="m-quick-replace">
+              Ersetzen
+            </button>
+            <button
+              type="button"
+              className="m-quick-danger"
+              data-testid="m-quick-remove"
+              onClick={() => {
+                setSlotImage(pageIndex, activeSlot.id, '');
+                setActiveSlotId(null);
+              }}
+            >
+              Entfernen
+            </button>
+          </div>
+        )}
       </div>
 
       {sheet && (
@@ -169,13 +193,13 @@ export function MobileEditor() {
             {sheet === 'edit' && <EditSheet />}
             {sheet === 'view' && (
               <div className="m-view-controls">
-                <ViewControls />
-                <button type="button" className="btn btn-secondary" onClick={() => setStep('template')}>
-                  ← Template ändern
-                </button>
                 <button type="button" className="btn btn-secondary" data-testid="m-home" onClick={() => void useAppStore.getState().closeProject()}>
                   ⌂ Zur Startseite
                 </button>
+                <button type="button" className="btn btn-secondary" onClick={() => setStep('template')}>
+                  ← Template ändern
+                </button>
+                <ViewControls />
               </div>
             )}
           </div>

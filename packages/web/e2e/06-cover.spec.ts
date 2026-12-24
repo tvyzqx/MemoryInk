@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import path from 'node:path';
-import { goToEditStep, importImages, writeTestImages } from './helpers.js';
+import { chooseLayout, goToEditStep, importImages, openSidebarTab, writeTestImages } from './helpers.js';
 
 test.describe('Umschlag (Cover & Rückseite)', () => {
   let tmpDir: string;
@@ -21,11 +21,12 @@ test.describe('Umschlag (Cover & Rückseite)', () => {
     await expect(page.getByText('Cover', { exact: true }).last()).toBeVisible();
 
     // switch the cover to the "Titelseite" template (image + title + subtitle)
-    await page.locator('.sidebar-right .template-card[data-template-id="title-page"]').click();
+    await chooseLayout(page, 'title-page');
     const preview = page.getByTestId('page-preview');
     await expect(preview.locator('.slot-container')).toHaveCount(3);
 
     const thumb = page.locator('.image-grid .image-thumbnail').first();
+    await openSidebarTab(page, 'photos');
     await thumb.scrollIntoViewIfNeeded();
     await thumb.dragTo(preview.locator('.slot-container').first());
     await expect(preview.locator('.slot-container').first().locator('img')).toHaveCount(1);
@@ -101,7 +102,7 @@ test.describe('Umschlag (Cover & Rückseite)', () => {
 
     // only offered on the back cover
     await page.locator('[data-page="cover"]').click();
-    await page.locator('.sidebar-right .template-card[data-template-id="title-page"]').click();
+    await chooseLayout(page, 'title-page');
     await preview.locator('.slot-container').nth(1).click();
     await expect(page.locator('.text-toolbar')).toBeVisible();
     await expect(page.getByTestId('suggest-text')).toHaveCount(0);

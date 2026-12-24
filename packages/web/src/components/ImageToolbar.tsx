@@ -31,6 +31,8 @@ export function ImageToolbar({ pageIndex, slot, content, slotFit, others = [] }:
   const setSlotsImageEdits = useAppStore((s) => s.setSlotsImageEdits);
   const setSlotZoomPan = useAppStore((s) => s.setSlotZoomPan);
   const setPlacing = useAppStore((s) => s.setPlacing);
+  const setSlotImage = useAppStore((s) => s.setSlotImage);
+  const setActiveSlotId = useAppStore((s) => s.setActiveSlotId);
   const project = useAppStore((s) => s.project);
   const exportSettings = useAppStore((s) => s.exportSettings);
   const slotId = slot.id;
@@ -186,6 +188,20 @@ export function ImageToolbar({ pageIndex, slot, content, slotFit, others = [] }:
         style={{ width: 'auto', padding: '0 0.5rem', fontSize: '0.75rem' }}
       >
         Tauschen
+      </button>
+      <button
+        className="text-toolbar-btn image-take-out"
+        data-testid="image-take-out"
+        title="Bild von der Seite nehmen (Entf)"
+        aria-label="Bild von der Seite nehmen"
+        onClick={() => {
+          for (const s of all) setSlotImage(pageIndex, s.slotId, '');
+          setActiveSlotId(null);
+        }}
+      >
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M2 3.5h10M5 3.5V2h4v1.5M3.2 3.5 4 12h6l.8-8.5M5.8 6v3.5M8.2 6v3.5" />
+        </svg>
       </button>
       {/* always takes its space (hidden while unedited): the toolbar must not change its width
           and wrapping from image to image */}

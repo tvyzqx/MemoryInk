@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import path from 'node:path';
-import { goToTemplateStep, isolateTemplateLibrary } from './helpers.js';
+import { goToTemplateStep, isolateTemplateLibrary, openSidebarTab } from './helpers.js';
 
 test.describe('Eigene Vorlagen: Drehung, Textstil, automatisches Layout', () => {
   test.beforeEach(async ({ page }) => {
@@ -103,6 +103,7 @@ test.describe('Eigene Vorlagen: Drehung, Textstil, automatisches Layout', () => 
 
     // on a page: rotated slot and the preset text style
     await page.locator('[data-page="1"]').click();
+    await openSidebarTab(page, 'layout');
     await page.locator('.sidebar-right [data-testid="own-template-card"]').click();
     const slotsOnPage = page.getByTestId('page-preview').locator('.slot-container');
     await expect(slotsOnPage).toHaveCount(2);

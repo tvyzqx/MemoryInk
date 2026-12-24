@@ -46,3 +46,21 @@ export async function goToExportStep(page: Page, dir: string, imageCount = 1) {
 export async function isolateTemplateLibrary(page: Page) {
   await page.route('**/sync/library', (route) => route.abort());
 }
+
+/** Right sidebar of the editor: open „Fotos“ or „Layout“ */
+export async function openSidebarTab(page: Page, tab: 'photos' | 'layout') {
+  await page.getByTestId(`sidebar-tab-${tab}`).click();
+}
+
+/** Choose a layout for the selected page */
+export async function chooseLayout(page: Page, templateId: string) {
+  await openSidebarTab(page, 'layout');
+  await page.locator(`.sidebar-right .template-card[data-template-id="${templateId}"]`).click();
+}
+
+/** Unfold „Automatisch verteilen, Kapitel“ */
+export async function openDistribute(page: Page) {
+  await openSidebarTab(page, 'photos');
+  const more = page.getByTestId('distribute-more');
+  if (!(await more.evaluate((el) => (el.parentElement as HTMLDetailsElement).open))) await more.click();
+}

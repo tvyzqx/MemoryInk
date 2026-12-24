@@ -2,7 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import path from 'node:path';
-import { goToEditStep, isolateTemplateLibrary } from './helpers.js';
+import { chooseLayout, goToEditStep, isolateTemplateLibrary, openSidebarTab } from './helpers.js';
 
 /** Take the photo out of the first image slot of the shown page → it waits in the tray */
 async function takeOut(page: Page): Promise<Locator> {
@@ -10,6 +10,7 @@ async function takeOut(page: Page): Promise<Locator> {
   // a corner of the slot: a title may lie on top of the photo
   await slot.click({ position: { x: 6, y: 6 } });
   await page.keyboard.press('Delete');
+  await openSidebarTab(page, 'photos');
   await expect(page.getByTestId('image-tray')).toContainText('Zum Einsetzen (1)');
   return page.getByTestId('image-tray').locator('.image-thumbnail').first();
 }
@@ -40,10 +41,12 @@ test.describe('Fotos auf Umschlag und Kapitelseiten einsetzen', () => {
   test('Umschlag als eine Fläche: Foto auf den Titel gezogen landet im Bild, der Titel bleibt', async ({ page }) => {
     await goToEditStep(page, tmpDir, 6);
     await page.locator('.sidebar [data-page="cover"]').click();
+    await openSidebarTab(page, 'layout');
     await page.getByTestId('cover-spread-toggle').getByRole('checkbox').check();
     const preview = page.getByTestId('page-preview');
     await expect(preview.getByTestId('slot-image')).toHaveCount(1);
     // the photo of the former back cover has no room on the surface
+    await openSidebarTab(page, 'photos');
     await page.getByTestId('image-tray-clear').click();
     await writeText(page, 'title', 'Quinns 1. Jahr');
     const photo = await takeOut(page);
@@ -61,7 +64,8 @@ test.describe('Fotos auf Umschlag und Kapitelseiten einsetzen', () => {
       ['2', 'image-with-caption'],
     ] as const) {
       await page.locator(`.sidebar [data-page="${target}"]`).click();
-      await page.locator(`.sidebar-right .template-card[data-template-id="${layout}"]`).click();
+      await chooseLayout(page, layout);
+      await openSidebarTab(page, 'photos');
       await page.getByTestId('image-tray-clear').click({ timeout: 500 }).catch(() => {});
       await writeText(page, 'title', 'Mein Titel');
       let photo = await takeOut(page);

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import path from 'node:path';
-import { goToEditStep, goToExportStep, importImages, isolateTemplateLibrary, writeTestImages } from './helpers.js';
+import { goToEditStep, goToExportStep, importImages, isolateTemplateLibrary, openSidebarTab, writeTestImages } from './helpers.js';
 
 test.describe('Projekt wechseln, Bilder entfernen, Export-Komfort, Umschlag als Fläche', () => {
   let tmpDir: string;
@@ -149,6 +149,7 @@ test.describe('Projekt wechseln, Bilder entfernen, Export-Komfort, Umschlag als 
   test('Umschlag als eine Fläche: Rückseite, Rücken und Vorderseite gemeinsam', async ({ page }) => {
     await goToEditStep(page, tmpDir, 2);
     await page.locator('.sidebar [data-page="cover"]').click();
+    await openSidebarTab(page, 'layout');
     const toggle = page.getByTestId('cover-spread-toggle').getByRole('checkbox');
     await expect(toggle).not.toBeChecked();
     await toggle.check();
@@ -183,6 +184,7 @@ test.describe('Projekt wechseln, Bilder entfernen, Export-Komfort, Umschlag als 
 
     // switching back restores front and back cover
     await page.locator('.sidebar [data-page="cover"]').click();
+    await openSidebarTab(page, 'layout');
     await page.getByTestId('cover-spread-toggle').getByRole('checkbox').uncheck();
     await expect(page.locator('.sidebar [data-page="back"]')).toHaveCount(1);
     await expect(page.getByTestId('editor-page-title')).toHaveText(/^Cover\s*·/);
@@ -192,9 +194,11 @@ test.describe('Projekt wechseln, Bilder entfernen, Export-Komfort, Umschlag als 
     await isolateTemplateLibrary(page);
     await goToEditStep(page, tmpDir, 2);
     await page.locator('.sidebar [data-page="cover"]').click();
+    await openSidebarTab(page, 'layout');
     await page.getByTestId('cover-spread-toggle').getByRole('checkbox').check();
 
     // adapting the surface layout: a wide canvas, marked as cover surface layout
+    await openSidebarTab(page, 'layout');
     await page.getByTestId('edit-page-template').click();
     await expect(page.getByRole('heading', { name: 'Template-Editor' })).toBeVisible();
     await expect(page.getByTestId('template-cover-spread')).toBeChecked();
